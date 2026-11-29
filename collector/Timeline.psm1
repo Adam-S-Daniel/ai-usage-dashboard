@@ -67,7 +67,7 @@ function Get-SessionRecord($State, [string]$Id) {
 
 # A higher rank wins: a title the person typed, then the generated one, then the agent name, then the desktop app's.
 function Set-SessionTitle($Session, [string]$Title, [int]$Rank) {
-    if (-not $Title -or $Rank -lt $Session.title_rank) { return }
+    if (-not $Title -or $Rank -lt [int](Get-Key $Session 'title_rank')) { return }
     $t = ($Title -replace '\s+', ' ').Trim()
     if ($t.Length -gt 120) { $t = $t.Substring(0, 120) }
     $Session.title = $t; $Session.title_rank = $Rank
@@ -335,6 +335,7 @@ function Get-CloudSessionList {
 function Update-FromCloudSession {
     param($State, $Session, $Record, [scriptblock]$Fetch, [int]$MaxPages = 20)
     $id = $Session.id
+    $more = $false
     foreach ($side in $false, $true) {
         $slot = if ($side) { 'sub_cursor' } else { 'cursor' }
         $cursor = Get-Key $Record $slot
@@ -359,9 +360,10 @@ function Update-FromCloudSession {
             $next = [string](Get-Key $r.body 'next_cursor')
             if (-not $next) { break }
             $cursor = $next; $Record[$slot] = $next
+            if ($page -eq $MaxPages - 1) { $more = $true }
         }
     }
-    200
+    if ($more) { 206 } else { 200 }
 }
 
 # Newest first, a limited number of sessions a run, saved along the way. Returns $true when every recent session has
@@ -373,7 +375,14 @@ function Update-TimelineCloud {
     $since = $Now.ToUnixTimeSeconds() - $Days * 86400
     $here = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($s in $State.sessions.Values) { $b = [string](Get-Key $s 'bridge'); if ($b) { $null = $here.Add(($b -replace '^session_', 'cse_')) } }
-    $todo = foreach ($session in Get-CloudSessionList -Fetch $Fetch -Since $since) {
+    $listed = @(Get-CloudSessionList -Fetch $Fetch -Since $since)
+    # A session that runs here has its title in the list: far better than the opening words of its task.
+    $local = @{}
+    foreach ($sid in @($State.sessions.Keys)) { $b = [string](Get-Key $State.sessions[$sid] 'bridge'); if ($b) { $local[($b -replace '^session_', 'cse_')] = $sid } }
+    foreach ($session in $listed) {
+        if ($local.Contains($session.id)) { Set-SessionTitle $State.sessions[$local[$session.id]] (Get-Key $session.item 'title') 4 }
+    }
+    $todo = foreach ($session in $listed) {
         # A session that runs on this machine (Remote Control) is already read from its transcript.
         if ($here.Contains($session.id) -or ([string](Get-Key $session.item 'environment_kind')) -match 'bridge') { continue }
         $record = $State.cloud[$session.id]
@@ -381,6 +390,7 @@ function Update-TimelineCloud {
         $session
     }
     $done = 0
+    $State['cloud_pending'] = @($todo).Count
     foreach ($session in @($todo)) {
         if ($done -ge $MaxSessions -or $watch.Elapsed.TotalSeconds -ge $BudgetSeconds) { return $false }
         $record = $State.cloud[$session.id]
@@ -393,8 +403,9 @@ function Update-TimelineCloud {
         $status = Update-FromCloudSession -State $State -Session $session -Record $record -Fetch $Fetch
         # Signed out or told to slow down: nothing else will work this run.
         if ($status -in 401, 429) { throw "timeline: cloud session log failed (HTTP $status)" }
-        # Any other refusal belongs to this session (one bound to another device, say): do not ask again until it moves.
-        $record.at = $session.at
+        # Read to the end, or refused for good (a session bound to another device, say): not asked for again until it
+        # moves. A server error or a log with pages left is taken up again next run.
+        if ($status -in 200, 403, 404) { $record.at = $session.at }
         $done++
         if ($State.sessions.Contains($session.id)) {
             $s = $State.sessions[$session.id]
@@ -405,9 +416,10 @@ function Update-TimelineCloud {
                 if ($repo -and -not $s.repo) { $s.repo = ($repo -split '/')[-1] }
             }
         }
+        if ($status -in 200, 403, 404) { $State['cloud_pending']-- }
         if ($Checkpoint -and $done % 5 -eq 0) { & $Checkpoint }
     }
-    $true
+    $State['cloud_pending'] -eq 0
 }
 
 # Transcripts changed since $Cut, as {path; length; written}. Walking a WSL tree over \\wsl.localhost takes tens of
@@ -551,7 +563,7 @@ function Get-CloudActivity {
                     if (-not $id -or $null -eq $t -or $t -lt $from) { continue }
                     # Only the moments a session left a trace: a session can sit idle for days between them.
                     if (-not $sessions.Contains($id)) {
-                        $sessions[$id] = @{ times = [Collections.Generic.SortedSet[long]]::new(); skills = [Collections.Generic.SortedSet[string]]::new(); surface = 'cloud' }
+                        $sessions[$id] = @{ id = Get-ShortHash $id; times = [Collections.Generic.SortedSet[long]]::new(); skills = [Collections.Generic.SortedSet[string]]::new(); surface = 'cloud' }
                     }
                     $s = $sessions[$id]
                     $null = $s.times.Add([long]($t - ($t % $script:BucketSeconds)))
@@ -682,11 +694,12 @@ function ConvertTo-TimelineDocument {
     }
     [ordered]@{
         schema = 1; generated_at = $Now.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); from = $from
+        pending_cloud = [int](Get-Key $State 'cloud_pending')
         weights = $Weights.id; usd_per_point = $Weights.usd_per_point; complete = $Complete
         roots = @($Roots | ForEach-Object { [ordered]@{ name = $_.name; ok = [bool]$_.ok } })
         meter = @($meter); sessions = @($sessions); agents = @($agents); models = @($models); efforts = @($efforts); rows = @($rows)
         cloud = @($Cloud.sessions | Where-Object { $_.times.Max -ge $from } |
-                ForEach-Object { , @($_.surface, @($_.times | Where-Object { $_ -ge $from }), @($_.skills | Select-Object -First 5)) })
+                ForEach-Object { , @($_.surface, @($_.times | Where-Object { $_ -ge $from }), @($_.skills | Select-Object -First 5), $_.id) })
         routines = @($Cloud.routines | Where-Object { $_.end -ge $from -and -not ($_.id -and $sessionIndex.Contains($_.id)) } | ForEach-Object { , @($_.start, $_.end, $_.name, $_.model, $_.usd) })
     }
 }
@@ -732,6 +745,20 @@ function Get-TimelineRoots {
     @($roots | Where-Object { -not $_.ok -or (Test-Path -LiteralPath $_.path) })
 }
 
+# Claude Code keeps a small file per running session that names its cloud (Remote Control) id. Noting it while the
+# session runs is what later gives a local thread the title the session list has for it.
+function Add-LiveBridges($State, [object[]]$Roots) {
+    foreach ($root in @($Roots | Where-Object { $_.ok -and $_.name -in 'windows', 'wsl', 'linux' })) {
+        $dir = Join-Path (Split-Path $root.path) 'sessions'
+        foreach ($file in @(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
+            try { $d = Get-Content -Raw -LiteralPath $file.FullName | ConvertFrom-Json -AsHashtable }
+            catch { Write-Verbose 'skipped an unreadable session file'; continue }
+            $sid = [string](Get-Key $d 'sessionId'); $bridge = [string](Get-Key $d 'bridgeSessionId')
+            if ($sid -and $bridge -and $State.sessions.Contains($sid)) { $State.sessions[$sid]['bridge'] = $bridge }
+        }
+    }
+}
+
 # Titles from the desktop app, for sessions whose transcript carries none.
 function Add-DesktopTitles($State) {
     if (-not $IsWindows) { return }
@@ -744,7 +771,11 @@ function Add-DesktopTitles($State) {
         try { $d = Get-Content -Raw -LiteralPath $file.FullName | ConvertFrom-Json -AsHashtable -Depth 100 }
         catch { Write-Verbose 'skipped an unreadable desktop session file'; continue }
         $sid = [string](Get-Key $d 'cliSessionId')
-        if ($sid -and $State.sessions.Contains($sid)) { Set-SessionTitle $State.sessions[$sid] (Get-Key $d 'title') 1 }
+        if ($sid -and $State.sessions.Contains($sid)) {
+            Set-SessionTitle $State.sessions[$sid] (Get-Key $d 'title') 1
+            $bridge = @(Get-Key $d 'bridgeSessionIds' | Where-Object { $_ })
+            if ($bridge.Count) { $State.sessions[$sid]['bridge'] = [string]$bridge[-1] }
+        }
     }
 }
 
@@ -794,7 +825,7 @@ function Split-TimelineDocument($Doc) {
     foreach ($c in $Doc.cloud) {
         foreach ($group in @($c[1] | Group-Object { & $dayOf $_ })) {
             $times = @($group.Group)
-            (& $part $times[0]).cloud.Add(@($c[0], $times, @($c[2])))
+            (& $part $times[0]).cloud.Add(@($c[0], $times, @($c[2]), $(if ($c.Count -gt 3) { $c[3] })))
         }
     }
     foreach ($x in $Doc.routines) { (& $part $x[0]).routines.Add($x) }
@@ -841,10 +872,13 @@ function Send-Timeline {
     foreach ($name in @($sent.Keys)) { if (-not $hashes.Contains($name)) { $files[$name] = $null } }
     $index = [ordered]@{
         schema = 1; index = $true; generated_at = $Doc.generated_at; from = $Doc.from; complete = $Doc.complete
-        roots = @($Doc.roots); days = @($parts.Keys)
+        roots = @($Doc.roots); days = @($parts.Keys); pending_cloud = $Doc.pending_cloud
     }
     $core = Get-ShortHash ($index.complete, $index.roots, $index.days | ConvertTo-Json -Depth 4 -Compress)
-    if (-not $files.Count -and (Get-Key $State 'last_hash') -eq $core) { return $false }
+    # The index also goes out hourly with nothing new, so the page can tell an idle machine from a stopped one.
+    $quiet = -not $files.Count -and (Get-Key $State 'last_hash') -eq $core
+    $sentAt = ConvertTo-Epoch (Get-Key $State 'last_publish')
+    if ($quiet -and $null -ne $sentAt -and (ConvertTo-Epoch $Doc.generated_at) - $sentAt -lt 3600) { return $false }
     $files['timeline.json'] = Protect-TimelineJson -Json ($index | ConvertTo-Json -Depth 4 -Compress) -Key $Key
     # GitHub returns a gist file inline up to 1 MB, and the page refuses more than 4 MB.
     foreach ($text in $files.Values) { if ($text -and $text.Length -gt 3500000) { throw 'timeline: one day has too much data for the page' } }
@@ -855,6 +889,7 @@ function Send-Timeline {
 
 # config.json "timeline": {"publishEveryMinutes": 30, "days": 21, "budgetSeconds": 45, "cloud": true}. Absent: nothing happens.
 function Invoke-AiUsageTimeline {
+    [CmdletBinding()]
     param([string]$ConfigDir, $Config, $ClaudeSource, [datetimeoffset]$Now, [switch]$NoPublish,
         [object[]]$Roots, [double]$MaxSeconds = 150, [scriptblock]$CloudFetch, [scriptblock]$Publish = { param($Id, $Files) Publish-TimelineGist -GistId $Id -Files $Files })
     $settings = Get-Key $Config 'timeline'
@@ -869,6 +904,7 @@ function Invoke-AiUsageTimeline {
     $own = $PSBoundParameters.ContainsKey('Roots')
     if (-not $own) { $Roots = Get-TimelineRoots }
     $complete = Update-TimelineTranscripts -State $state -Roots $Roots -Now $Now -Days $days -BudgetSeconds $budget -Checkpoint { Save-TimelineState $state $statePath }
+    Add-LiveBridges $state $Roots
     # Cloud sessions: on unless config.json "timeline" has "cloud": false, and only when the caller can sign requests.
     if ($CloudFetch -and (Get-Key $settings 'cloud') -ne $false) {
         $cloudRoot = @{ name = 'cloud sessions'; ok = $true }
