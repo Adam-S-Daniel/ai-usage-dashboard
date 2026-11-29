@@ -72,7 +72,7 @@ It invokes no model and spends no usage. `collector/Timeline.psm1` reads files o
 
 The routine and inferred-cloud rows exist only as far as the `meterHistory` clone is a usage-events clone. Codex use is not on this page.
 
-The data is a second gist file, `timeline.json`: gzip, then the same AES-256-GCM key as `usage.json`; never published without a key. It holds session titles, repository folder and branch names, pull request numbers, tool and skill names, and each subagent's short description (120 characters at most, written by the Claude that started it). No prompt or reply text, with one exception: a project thread that never named itself is titled with the first telling line (90 characters at most) of the task it was given. The gist keeps every revision, so the file is sent only when it changed, at most every `publishEveryMinutes`; `Install.ps1 -Rotate` drops the history.
+The data is more files in the same gist, one per UTC day (`timeline-2026-01-31.json`) and a small index (`timeline.json`): gzip, then the same AES-256-GCM key as `usage.json`; never published without a key. It holds session titles, repository folder and branch names, pull request numbers, tool and skill names, and each subagent's short description (120 characters at most, written by the Claude that started it). No prompt or reply text, with one exception: a project thread that never named itself is titled with the first telling line (90 characters at most) of the task it was given. The gist keeps every revision, so only days that changed are sent, at most every `publishEveryMinutes`: usually today's file and the index. `Install.ps1 -Rotate` drops the history.
 
 ## Tests and CI
 

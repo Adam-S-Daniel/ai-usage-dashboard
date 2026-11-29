@@ -617,7 +617,9 @@ function Get-SessionSurface($Session) {
 # Rows keep their numbers unrounded; the page rounds for display.
 function ConvertTo-TimelineDocument {
     param($State, $Weights, $Cloud, [object[]]$Roots, [bool]$Complete, [datetimeoffset]$Now, [int]$Days = 21)
+    # From midnight UTC, so the oldest daily file stays as it is until it leaves.
     $from = $Now.ToUnixTimeSeconds() - $Days * 86400
+    $from -= $from % 86400
     $sessions = [Collections.Generic.List[object]]::new(); $sessionIndex = @{}
     $agents = [Collections.Generic.List[object]]::new(); $agentIndex = @{}
     $models = [Collections.Generic.List[string]]::new()
@@ -633,7 +635,7 @@ function ConvertTo-TimelineDocument {
             $s = $State.sessions[$sid]
             $sessionIndex[$sid] = $sessions.Count
             $sessions.Add([ordered]@{
-                    id = $sid.Substring(0, [Math]::Min(8, $sid.Length)); title = $s.title; from_task = [bool]($s.title -and $s.title_rank -eq 0)
+                    key = Get-ShortHash $sid; id = $sid.Substring([Math]::Max(0, $sid.Length - 8)); title = $s.title; from_task = [bool]($s.title -and $s.title_rank -eq 0)
                     surface = Get-SessionSurface $s; kind = (Get-Key $s 'kind')
                     repo = $s.repo; branch = (Get-Key $s 'branch'); root = $s.root; remote = [bool]$s.remote; prs = @($s.prs)
                 })
@@ -645,7 +647,7 @@ function ConvertTo-TimelineDocument {
                 $desc = [string](Get-Key $a 'desc')
                 if ($desc.Length -gt 120) { $desc = $desc.Substring(0, 120) }
                 $agentIndex[$aid] = $agents.Count
-                $agents.Add([ordered]@{ id = $aid.Substring(0, [Math]::Min(8, $aid.Length)); type = [string](Get-Key $a 'type'); desc = $desc })
+                $agents.Add([ordered]@{ key = Get-ShortHash $aid; id = $aid.Substring([Math]::Max(0, $aid.Length - 8)); type = [string](Get-Key $a 'type'); desc = $desc })
             }
             $ai = $agentIndex[$aid]
         }
@@ -741,20 +743,115 @@ function Add-DesktopTitles($State) {
     }
 }
 
-function Publish-TimelineGist([string]$GistId, [string]$Text) {
+# A name that stays the same for one session or subagent in every daily file, without publishing its whole id.
+function Get-ShortHash([string]$Text) {
+    [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Text))).Substring(0, 16)
+}
+
+# The gist keeps every revision and ciphertext does not delta, so the document is published as one file per UTC day,
+# each complete in itself: a day that is over stops changing and is not sent again.
+function Split-TimelineDocument($Doc) {
+    $days = [Collections.Generic.SortedDictionary[string, object]]::new([StringComparer]::Ordinal)
+    $dayOf = { param([long]$t) 'timeline-' + [datetimeoffset]::FromUnixTimeSeconds($t).UtcDateTime.ToString('yyyy-MM-dd') + '.json' }
+    $part = {
+        param([long]$t)
+        $name = & $dayOf $t
+        if (-not $days.ContainsKey($name)) {
+            $days[$name] = @{
+                at = $t - ($t % 86400)
+                meter = [Collections.Generic.List[object]]::new(); rows = [Collections.Generic.List[object]]::new()
+                cloud = [Collections.Generic.List[object]]::new(); routines = [Collections.Generic.List[object]]::new()
+                sessions = [Collections.Generic.List[object]]::new(); agents = [Collections.Generic.List[object]]::new()
+                models = [Collections.Generic.List[string]]::new(); efforts = [Collections.Generic.List[string]]::new()
+                sessionAt = @{}; agentAt = @{}
+            }
+        }
+        $days[$name]
+    }
+    # The day's own table position of an entry from the whole document's table.
+    $place = {
+        param($Table, $Known, $Index, $Value)
+        if (-not $Known.Contains($Index)) { $Known[$Index] = $Table.Count; $Table.Add($Value) }
+        $Known[$Index]
+    }
+    foreach ($r in $Doc.rows) {
+        $d = & $part $r[0]
+        $row = @($r)
+        $row[1] = & $place $d.sessions $d.sessionAt $r[1] $Doc.sessions[$r[1]]
+        if ($r[2] -ge 0) { $row[2] = & $place $d.agents $d.agentAt $r[2] $Doc.agents[$r[2]] }
+        $model = $Doc.models[$r[3]]; $effort = $Doc.efforts[$r[4]]
+        if (-not $d.models.Contains($model)) { $d.models.Add($model) }
+        if (-not $d.efforts.Contains($effort)) { $d.efforts.Add($effort) }
+        $row[3] = $d.models.IndexOf($model); $row[4] = $d.efforts.IndexOf($effort)
+        $d.rows.Add($row)
+    }
+    foreach ($m in $Doc.meter) { (& $part $m[0]).meter.Add($m) }
+    foreach ($c in $Doc.cloud) {
+        foreach ($group in @($c[1] | Group-Object { & $dayOf $_ })) {
+            $times = @($group.Group)
+            (& $part $times[0]).cloud.Add(@($c[0], $times, @($c[2])))
+        }
+    }
+    foreach ($x in $Doc.routines) { (& $part $x[0]).routines.Add($x) }
+    $out = [ordered]@{}
+    foreach ($name in $days.Keys) {
+        $d = $days[$name]
+        # Sorted as text, so the same content always makes the same file.
+        $stable = { param($list) @($list | Sort-Object { ConvertTo-Json -InputObject $_ -Depth 6 -Compress }) }
+        $out[$name] = [ordered]@{
+            schema = 1; generated_at = [datetimeoffset]::FromUnixTimeSeconds($d.at).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ')
+            usd_per_point = $Doc.usd_per_point; weights = $Doc.weights; roots = @()
+            meter = @($d.meter); sessions = @($d.sessions); agents = @($d.agents); models = @($d.models); efforts = @($d.efforts); rows = @($d.rows)
+            cloud = @(& $stable $d.cloud); routines = @(& $stable $d.routines)
+        }
+    }
+    $out
+}
+
+# $Files maps a gist file name to its new content, or to $null to delete it.
+function Publish-TimelineGist([string]$GistId, $Files) {
+    $body = @{}
+    foreach ($name in $Files.Keys) { $body[$name] = if ($null -eq $Files[$name]) { $null } else { @{ content = $Files[$name] } } }
     $tmp = New-TemporaryFile
     try {
-        @{ files = @{ 'timeline.json' = @{ content = $Text } } } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $tmp -Encoding utf8
+        @{ files = $body } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $tmp -Encoding utf8
         $null = gh api --method PATCH "gists/$GistId" --input $tmp.FullName --silent 2>&1
         if ($LASTEXITCODE -ne 0) { throw "timeline: gist update failed (exit $LASTEXITCODE)" }
     }
     finally { Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue }
 }
 
+# Sends the daily files that changed, drops those that left the window, and rewrites the small index that lists them.
+function Send-Timeline {
+    param($State, $Doc, [string]$Key, [string]$GistId, [scriptblock]$Publish)
+    # A new gist (Install.ps1 -Rotate) holds none of the files yet.
+    $sent = if ((Get-Key $State 'gist') -eq (Get-ShortHash $GistId) -and (Get-Key $State 'parts')) { $State.parts } else { @{} }
+    $parts = Split-TimelineDocument $Doc
+    $files = [ordered]@{}; $hashes = @{}
+    foreach ($name in $parts.Keys) {
+        $json = $parts[$name] | ConvertTo-Json -Depth 12 -Compress
+        $hashes[$name] = Get-ShortHash $json
+        if ($sent[$name] -ne $hashes[$name]) { $files[$name] = Protect-TimelineJson -Json $json -Key $Key }
+    }
+    foreach ($name in @($sent.Keys)) { if (-not $hashes.Contains($name)) { $files[$name] = $null } }
+    $index = [ordered]@{
+        schema = 1; index = $true; generated_at = $Doc.generated_at; from = $Doc.from; complete = $Doc.complete
+        roots = @($Doc.roots); days = @($parts.Keys)
+    }
+    $core = Get-ShortHash ($index.complete, $index.roots, $index.days | ConvertTo-Json -Depth 4 -Compress)
+    if (-not $files.Count -and (Get-Key $State 'last_hash') -eq $core) { return $false }
+    $files['timeline.json'] = Protect-TimelineJson -Json ($index | ConvertTo-Json -Depth 4 -Compress) -Key $Key
+    # GitHub returns a gist file inline up to 1 MB, and the page refuses more than 4 MB.
+    foreach ($text in $files.Values) { if ($text -and $text.Length -gt 3500000) { throw 'timeline: one day has too much data for the page' } }
+    & $Publish $GistId $files
+    $State['gist'] = Get-ShortHash $GistId; $State['parts'] = $hashes; $State['last_hash'] = $core
+    $true
+}
+
 # config.json "timeline": {"publishEveryMinutes": 30, "days": 21, "budgetSeconds": 45, "cloud": true}. Absent: nothing happens.
 function Invoke-AiUsageTimeline {
     param([string]$ConfigDir, $Config, $ClaudeSource, [datetimeoffset]$Now, [switch]$NoPublish,
-        [object[]]$Roots, [double]$MaxSeconds = 150, [scriptblock]$CloudFetch, [scriptblock]$Publish = { param($Id, $Text) Publish-TimelineGist -GistId $Id -Text $Text })
+        [object[]]$Roots, [double]$MaxSeconds = 150, [scriptblock]$CloudFetch, [scriptblock]$Publish = { param($Id, $Files) Publish-TimelineGist -GistId $Id -Files $Files })
     $settings = Get-Key $Config 'timeline'
     if ($null -eq $settings) { return }
     $int = { param($name, $default, $max) $n = 0; if ([int]::TryParse([string](Get-Key $settings $name), [ref]$n) -and $n -gt 0) { [Math]::Min($n, $max) } else { $default } }
@@ -802,17 +899,11 @@ function Invoke-AiUsageTimeline {
     if (-not $key) { throw 'timeline: not published without an encryption key; run Install.ps1' }
     $last = ConvertTo-Epoch $state.last_publish
     if ($null -ne $last -and $Now.ToUnixTimeSeconds() - $last -lt $every * 60 - 30) { return }
-    $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(
-                ($doc.rows, $doc.meter, $doc.cloud, $doc.routines, $doc.sessions, $doc.complete | ConvertTo-Json -Depth 12 -Compress))))
-    if ($hash -eq $state.last_hash) { return }
-    $text = Protect-TimelineJson -Json $json -Key $key
-    # GitHub returns a gist file inline up to 1 MB; the page refuses more than 4 MB.
-    if ($text.Length -gt 3500000) { throw 'timeline: too much data for the page; lower timeline.days in config.json' }
-    & $Publish ([string](Get-Key $Config 'gistId')) $text
-    $state.last_publish = $Now.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); $state.last_hash = $hash
+    if (-not (Send-Timeline -State $state -Doc $doc -Key $key -GistId ([string](Get-Key $Config 'gistId')) -Publish $Publish)) { return }
+    $state.last_publish = $Now.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
     Save-TimelineState $state $statePath
 }
 
 Export-ModuleMember -Function Invoke-AiUsageTimeline, New-TimelineState, Read-TimelineState, Save-TimelineState, Update-FromTranscript,
     Update-TimelineTranscripts, Remove-OldTimelineData, Update-TimelineMeter, Get-CloudActivity, Get-CallPoints, Get-TimelineWeights,
-    ConvertTo-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots
+    ConvertTo-TimelineDocument, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots

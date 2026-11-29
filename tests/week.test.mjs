@@ -36,9 +36,9 @@ async function boot({ hash = "#" + A + "." + KEY, saved = {}, file, status = 200
     localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) },
     fetch: async (url) => {
       fetched.push(url);
-      if (!url.startsWith("https://api.github.com/")) return new Response(file);
-      const entry = truncated ? { truncated: true, raw_url: truncated } : { content: file };
-      return new Response(JSON.stringify({ files: file === undefined ? {} : { "timeline.json": entry } }), { status });
+      if (!url.startsWith("https://api.github.com/")) return new Response(file[url.split("/").pop()]);
+      const entries = Object.entries(file || {}).map(([name, content]) => [name, truncated ? { truncated: true, raw_url: truncated + name } : { content }]);
+      return new Response(JSON.stringify({ files: Object.fromEntries(entries) }), { status });
     },
   };
   vm.createContext(ctx);
@@ -52,10 +52,17 @@ async function boot({ hash = "#" + A + "." + KEY, saved = {}, file, status = 200
 // Objects made inside the page have another realm's prototypes; a JSON round trip makes them comparable.
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
-function seal(d, key = KEY) {
+function sealOne(d, key) {
   const iv = crypto.randomBytes(12), c = crypto.createCipheriv("aes-256-gcm", Buffer.from(key, "base64url"), iv);
   const ct = Buffer.concat([c.update(zlib.gzipSync(JSON.stringify(d))), c.final(), c.getAuthTag()]);
   return JSON.stringify({ v: 1, enc: "A256GCM", zip: "gzip", iv: iv.toString("base64url"), ct: ct.toString("base64url") });
+}
+// The gist's files: the index and its daily documents.
+function seal(d, key = KEY, parts = [d]) {
+  const days = parts.map((_, i) => `timeline-2026-10-0${i + 1}.json`);
+  const files = { "timeline.json": sealOne({ schema: 1, index: true, generated_at: d.generated_at, complete: d.complete, roots: d.roots, days }, key) };
+  parts.forEach((part, i) => { files[days[i]] = sealOne(part, key); });
+  return files;
 }
 
 test("the page's script is the one its content security policy allows", () => {
@@ -197,13 +204,27 @@ test("the week starts a week before the meter's reset, and times are US Eastern"
 });
 
 test("a long file is downloaded from GitHub's raw host only", async () => {
-  const sealed = seal(doc());
-  const p = await boot({ truncated: "https://gist.githubusercontent.com/example/raw/timeline.json", file: sealed });
+  const files = seal(doc());
+  const p = await boot({ truncated: "https://gist.githubusercontent.com/example/raw/", file: files });
   assert.match(p.app(), /Sample work/);
   assert.equal(p.fetched[1], "https://gist.githubusercontent.com/example/raw/timeline.json");
-  const q = await boot({ truncated: "https://example.com/timeline.json", file: sealed });
+  const q = await boot({ truncated: "https://example.com/", file: files });
   assert.match(q.app(), /no usable download link/);
   assert.equal(q.fetched.length, 1);
+});
+
+test("daily files are joined, with a session kept as one across days", async () => {
+  const one = doc(), two = doc({ meter: [], rows: [row(T - H + 300, 1)] });
+  one.sessions[0].key = two.sessions[0].key = "k1";
+  two.sessions[0].title = "Sample work, renamed";
+  two.models = ["claude-sonnet-5-5"];
+  const p = await boot({ file: seal(one, KEY, [one, two]) });
+  assert.deepEqual(plain(p.run("[state.doc.sessions.length, state.doc.rows.length, state.doc.models, state.doc.rows.map((r) => r[3])]")),
+    [1, 2, ["claude-opus-5-5", "claude-sonnet-5-5"], [0, 1]]);
+  assert.match(p.app(), /Sample work, renamed/);
+  const gone = seal(one, KEY, [one, two]);
+  delete gone["timeline-2026-10-02.json"];
+  assert.match((await boot({ file: gone })).app(), /timeline-2026-10-02\.json is missing/);
 });
 
 test("#demo draws sample data without fetching", async () => {
@@ -212,12 +233,20 @@ test("#demo draws sample data without fetching", async () => {
   assert.equal(p.fetched.length, 0);
 });
 
-test("a timeline encrypted by the PowerShell collector opens in the page", async (t) => {
+test("a timeline split and encrypted by the PowerShell collector opens in the page", async (t) => {
   const psm1 = fileURLToPath(new URL("../collector/Timeline.psm1", import.meta.url));
-  const r = spawnSync("pwsh", ["-NoProfile", "-Command", "Import-Module $env:T_MODULE -Force; Protect-TimelineJson -Json $env:T_JSON -Key $env:T_KEY"],
-    { encoding: "utf8", env: { ...process.env, T_MODULE: psm1, T_KEY: KEY, T_JSON: JSON.stringify(doc()) } });
+  const script = `Import-Module $env:T_MODULE -Force
+    $d = $env:T_JSON | ConvertFrom-Json -AsHashtable -Depth 12
+    $parts = Split-TimelineDocument $d
+    $files = @{ 'timeline.json' = Protect-TimelineJson -Json (@{ schema = 1; generated_at = '2026-10-04T11:59:00Z'; complete = $true; roots = @(); days = @($parts.Keys) } | ConvertTo-Json -Depth 4 -Compress) -Key $env:T_KEY }
+    foreach ($n in $parts.Keys) { $files[$n] = Protect-TimelineJson -Json ($parts[$n] | ConvertTo-Json -Depth 12 -Compress) -Key $env:T_KEY }
+    $files | ConvertTo-Json -Compress`;
+  const d = doc({ cloud: [["remote_projects", [T - 26 * H, T - H], []]] });
+  const r = spawnSync("pwsh", ["-NoProfile", "-Command", script], { encoding: "utf8", env: { ...process.env, T_MODULE: psm1, T_KEY: KEY, T_JSON: JSON.stringify(d) } });
   if (r.error?.code === "ENOENT") return t.skip("pwsh is not on PATH");
   assert.equal(r.status, 0, r.stderr);
-  const p = await boot({ file: r.stdout.trim() });
+  const files = JSON.parse(r.stdout);
+  assert.ok(Object.keys(files).length >= 3, "an index and one file for each of two days");
+  const p = await boot({ file: files });
   assert.match(p.app(), /Sample work/);
 });

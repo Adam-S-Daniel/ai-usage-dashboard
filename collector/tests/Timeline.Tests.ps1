@@ -244,15 +244,16 @@ Describe 'Invoke-AiUsageTimeline' {
         $key = 'A' * 43
         $config = [pscustomobject]@{ timeline = [pscustomobject]@{}; key = $key; gistId = 'abc' }
         $roots = @(@{ name = 'windows'; path = $projects; ok = $true })
-        $sent = [Collections.Generic.List[string]]::new()
-        $publish = { param($Id, $Text) $sent.Add($Text) }.GetNewClosure()
+        $sent = [Collections.Generic.List[object]]::new()
+        $publish = { param($Id, $Files) $sent.Add($Files) }.GetNewClosure()
         $now = $script:Now
         Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $now -Roots $roots -Publish $publish
         $sent.Count | Should -Be 1
         $json = Get-Content -Raw (Join-Path $dir 'timeline.json')
         $json.Contains('SECRET') | Should -Be $false
         (Get-Content -Raw (Join-Path $dir 'timeline-state.json')).Contains('SECRET') | Should -Be $false
-        $sent[0].Contains('sample-repo') | Should -Be $false
+        (@($sent[0].Keys) -join ',') | Should -Be 'timeline-2026-10-04.json,timeline.json'
+        (@($sent[0].Values) -join '').Contains('sample-repo') | Should -Be $false
         $doc = $json | ConvertFrom-Json
         $doc.rows.Count | Should -Be 1
         $doc.rows[0][5] | Should -Be 2
@@ -264,12 +265,34 @@ Describe 'Invoke-AiUsageTimeline' {
         Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $now.AddMinutes(20) -Roots $roots -Publish $publish
         $sent.Count | Should -Be 1
     }
+    It 'sends only the days that changed, deletes the ones that left, and resends all to a new gist' {
+        $dir = New-Dir; $projects = Join-Path $dir 'projects'; $file = Join-Path $projects 'p/session-aaaa.jsonl'
+        Write-Lines $file (New-Call -Time '2026-10-02T10:00:00Z' -Request 'a'), (New-Call -Time '2026-10-04T10:00:00Z' -Request 'b')
+        $config = [pscustomobject]@{ timeline = [pscustomobject]@{ days = 7 }; key = 'A' * 43; gistId = 'abc' }
+        $roots = @(@{ name = 'windows'; path = $projects; ok = $true })
+        $sent = [Collections.Generic.List[object]]::new()
+        $publish = { param($Id, $Files) $sent.Add($Files) }.GetNewClosure()
+        $run = { param($at) Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $at -Roots $roots -Publish $publish }
+        & $run $script:Now
+        (@($sent[0].Keys) -join ',') | Should -Be 'timeline-2026-10-02.json,timeline-2026-10-04.json,timeline.json'
+        Write-Lines $file (New-Call -Time '2026-10-04T11:00:00Z' -Request 'c')
+        & $run $script:Now.AddHours(1)
+        (@($sent[1].Keys) -join ',') | Should -Be 'timeline-2026-10-04.json,timeline.json'
+        # Eight days after the first call it is outside the window: its file is deleted.
+        & $run $script:Now.AddDays(6)
+        $sent[2].Contains('timeline-2026-10-02.json') | Should -Be $true
+        $sent[2]['timeline-2026-10-02.json'] | Should -Be $null
+        $sent[2].Contains('timeline-2026-10-04.json') | Should -Be $false
+        $config.gistId = 'def'
+        & $run $script:Now.AddDays(6).AddHours(1)
+        $sent[3].Contains('timeline-2026-10-04.json') | Should -Be $true
+    }
     It 'refuses to publish without a key' {
         $dir = New-Dir
         $config = [pscustomobject]@{ timeline = [pscustomobject]@{}; gistId = 'abc' }
-        $sent = [Collections.Generic.List[string]]::new()
+        $sent = [Collections.Generic.List[object]]::new()
         $message = try {
-            Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $script:Now -Roots @() -Publish ({ param($Id, $Text) $sent.Add($Text) }.GetNewClosure())
+            Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $script:Now -Roots @() -Publish ({ param($Id, $Files) $sent.Add($Files) }.GetNewClosure())
         }
         catch { $_.Exception.Message }
         $message | Should -Be 'timeline: not published without an encryption key; run Install.ps1'
