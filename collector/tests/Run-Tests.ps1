@@ -1,8 +1,8 @@
 # Runs the tests with Pester 5 when installed; otherwise with a minimal built-in shim
 # that supports BeforeAll / Describe / It / Should -Be.
-$testFile = "$PSScriptRoot/AiUsage.Tests.ps1"
+$testFiles = "$PSScriptRoot/AiUsage.Tests.ps1", "$PSScriptRoot/Timeline.Tests.ps1"
 if (Get-Module -ListAvailable Pester | Where-Object { $_.Version.Major -ge 5 }) {
-    $r = Invoke-Pester -Path $testFile -PassThru
+    $r = Invoke-Pester -Path $testFiles -PassThru
     exit $r.FailedCount
 }
 
@@ -24,6 +24,6 @@ function Should {
         }
     }
 }
-. $testFile
+foreach ($testFile in $testFiles) { . $testFile }
 Write-Host "`nPassed: $script:Pass  Failed: $script:Fail"
 exit $script:Fail

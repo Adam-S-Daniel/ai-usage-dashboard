@@ -1,0 +1,252 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+import crypto from "node:crypto";
+import zlib from "node:zlib";
+import { spawnSync } from "node:child_process";
+
+const html = fs.readFileSync(new URL("../week.html", import.meta.url), "utf8").replace(/\r\n?/g, "\n");
+const script = html.match(/<script>([\s\S]*?)<\/script>/i)[1];
+const NOW = Date.parse("2026-10-04T12:00:00Z"), T = NOW / 1000, H = 3600, RESET = Date.parse("2026-10-05T16:00:00Z") / 1000;
+class FakeDate extends Date {
+  constructor(...a) { if (a.length) super(...a); else super(NOW); }
+  static now() { return NOW; }
+}
+const A = "a".repeat(20), KEY = crypto.randomBytes(32).toString("base64url"), OTHER = crypto.randomBytes(32).toString("base64url");
+
+// One row: [t, session, agent, model, effort, calls, input, w5, w1, read, output, points, assumed share, tools]
+const row = (t, points, extra = {}) => [t, 0, extra.agent ?? -1, 0, 0, 1, 10, 20, 30, 1000, 100, points, extra.assumed ?? 0.1, [["Bash", 2]]];
+const doc = (over = {}) => ({
+  schema: 1, generated_at: new Date(NOW - 6e4).toISOString(), usd_per_point: 10, weights: "sample", complete: true,
+  roots: [{ name: "windows", ok: true }], meter: [[T - 2 * H, 10, 1, RESET], [T - H, 15, 1, RESET]],
+  models: ["claude-opus-5-5"], efforts: ["high"],
+  sessions: [{ id: "abc", title: "Sample work", surface: "thread", repo: "sample-repo", root: "wsl", remote: false, prs: ["example/sample-repo#4"] }],
+  agents: [], rows: [row(T - 2 * H + 300, 2)], cloud: [], routines: [], ...over,
+});
+
+async function boot({ hash = "#" + A + "." + KEY, saved = {}, file, status = 200, truncated } = {}) {
+  const els = {}, fetched = [], store = new Map(Object.entries(saved)), listeners = {};
+  const el = () => ({ textContent: "", innerHTML: "", disabled: false, style: {}, clientWidth: 900, addEventListener(t, f) { this["on" + t] = f; } });
+  const ctx = {
+    document: { querySelector: (s) => (els[s] ||= el()), addEventListener(t, f) { listeners[t] = f; }, hidden: false },
+    addEventListener() {}, setInterval() {}, setTimeout, clearTimeout, console, Date: FakeDate, Intl, atob, TextDecoder, Response, DecompressionStream,
+    crypto: globalThis.crypto, URL, location: { hash },
+    localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) },
+    fetch: async (url) => {
+      fetched.push(url);
+      if (!url.startsWith("https://api.github.com/")) return new Response(file[url.split("/").pop()]);
+      const entries = Object.entries(file || {}).map(([name, content]) => [name, truncated ? { truncated: true, raw_url: truncated + name } : { content }]);
+      return new Response(JSON.stringify({ files: Object.fromEntries(entries) }), { status });
+    },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(script, ctx);
+  const text = () => els["#app"]?.innerHTML ?? "";
+  for (let i = 0; i < 20000 && !text(); i++) await new Promise((r) => setImmediate(r));
+  // Test data goes into the page as a value, never as source text.
+  const run = (code, input) => { ctx.input = input; return vm.runInContext(code, ctx); };
+  return { ctx, els, fetched, store, listeners, app: text, run };
+}
+// Objects made inside the page have another realm's prototypes; a JSON round trip makes them comparable.
+const plain = (v) => JSON.parse(JSON.stringify(v));
+
+function sealOne(d, key) {
+  const iv = crypto.randomBytes(12), c = crypto.createCipheriv("aes-256-gcm", Buffer.from(key, "base64url"), iv);
+  const ct = Buffer.concat([c.update(zlib.gzipSync(JSON.stringify(d))), c.final(), c.getAuthTag()]);
+  return JSON.stringify({ v: 1, enc: "A256GCM", zip: "gzip", iv: iv.toString("base64url"), ct: ct.toString("base64url") });
+}
+// The gist's files: the index and its daily documents.
+function seal(d, key = KEY, parts = [d]) {
+  const days = parts.map((_, i) => `timeline-2026-10-0${i + 1}.json`);
+  const files = { "timeline.json": sealOne({ schema: 1, index: true, generated_at: d.generated_at, complete: d.complete, roots: d.roots, days }, key) };
+  parts.forEach((part, i) => { files[days[i]] = sealOne(part, key); });
+  return files;
+}
+
+test("the page's script is the one its content security policy allows", () => {
+  const csp = html.match(/http-equiv="Content-Security-Policy" content="([^"]*)"/)[1];
+  assert.ok(csp.includes(`script-src 'sha256-${crypto.createHash("sha256").update(script, "utf8").digest("base64")}'`));
+  assert.ok(csp.startsWith("default-src 'none'"));
+  assert.ok(html.indexOf("Content-Security-Policy") < html.indexOf("<script"));
+});
+
+test("an encrypted, gzipped timeline is drawn with its work, model, effort and confidence", async () => {
+  const p = await boot({ file: seal(doc()) });
+  assert.match(p.app(), /Sample work/);
+  assert.match(p.app(), /opus-5-5/);
+  assert.match(p.app(), /high effort/);
+  assert.match(p.app(), /class="conf high"/);
+  const links = [...p.app().matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+  assert.ok(links.length > 0 && links.every((h) => h === "https://github.com/example/sample-repo/pull/4"));
+  assert.equal(p.store.size, 0, "this page never saves a link");
+});
+
+test("hostile strings are escaped and a hostile number is refused", async () => {
+  const bad = doc();
+  bad.sessions[0].title = '"><img src=x onerror=1>';
+  bad.sessions[0].prs = ["javascript:alert(1)#1"];
+  const p = await boot({ file: seal(bad) });
+  assert.doesNotMatch(p.app(), /<img|href="javascript/);
+  assert.match(p.app(), /&lt;img/);
+  const worse = doc();
+  worse.rows[0][5] = "<img src=x>";
+  const q = await boot({ file: seal(worse) });
+  assert.doesNotMatch(q.app(), /<img/);
+  assert.match(q.app(), /timeline\.json is malformed: rows\[0\]/);
+});
+
+test("a wrong key, a missing file and a link unlike the saved one are explained, and nothing else is fetched", async () => {
+  assert.match((await boot({ file: seal(doc(), OTHER) })).app(), /key does not match/);
+  assert.match((await boot({})).app(), /No timeline in the gist yet/);
+  const p = await boot({ saved: { gist: "b".repeat(20) + "." + OTHER }, file: seal(doc()) });
+  assert.match(p.app(), /differs from the one saved/);
+  assert.equal(p.fetched.length, 0);
+});
+
+const split = (p, d) => plain(p.run("infer(input, entries(input))", d));
+const total = (a) => a.reduce((t, e) => t + e.points, 0);
+
+test("the meter's rise splits into what the logs cover and what is inferred, and the two add up to it", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const s = split(p, doc());
+  assert.equal(total(s.covered).toFixed(9), "2.000000000");
+  assert.equal(total(s.extra).toFixed(9), "3.000000000");
+  assert.ok(s.extra.every((e) => e.surface === "unlogged" && e.confidence === "low" && e.inferred));
+  // Logs that estimate more than the meter rose cover all of it and no more.
+  const over = split(p, doc({ rows: [row(T - 2 * H + 300, 6)] }));
+  assert.equal(total(over.covered), 5);
+  assert.deepEqual(over.extra, []);
+});
+
+test("unexplained use is called cloud only within 15 minutes of a trace, not across a session's idle days", async () => {
+  const p = await boot({ file: seal(doc()) });
+  // One session with a trace two days before the rise and one inside it: only the buckets near the latter count.
+  const s = split(p, doc({ rows: [], meter: [[T - 3 * H, 10, 1, RESET], [T - H, 15, 1, RESET]], cloud: [["remote_projects", [T - 50 * H, T - 2 * H], []]] }));
+  const cloud = s.extra.filter((e) => e.surface === "guess"), none = s.extra.filter((e) => e.surface === "unlogged");
+  assert.ok(cloud.length > 0 && none.length > 0);
+  assert.ok(cloud.every((e) => Math.abs(e.t - (T - 2 * H)) <= 900));
+  assert.equal((total(cloud) + total(none)).toFixed(9), "5.000000000");
+});
+
+test("an estimate the meter shows later is not counted twice, and a weekly reset starts over", async () => {
+  const p = await boot({ file: seal(doc()) });
+  assert.deepEqual(split(p, doc({ meter: [[T - 2 * H, 10, 0, RESET], [T - 2 * H + 600, 10, 0, RESET], [T - H, 12, 0, RESET]] })).extra, []);
+  const next = RESET + 7 * 86400;
+  const s = split(p, doc({ rows: [], meter: [[T - 2 * H, 90, 0, RESET], [T - H, 4, 0, next]] }));
+  assert.equal(total(s.extra).toFixed(9), "4.000000000");
+  assert.deepEqual(s.resets, [T - H]);
+});
+
+test("unexplained rise lands between its two readings, and after a reset in the new week", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const s = split(p, doc({ rows: [], meter: [[T - 3 * H + 10, 10, 1, RESET], [T - 3 * H + 910, 13, 1, RESET]] }));
+  assert.ok(s.extra.every((e) => e.t > T - 3 * H + 10 && e.t < T - 3 * H + 910));
+  assert.equal(total(s.extra).toFixed(9), "3.000000000");
+  // A first reading of 2 after the reset belongs to the new week, in one bucket just before that reading.
+  const next = RESET + 7 * 86400;
+  const r = split(p, doc({ rows: [], meter: [[RESET - 300, 90, 0, RESET], [RESET + 310, 2, 0, next]] }));
+  assert.deepEqual(r.extra.map((e) => [e.t, e.points]), [[RESET + 300, 2]]);
+});
+
+test("the week's steepest rises are labelled with the work behind them", async () => {
+  const meter = [[T - 20 * H, 1, 0, RESET], [T - 19 * H, 9, 0, RESET], [T - 5 * H, 9, 0, RESET], [T - 4 * H, 14, 0, RESET]];
+  const p = await boot({ file: seal(doc({ meter, rows: [row(T - 20 * H + 300, 7)] })) });
+  const found = plain(p.run("state.rises.map((r) => [r.up, r.what])"));
+  assert.deepEqual(found, [[8, "Sample work"], [5, "mostly not logged here"]]);
+  assert.match(p.app(), /\+8% ·/);
+});
+
+test("the projection carries the week's average pace to the reset, or to when it runs out", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const run = (used, elapsed) => plain(p.run("projection(input, input.at)", { used, at: 1000000 + elapsed, week: { start: 1000000, end: 1000000 + 7 * 86400 } }));
+  assert.deepEqual(run(20, 86400), { atReset: 140, full: 1000000 + 5 * 86400 });
+  assert.deepEqual(run(10, 86400), { atReset: 70, full: null });
+  assert.equal(run(1, 3600), null);
+});
+
+test("what may also have been running is listed with how likely it was", async () => {
+  const p = await boot({ file: seal(doc({ cloud: [["remote_projects", [T - 2 * H + 300], ["sample-skill"]]] })) });
+  assert.match(p.app(), /May also have been running/);
+  assert.match(p.app(), /Cloud project thread session/);
+  assert.match(p.app(), /skills: sample-skill/);
+  assert.match(p.app(), />likely</);
+});
+
+test("arrow keys step through five-minute buckets", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const press = (key) => p.listeners.keydown({ key, preventDefault() {} });
+  press("ArrowRight");
+  assert.equal(p.run("state.bucket === state.from"), true);
+  press("ArrowRight");
+  assert.equal(p.run("state.bucket - state.from"), 300);
+  press("Escape");
+  assert.equal(p.run("state.bucket"), null);
+});
+
+test("a routine's logged cost becomes cloud points spread over the minutes it ran", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const list = plain(p.run("entries(input)", doc({ rows: [], routines: [[T - H, T - H + 600, "Sample routine", "claude-sonnet-5-5", 5]] })));
+  assert.equal(list.length, 2);
+  assert.ok(list.every((e) => e.surface === "cloud" && e.confidence === "medium" && e.points === 0.25));
+});
+
+test("confidence follows the share of assumed weights", async () => {
+  const p = await boot({ file: seal(doc()) });
+  assert.deepEqual(plain(p.run("[rowConfidence(1, 0.1), rowConfidence(1, 0.5), rowConfidence(1, 0.9), rowConfidence(null, null)]")), ["high", "medium", "low", "low"]);
+});
+
+test("the week starts a week before the meter's reset, and times are US Eastern", async () => {
+  const p = await boot({ file: seal(doc()) });
+  assert.deepEqual(plain(p.run("weeks(state.doc)")), [{ start: RESET - 7 * 86400, end: RESET }]);
+  assert.match(p.els["#range"].textContent, /Mon, Sep 28, 12:00 PM to Mon, Oct 5, 12:00 PM ET/);
+});
+
+test("a long file is downloaded from GitHub's raw host only", async () => {
+  const files = seal(doc());
+  const p = await boot({ truncated: "https://gist.githubusercontent.com/example/raw/", file: files });
+  assert.match(p.app(), /Sample work/);
+  assert.equal(p.fetched[1], "https://gist.githubusercontent.com/example/raw/timeline.json");
+  const q = await boot({ truncated: "https://example.com/", file: files });
+  assert.match(q.app(), /no usable download link/);
+  assert.equal(q.fetched.length, 1);
+});
+
+test("daily files are joined, with a session kept as one across days", async () => {
+  const one = doc(), two = doc({ meter: [], rows: [row(T - H + 300, 1)] });
+  one.sessions[0].key = two.sessions[0].key = "k1";
+  two.sessions[0].title = "Sample work, renamed";
+  two.models = ["claude-sonnet-5-5"];
+  const p = await boot({ file: seal(one, KEY, [one, two]) });
+  assert.deepEqual(plain(p.run("[state.doc.sessions.length, state.doc.rows.length, state.doc.models, state.doc.rows.map((r) => r[3])]")),
+    [1, 2, ["claude-opus-5-5", "claude-sonnet-5-5"], [0, 1]]);
+  assert.match(p.app(), /Sample work, renamed/);
+  const gone = seal(one, KEY, [one, two]);
+  delete gone["timeline-2026-10-02.json"];
+  assert.match((await boot({ file: gone })).app(), /timeline-2026-10-02\.json is missing/);
+});
+
+test("#demo draws sample data without fetching", async () => {
+  const p = await boot({ hash: "#demo" });
+  assert.match(p.app(), /Sample:/);
+  assert.equal(p.fetched.length, 0);
+});
+
+test("a timeline split and encrypted by the PowerShell collector opens in the page", async (t) => {
+  const psm1 = fileURLToPath(new URL("../collector/Timeline.psm1", import.meta.url));
+  const script = `Import-Module $env:T_MODULE -Force
+    $d = $env:T_JSON | ConvertFrom-Json -AsHashtable -Depth 12
+    $parts = Split-TimelineDocument $d
+    $files = @{ 'timeline.json' = Protect-TimelineJson -Json (@{ schema = 1; generated_at = '2026-10-04T11:59:00Z'; complete = $true; roots = @(); days = @($parts.Keys) } | ConvertTo-Json -Depth 4 -Compress) -Key $env:T_KEY }
+    foreach ($n in $parts.Keys) { $files[$n] = Protect-TimelineJson -Json ($parts[$n] | ConvertTo-Json -Depth 12 -Compress) -Key $env:T_KEY }
+    $files | ConvertTo-Json -Compress`;
+  const d = doc({ cloud: [["remote_projects", [T - 26 * H, T - H], []]] });
+  const r = spawnSync("pwsh", ["-NoProfile", "-Command", script], { encoding: "utf8", env: { ...process.env, T_MODULE: psm1, T_KEY: KEY, T_JSON: JSON.stringify(d) } });
+  if (r.error?.code === "ENOENT") return t.skip("pwsh is not on PATH");
+  assert.equal(r.status, 0, r.stderr);
+  const files = JSON.parse(r.stdout);
+  assert.ok(Object.keys(files).length >= 3, "an index and one file for each of two days");
+  const p = await boot({ file: files });
+  assert.match(p.app(), /Sample work/);
+});

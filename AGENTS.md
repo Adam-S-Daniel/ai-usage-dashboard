@@ -63,5 +63,9 @@ Workflows name actions by release tag; [`.github/workflows/actions.lock`](.githu
 
 | Job | Salient paths |
 |---|---|
-| `node-test` | `index.html`, `tests/**`, `collector/AiUsage.psm1` (encryption interoperability), `.github/workflows/ci.yml`, `.github/workflows/actions.lock` |
-| `pester` | `collector/AiUsage.psm1`, `collector/tests/**`, `tests/fixtures/**` (the real loop status fixture), `.github/workflows/*`, `.github/actions/*` (lockfile verification covers every workflow and local action) |
+| `node-test` | `index.html`, `week.html`, `tests/**`, `collector/AiUsage.psm1` and `collector/Timeline.psm1` (encryption interoperability), `.github/workflows/ci.yml`, `.github/workflows/actions.lock` |
+| `pester` | `collector/AiUsage.psm1`, `collector/Timeline.psm1`, `collector/timeline-weights.json`, `collector/tests/**`, `tests/fixtures/**` (the real loop status fixture), `.github/workflows/*`, `.github/actions/*` (lockfile verification covers every workflow and local action) |
+
+### The installed checkout is live
+
+`Install.ps1` registers the scheduled task against `collector/Collect.ps1` in the checkout it ran from, every 5 minutes. Switching that checkout's branch, or editing files in it, changes what runs and publishes. Develop in another clone.

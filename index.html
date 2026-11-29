@@ -31,6 +31,7 @@ h2{font-size:15px;margin:0 0 2px}
 .sub{color:var(--ink2);font-size:13px}
 button{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--axis);border-radius:8px;padding:8px 14px;min-height:40px}
 button:active{opacity:.6}
+.btn{display:inline-block;color:var(--ink);background:var(--surface);border:1px solid var(--axis);border-radius:8px;padding:8px 14px;min-height:40px;text-decoration:none}
 .card{background:var(--surface);border:1px solid var(--grid);border-radius:12px;padding:14px;margin-bottom:12px}
 .banner{border-color:var(--warn)}
 .meter{margin-top:14px}
@@ -76,7 +77,7 @@ details.calc b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-num
 <main>
 <header>
   <div><h1>AI Usage</h1><div class="sub" id="updated">Loading…</div></div>
-  <button id="refresh">Refresh</button>
+  <nav><a class="btn" href="week.html">The week</a> <button id="refresh">Refresh</button></nav>
 </header>
 <div id="app"></div>
 </main>
