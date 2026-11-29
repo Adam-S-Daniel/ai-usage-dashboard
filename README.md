@@ -56,21 +56,21 @@ The local `~/.config/ai-usage/usage.json` is plaintext compact JSON followed by 
 
 ## The week (optional)
 
-`week.html` (linked from the main page as "The week") draws one weekly window: the account meter against an even pace, the rate per hour by surface, and a five-minute view of what was running, with model, effort, tokens, tools, pull requests and a confidence level per row. Times are US Eastern. Turn it on with `"timeline": {}` in `~/.config/ai-usage/config.json`; optional keys are `publishEveryMinutes` (15), `days` (21, at most 28) and `budgetSeconds` (45, the most one run spends reading transcripts; the first read finishes over a few runs). Without the key nothing is read and the page says how to turn it on.
+`week.html` (linked from the main page as "The week") draws one weekly window: the account meter against an even pace, the rate per hour by surface, and a five-minute view of what was running, with model, effort, tokens, tools, pull requests and a confidence level per row. Times are US Eastern. Turn it on with `"timeline": {}` in `~/.config/ai-usage/config.json`; optional keys are `publishEveryMinutes` (30), `days` (21, at most 28) and `budgetSeconds` (45, the most one run spends reading transcripts; the first read finishes over a few runs). Without the key nothing is read and the page says how to turn it on.
 
 It adds no model or Claude API calls: `collector/Timeline.psm1` only reads files already on the machine.
 
 | What you see | Where it comes from | Confidence |
 |---|---|---|
 | Cumulative line | the weekly meter readings the collector already takes, plus the `meterHistory` CSV | the meter itself |
-| Project threads, desktop, CLI, headless, subagents | Claude Code transcripts (Windows, and WSL while it is running); tokens turned into percent of the week with `collector/timeline-weights.json` | high or medium; low where the weights are mostly assumed |
+| Project threads, desktop, CLI, headless, Cowork, subagents | Claude Code transcripts (Windows, WSL while it is running, and the desktop app's Cowork folder); tokens turned into percent of the week with `collector/timeline-weights.json` | high or medium; low where the weights are mostly assumed |
 | Cloud routines | `spend/routine-fires.jsonl` in the `meterHistory` clone, priced from its dollar cost | medium |
-| Cloud (inferred) | the meter rose beyond the logs while the clone's `events/` show a cloud session | low |
+| Cloud (inferred) | the meter rose beyond the logs within 15 minutes of a cloud session's event in the clone's `events/` | low |
 | Not logged (inferred) | the meter rose with no trace: claude.ai chat, another device, or cloud | low |
 
 Cloud sessions (the last three rows) exist only as far as the `meterHistory` clone is a usage-events clone; without it everything unexplained is "not logged". Codex use is not on this page.
 
-The data is a second gist file, `timeline.json`: gzip, then the same AES-256-GCM key as `usage.json`; never published without a key. It holds session titles, repository folder names, pull request numbers and tool names. No prompt or reply text, with one exception: a project thread that never named itself is titled with the first line (90 characters at most) of the task it was given. The gist keeps every revision, so the file is sent only when it changed, at most every `publishEveryMinutes`; `Install.ps1 -Rotate` drops the history.
+The data is a second gist file, `timeline.json`: gzip, then the same AES-256-GCM key as `usage.json`; never published without a key. It holds session titles, repository folder and branch names, pull request numbers, tool and skill names, and each subagent's short description (120 characters at most, written by the Claude that started it). No prompt or reply text, with one exception: a project thread that never named itself is titled with the first telling line (90 characters at most) of the task it was given. The gist keeps every revision, so the file is sent only when it changed, at most every `publishEveryMinutes`; `Install.ps1 -Rotate` drops the history.
 
 ## Tests and CI
 

@@ -59,7 +59,7 @@ function Save-TimelineState($State, [string]$Path) {
 
 function Get-SessionRecord($State, [string]$Id) {
     if (-not $State.sessions.Contains($Id)) {
-        $State.sessions[$Id] = @{ title = $null; title_rank = 0; entrypoint = $null; thread = $false; remote = $false; repo = $null; root = $null; prs = @() }
+        $State.sessions[$Id] = @{ title = $null; title_rank = 0; entrypoint = $null; thread = $false; remote = $false; repo = $null; branch = $null; root = $null; prs = @() }
     }
     $State.sessions[$Id]
 }
@@ -100,17 +100,21 @@ function Get-TaskLine($Entry) {
     if ($null -eq $content) { $content = Get-Key (Get-Key $Entry 'message') 'content' }
     $texts = if ($content -is [string]) { @($content) } else { @(@($content) | ForEach-Object { Get-Key $_ 'text' }) }
     foreach ($t in $texts) {
-        if ($t -and $t -match '(?s)<(?:note|cited[^>]*|message[^>]*)>\s*(?<line>[^\r\n<]+)') {
-            $line = ($Matches.line -replace '\s+', ' ').Trim()
-            if ($line.Length -gt 90) { $line = $line.Substring(0, 90) }
-            return $line
+        if ($t -and $t -match '(?s)<(?:note|cited[^>]*|message[^>]*)>(?<body>[^<]+)') {
+            foreach ($raw in $Matches.body -split '\r?\n') {
+                $line = ($raw -replace '\s+', ' ').Trim()
+                # A line that only introduces the task says nothing about it.
+                if (-not $line -or $line -match '^(The note below|This is a |Hi\b|Hello\b)|:$') { continue }
+                if ($line.Length -gt 90) { $line = $line.Substring(0, 90) }
+                return $line
+            }
         }
     }
     $null
 }
 
 function Add-RowTokens($State, [string]$RowKey, [long[]]$Tokens, [int]$Calls) {
-    if (-not $State.rows.Contains($RowKey)) { $State.rows[$RowKey] = @{ n = 0; k = @(0, 0, 0, 0, 0); tools = @{} } }
+    if (-not $State.rows.Contains($RowKey)) { $State.rows[$RowKey] = @{ n = 0; k = @(0, 0, 0, 0, 0); tools = @{}; skills = @() } }
     $r = $State.rows[$RowKey]
     $r.n += $Calls
     $r.k = @(0..4 | ForEach-Object { [long]$r.k[$_] + $Tokens[$_] })
@@ -159,7 +163,10 @@ function Add-AssistantEntry($State, $Entry, [string]$FileId, [string]$SessionId,
         $seen.o = $tokens[4]
     }
     if ($State.rows.Contains($seen.k)) {
-        $tools = $State.rows[$seen.k].tools
+        $row = $State.rows[$seen.k]
+        $skill = [string](Get-Key $Entry 'attributionSkill')
+        if ($skill -and @($row.skills) -notcontains $skill -and @($row.skills).Count -lt 5) { $row.skills = @($row.skills) + $skill }
+        $tools = $row.tools
         foreach ($block in @(Get-Key $msg 'content')) {
             if ((Get-Key $block 'type') -ne 'tool_use') { continue }
             $name = [string](Get-Key $block 'name')
@@ -236,6 +243,8 @@ function Update-FromTranscript {
             'assistant' {
                 if (-not $s.entrypoint) { $s.entrypoint = [string](Get-Key $e 'entrypoint') }
                 if (-not $s.repo) { $s.repo = Get-RepoName (Get-Key $e 'cwd') }
+                $branch = [string](Get-Key $e 'gitBranch')
+                if ($branch -and $branch -ne 'HEAD') { $s.branch = $branch }
                 $s.root = $Root
                 if ($agentId -and -not $State.agents.Contains($agentId)) {
                     $a = @{ type = [string](Get-Key $e 'attributionAgent'); desc = $null }
@@ -280,14 +289,14 @@ function Get-TranscriptFiles($Root, [datetime]$Cut) {
         return
     }
     foreach ($file in [IO.DirectoryInfo]::new($Root.path).EnumerateFiles('*.jsonl', [IO.SearchOption]::AllDirectories)) {
-        if ($file.LastWriteTimeUtc -ge $Cut) { [pscustomobject]@{ path = $file.FullName; length = $file.Length; written = $file.LastWriteTimeUtc } }
+        if ($file.LastWriteTimeUtc -ge $Cut -and (-not (Get-Key $Root 'only') -or $file.FullName -like $Root.only)) { [pscustomobject]@{ path = $file.FullName; length = $file.Length; written = $file.LastWriteTimeUtc } }
     }
 }
 
 # Newest first, so the current week fills in before older ones. Returns $true when everything was read; $false when the
 # time budget ran out (the next run carries on) or a root could not be read.
 function Update-TimelineTranscripts {
-    param($State, [object[]]$Roots, [datetimeoffset]$Now, [int]$Days, [double]$BudgetSeconds = 45)
+    param($State, [object[]]$Roots, [datetimeoffset]$Now, [int]$Days, [double]$BudgetSeconds = 45, [scriptblock]$Checkpoint, [double]$CheckpointSeconds = 15)
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $cut = $Now.UtcDateTime.AddDays(-$Days)
     $complete = $true
@@ -302,8 +311,11 @@ function Update-TimelineTranscripts {
         }
         catch { $root.ok = $false; $complete = $false }
     }
+    $saved = 0.0
     foreach ($t in @($todo | Sort-Object written -Descending)) {
         if ($watch.Elapsed.TotalSeconds -ge $BudgetSeconds) { return $false }
+        # The scheduled task is killed at its time limit: what has been read is saved along the way.
+        if ($Checkpoint -and $watch.Elapsed.TotalSeconds - $saved -ge $CheckpointSeconds) { & $Checkpoint; $saved = $watch.Elapsed.TotalSeconds }
         try { Update-FromTranscript -State $State -Path $t.path -Root $t.root }
         catch { $complete = $false; Write-Warning "timeline: one transcript could not be read ($($_.Exception.GetType().Name))" }
     }
@@ -397,10 +409,13 @@ function Get-CloudActivity {
                 foreach ($e in Read-JsonLines $file.FullName) {
                     $id = [string](Get-Key $e 'session'); $t = ConvertTo-Epoch (Get-Key $e 'ts')
                     if (-not $id -or $null -eq $t -or $t -lt $from) { continue }
-                    if (-not $sessions.Contains($id)) { $sessions[$id] = @{ start = $t; end = $t; surface = 'cloud' } }
+                    # Only the moments a session left a trace: a session can sit idle for days between them.
+                    if (-not $sessions.Contains($id)) {
+                        $sessions[$id] = @{ times = [Collections.Generic.SortedSet[long]]::new(); skills = [Collections.Generic.SortedSet[string]]::new(); surface = 'cloud' }
+                    }
                     $s = $sessions[$id]
-                    if ($t -lt $s.start) { $s.start = $t }
-                    if ($t -gt $s.end) { $s.end = $t }
+                    $null = $s.times.Add([long]($t - ($t % $script:BucketSeconds)))
+                    if ((Get-Key $e 'kind') -eq 'skill' -and (Get-Key $e 'name')) { $null = $s.skills.Add([string](Get-Key $e 'name')) }
                     $surface = [string](Get-Key $e 'surface')
                     if ($surface -like 'remote*') { $s.surface = $surface }
                 }
@@ -420,7 +435,7 @@ function Get-CloudActivity {
             }
         }
     }
-    @{ sessions = @($sessions.Values | Sort-Object { $_.start }); routines = @($routines.Values | Sort-Object { $_.start }) }
+    @{ sessions = @($sessions.Values | Sort-Object { $_.times.Min }); routines = @($routines.Values | Sort-Object { $_.start }) }
 }
 
 # ---------- document ----------
@@ -435,6 +450,12 @@ function Get-CallPoints {
     param($Weights, [string]$Model, [long[]]$Tokens)
     $name = $Model -replace '\[.*\]$', '' -replace '-\d{8}$', ''
     $row = $Weights.models[$name]
+    $guessed = $false
+    if (-not $row -and $name -match '^claude-(?<family>[a-z]+)-') {
+        # A model the table lacks is priced like its family's, and all of it counts as assumed.
+        $near = @($Weights.models.Keys | Where-Object { $_ -like "claude-$($Matches.family)-*" } | Sort-Object)
+        if ($near.Count) { $row = $Weights.models[$near[-1]]; $guessed = $true }
+    }
     if (-not $row) { return @{ points = $null; assumed = $null } }
     $kinds = 'input', 'cache_write_5m', 'cache_write_1h', 'cache_read', 'output'
     $total = 0.0; $assumed = 0.0
@@ -443,10 +464,11 @@ function Get-CallPoints {
         $total += $p
         if ($row[$kinds[$i]].basis -eq 'assumed') { $assumed += $p }
     }
-    @{ points = $total; assumed = $(if ($total -gt 0) { $assumed / $total } else { 0.0 }) }
+    @{ points = $total; assumed = $(if ($guessed) { 1.0 } elseif ($total -gt 0) { $assumed / $total } else { 0.0 }) }
 }
 
 function Get-SessionSurface($Session) {
+    if ($Session.root -eq 'cowork') { return 'cowork' }
     if ($Session.thread) { return 'thread' }
     switch -Wildcard ([string]$Session.entrypoint) {
         'claude-desktop*' { return 'desktop' }
@@ -477,7 +499,7 @@ function ConvertTo-TimelineDocument {
             $sessions.Add([ordered]@{
                     id = $sid.Substring(0, [Math]::Min(8, $sid.Length)); title = $s.title; from_task = [bool]($s.title -and $s.title_rank -eq 0)
                     surface = Get-SessionSurface $s
-                    repo = $s.repo; root = $s.root; remote = [bool]$s.remote; prs = @($s.prs)
+                    repo = $s.repo; branch = (Get-Key $s 'branch'); root = $s.root; remote = [bool]$s.remote; prs = @($s.prs)
                 })
         }
         $ai = -1
@@ -499,7 +521,7 @@ function ConvertTo-TimelineDocument {
         $tools = @($r.tools.GetEnumerator() | Sort-Object -Property @{ e = { $_.Value }; Descending = $true }, @{ e = { $_.Key } } |
                 Select-Object -First 5 | ForEach-Object { , @(($_.Key -replace '^mcp__.*__', ''), [int]$_.Value) })
         $rows.Add(@($t, $sessionIndex[$sid], $ai, $models.IndexOf($p[3]), $efforts.IndexOf($p[4]), [int]$r.n,
-                $tokens[0], $tokens[1], $tokens[2], $tokens[3], $tokens[4], $points.points, $points.assumed, $tools))
+                $tokens[0], $tokens[1], $tokens[2], $tokens[3], $tokens[4], $points.points, $points.assumed, $tools, @(Get-Key $r 'skills' | Where-Object { $_ })))
     }
     # Meter: a reading is kept when it differs from a neighbor, and at least every half hour, so gaps stay visible.
     $times = @($State.meter.Keys | ForEach-Object { [long]$_ } | Where-Object { $_ -ge $from } | Sort-Object)
@@ -520,7 +542,8 @@ function ConvertTo-TimelineDocument {
         weights = $Weights.id; usd_per_point = $Weights.usd_per_point; complete = $Complete
         roots = @($Roots | ForEach-Object { [ordered]@{ name = $_.name; ok = [bool]$_.ok } })
         meter = @($meter); sessions = @($sessions); agents = @($agents); models = @($models); efforts = @($efforts); rows = @($rows)
-        cloud = @($Cloud.sessions | Where-Object { $_.end -ge $from } | ForEach-Object { , @($_.start, $_.end, $_.surface) })
+        cloud = @($Cloud.sessions | Where-Object { $_.times.Max -ge $from } |
+                ForEach-Object { , @($_.surface, @($_.times | Where-Object { $_ -ge $from }), @($_.skills | Select-Object -First 5)) })
         routines = @($Cloud.routines | Where-Object { $_.end -ge $from } | ForEach-Object { , @($_.start, $_.end, $_.name, $_.model, $_.usd) })
     }
 }
@@ -549,7 +572,14 @@ function Protect-TimelineJson {
 function Get-TimelineRoots {
     $roots = @(@{ name = 'windows'; path = (Join-Path $HOME '.claude/projects'); ok = $true })
     if (-not $IsWindows) { $roots[0].name = 'linux' }
-    elseif (Get-Command wsl.exe -ErrorAction SilentlyContinue) {
+    if ($IsWindows) {
+        # Cowork (desktop local-agent) sessions keep their own transcripts under the app's data folder.
+        $app = @(@(Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA 'Claude-Data/*') -Directory -ErrorAction SilentlyContinue) +
+                @(Get-Item -LiteralPath (Join-Path $env:APPDATA 'Claude') -ErrorAction SilentlyContinue) |
+                Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'local-agent-mode-sessions') } | ForEach-Object { $_.FullName } | Sort-Object -Unique)
+        foreach ($dir in $app) { $roots += @{ name = 'cowork'; path = (Join-Path $dir 'local-agent-mode-sessions'); only = '*\.claude\projects\*'; ok = $true } }
+    }
+    if ($IsWindows -and (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
         # As for the login: WSL is read only when it is already running, so this never boots it.
         $running = ((wsl.exe --list --running --quiet 2>$null) -join '') -replace "`0", ''
         $found = if ($running.Trim()) { @(wsl.exe -e sh -c 'cd ~/.claude/projects 2>/dev/null && pwd && wslpath -w .' 2>$null) } else { @() }
@@ -585,22 +615,22 @@ function Publish-TimelineGist([string]$GistId, [string]$Text) {
     finally { Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue }
 }
 
-# config.json "timeline": {"publishEveryMinutes": 15, "days": 21, "budgetSeconds": 45}. Absent: nothing happens.
+# config.json "timeline": {"publishEveryMinutes": 30, "days": 21, "budgetSeconds": 45}. Absent: nothing happens.
 function Invoke-AiUsageTimeline {
     param([string]$ConfigDir, $Config, $ClaudeSource, [datetimeoffset]$Now, [switch]$NoPublish,
-        [object[]]$Roots, [scriptblock]$Publish = { param($Id, $Text) Publish-TimelineGist -GistId $Id -Text $Text })
+        [object[]]$Roots, [double]$MaxSeconds = 150, [scriptblock]$Publish = { param($Id, $Text) Publish-TimelineGist -GistId $Id -Text $Text })
     $settings = Get-Key $Config 'timeline'
     if ($null -eq $settings) { return }
     $int = { param($name, $default, $max) $n = 0; if ([int]::TryParse([string](Get-Key $settings $name), [ref]$n) -and $n -gt 0) { [Math]::Min($n, $max) } else { $default } }
     $days = & $int 'days' 21 28
-    $every = & $int 'publishEveryMinutes' 15 1440
-    $budget = & $int 'budgetSeconds' 45 150
+    $every = & $int 'publishEveryMinutes' 30 1440
+    $budget = [Math]::Max(5, [Math]::Min((& $int 'budgetSeconds' 45 150), $MaxSeconds))
     $statePath = Join-Path $ConfigDir 'timeline-state.json'
     $state = Read-TimelineState $statePath
     # A caller that names its own roots (a test) gets nothing else from this machine.
     $own = $PSBoundParameters.ContainsKey('Roots')
     if (-not $own) { $Roots = Get-TimelineRoots }
-    $complete = Update-TimelineTranscripts -State $state -Roots $Roots -Now $Now -Days $days -BudgetSeconds $budget
+    $complete = Update-TimelineTranscripts -State $state -Roots $Roots -Now $Now -Days $days -BudgetSeconds $budget -Checkpoint { Save-TimelineState $state $statePath }
     $clone = [string](Get-Key (Get-Key $Config 'meterHistory') 'clone')
     $csv = @()
     if ($clone) {

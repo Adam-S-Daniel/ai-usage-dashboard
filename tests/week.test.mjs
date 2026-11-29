@@ -93,25 +93,65 @@ test("a wrong key, a missing file and a link unlike the saved one are explained,
   assert.equal(p.fetched.length, 0);
 });
 
-test("meter movement beyond the logs is inferred, and called cloud only near a cloud session", async () => {
+const split = (p, d) => plain(p.run(`(() => { const d = ${JSON.stringify(d)}; return infer(d, entries(d)); })()`));
+const total = (a) => a.reduce((t, e) => t + e.points, 0);
+
+test("the meter's rise splits into what the logs cover and what is inferred, and the two add up to it", async () => {
   const p = await boot({ file: seal(doc()) });
-  const infer = (d) => plain(p.run(`(() => { const d = ${JSON.stringify(d)}; return infer(d, entries(d)); })()`));
-  // The meter rose 5 and the logs explain 2.
-  const none = infer(doc());
-  assert.equal(none.reduce((a, e) => a + e.points, 0).toFixed(9), "3.000000000");
-  assert.ok(none.every((e) => e.surface === "unlogged" && e.confidence === "low" && e.inferred));
-  const near = infer(doc({ cloud: [[T - 2 * H, T - H, "remote_projects"]] }));
-  assert.ok(near.every((e) => e.surface === "cloud"));
-  // Logs that cover the whole rise leave nothing to infer.
-  assert.deepEqual(infer(doc({ rows: [row(T - 2 * H + 300, 6)] })), []);
+  const s = split(p, doc());
+  assert.equal(total(s.covered).toFixed(9), "2.000000000");
+  assert.equal(total(s.extra).toFixed(9), "3.000000000");
+  assert.ok(s.extra.every((e) => e.surface === "unlogged" && e.confidence === "low" && e.inferred));
+  // Logs that estimate more than the meter rose cover all of it and no more.
+  const over = split(p, doc({ rows: [row(T - 2 * H + 300, 6)] }));
+  assert.equal(total(over.covered), 5);
+  assert.deepEqual(over.extra, []);
+});
+
+test("unexplained use is called cloud only within 15 minutes of a trace, not across a session's idle days", async () => {
+  const p = await boot({ file: seal(doc()) });
+  // One session with a trace two days before the rise and one inside it: only the buckets near the latter count.
+  const s = split(p, doc({ rows: [], meter: [[T - 3 * H, 10, 1, RESET], [T - H, 15, 1, RESET]], cloud: [["remote_projects", [T - 50 * H, T - 2 * H], []]] }));
+  const cloud = s.extra.filter((e) => e.surface === "cloud"), none = s.extra.filter((e) => e.surface === "unlogged");
+  assert.ok(cloud.length > 0 && none.length > 0);
+  assert.ok(cloud.every((e) => Math.abs(e.t - (T - 2 * H)) <= 900));
+  assert.equal((total(cloud) + total(none)).toFixed(9), "5.000000000");
 });
 
 test("an estimate the meter shows later is not counted twice, and a weekly reset starts over", async () => {
   const p = await boot({ file: seal(doc()) });
-  const total = (d) => p.run(`(() => { const d = ${JSON.stringify(d)}; return infer(d, entries(d)).reduce((a, e) => a + e.points, 0); })()`);
-  assert.equal(total(doc({ meter: [[T - 2 * H, 10, 0, RESET], [T - 2 * H + 600, 10, 0, RESET], [T - H, 12, 0, RESET]] })), 0);
+  assert.deepEqual(split(p, doc({ meter: [[T - 2 * H, 10, 0, RESET], [T - 2 * H + 600, 10, 0, RESET], [T - H, 12, 0, RESET]] })).extra, []);
   const next = RESET + 7 * 86400;
-  assert.equal(total(doc({ rows: [], meter: [[T - 2 * H, 90, 0, RESET], [T - H, 4, 0, next]] })), 4);
+  const s = split(p, doc({ rows: [], meter: [[T - 2 * H, 90, 0, RESET], [T - H, 4, 0, next]] }));
+  assert.equal(total(s.extra).toFixed(9), "4.000000000");
+  assert.deepEqual(s.resets, [T - H]);
+});
+
+test("the projection carries the week's average pace to the reset, or to when it runs out", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const run = (used, elapsed) => plain(p.run(`projection({ used: ${used}, at: 1000000 + ${elapsed}, week: { start: 1000000, end: 1000000 + 7 * 86400 } }, 1000000 + ${elapsed})`));
+  assert.deepEqual(run(20, 86400), { atReset: 140, full: 1000000 + 5 * 86400 });
+  assert.deepEqual(run(10, 86400), { atReset: 70, full: null });
+  assert.equal(run(1, 3600), null);
+});
+
+test("what may also have been running is listed with how likely it was", async () => {
+  const p = await boot({ file: seal(doc({ cloud: [["remote_projects", [T - 2 * H + 300], ["sample-skill"]]] })) });
+  assert.match(p.app(), /May also have been running/);
+  assert.match(p.app(), /Cloud project thread session/);
+  assert.match(p.app(), /skills: sample-skill/);
+  assert.match(p.app(), />likely</);
+});
+
+test("arrow keys step through five-minute buckets", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const press = (key) => p.listeners.keydown({ key, preventDefault() {} });
+  press("ArrowRight");
+  assert.equal(p.run("state.bucket === state.from"), true);
+  press("ArrowRight");
+  assert.equal(p.run("state.bucket - state.from"), 300);
+  press("Escape");
+  assert.equal(p.run("state.bucket"), null);
 });
 
 test("a routine's logged cost becomes cloud points spread over the minutes it ran", async () => {

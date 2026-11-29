@@ -115,7 +115,10 @@ Describe 'Get-CallPoints' {
         $r = Get-CallPoints -Weights $w -Model 'claude-x[1m]' -Tokens ([long[]]@(1000000, 0, 0, 0, 1000000))
         $r.points | Should -Be 4
         $r.assumed | Should -Be 0.25
-        (Get-CallPoints -Weights $w -Model 'claude-unknown' -Tokens ([long[]]@(1, 0, 0, 0, 0))).points | Should -Be $null
+        $near = Get-CallPoints -Weights $w -Model 'claude-x-9' -Tokens ([long[]]@(0, 0, 0, 0, 1000000))
+        $near.points | Should -Be $null
+        (Get-CallPoints -Weights @{ models = @{ 'claude-x-1' = $w.models['claude-x'] } } -Model 'claude-x-9' -Tokens ([long[]]@(0, 0, 0, 0, 1000000))).assumed | Should -Be 1
+        (Get-CallPoints -Weights $w -Model 'other' -Tokens ([long[]]@(1, 0, 0, 0, 0))).points | Should -Be $null
     }
     It 'ships weights for the current models' {
         $w = Get-TimelineWeights
@@ -151,9 +154,29 @@ Describe 'Get-CloudActivity' {
         $c = Get-CloudActivity -Clone $dir -Since ([datetimeoffset]'2026-09-30T00:00:00Z')
         $c.sessions.Count | Should -Be 1
         $c.sessions[0].surface | Should -Be 'remote_projects'
-        ($c.sessions[0].end - $c.sessions[0].start) | Should -Be 1800
+        $c.sessions[0].times.Count | Should -Be 2
+        ($c.sessions[0].times.Max - $c.sessions[0].times.Min) | Should -Be 1800
         $c.routines.Count | Should -Be 1
         $c.routines[0].usd | Should -Be 1.5
+    }
+}
+
+Describe 'Update-TimelineTranscripts' {
+    It 'saves along the way, so a run that is killed keeps what it read' {
+        $dir = New-Dir; Write-Lines (Join-Path $dir 'a.jsonl') (New-Call); Write-Lines (Join-Path $dir 'b.jsonl') (New-Call -Request 'req_2')
+        $saves = [Collections.Generic.List[int]]::new()
+        $st = New-TimelineState
+        $done = Update-TimelineTranscripts -State $st -Roots @(@{ name = 'windows'; path = $dir; ok = $true }) -Now $script:Now -Days 7 `
+            -Checkpoint ({ $saves.Add(1) }.GetNewClosure()) -CheckpointSeconds 0
+        $done | Should -Be $true
+        $saves.Count | Should -Be 2
+    }
+}
+
+Describe 'Get-TaskLine' {
+    It 'passes over a line that only introduces the task' {
+        $e = @{ content = "<relay from=`"coordinator`">`n  <note>`n  The note below was written by someone.`n  Background:`n  Fix the sample widget.`n  </note>" }
+        Get-TaskLine $e | Should -Be 'Fix the sample widget.'
     }
 }
 

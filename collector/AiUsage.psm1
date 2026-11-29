@@ -620,7 +620,9 @@ function Invoke-AiUsageCollect {
     if ($null -ne (Get-Prop $config 'timeline')) {
         try {
             Import-Module (Join-Path $PSScriptRoot 'Timeline.psm1')
-            Invoke-AiUsageTimeline -ConfigDir $ConfigDir -Config $config -ClaudeSource $sources['claude'] -Now $now -NoPublish:$NoPublish
+            # The task is killed at 3 minutes; what the sources above took comes out of the timeline's time.
+            $left = 140 - ([datetimeoffset]::UtcNow - $now).TotalSeconds
+            Invoke-AiUsageTimeline -ConfigDir $ConfigDir -Config $config -ClaudeSource $sources['claude'] -Now $now -NoPublish:$NoPublish -MaxSeconds $left
         }
         catch {
             # Timeline.psm1's own messages are fixed phrases; anything else is named by type only, as it could quote a transcript.
