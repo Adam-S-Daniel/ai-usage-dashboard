@@ -54,6 +54,24 @@ The local `~/.config/ai-usage/usage.json` is plaintext compact JSON followed by 
 
 `loopStatus` is optional: `{"command": ["wsl.exe", "-e", "bash", "-lc", "<command that runs loop_status.py collect ...>"], "timeoutSeconds": 120}`. With it, each run adds a `loop` source and the page shows a "Loop guards" section: the self-improvement loop's allowance guard verdict, weekly pace against its line and stop, the 5-hour stop, the loop's estimated spend in % of the weekly allowance (its runs' own calls priced from tokens, improve runs and the scheduled jobs so far; older status documents without the estimate show only the guard's booked figure) beside what the guard books against the loop's share (a safety margin on every run, never above the account meter, plus the scheduled jobs' whole week up front), the next weekly reset and a catch-up forecast, with a collapsible step-by-step catch-up calculation (open subjects, backlog, capacity, keep-up, room, weeks) and an eval capacity that replays the guard's pace hold over recent weeks of real use (evals still run while other use is under the pace line, even in a week whose total passes the stop). The forecast's rates average a basis window of past data (skills-evals `evals/forecast.yml`, 28 days by default); when the status carries several precomputed windows (`forecast.by_window`), buttons switch between them, the page names the window in use, and the choice is remembered on that device. Without it, there is no `loop` source and the page hides the section. `command` is an argument array (no shell parsing) that is run directly, so put the shell command in one `bash -lc` string, for example one that runs `python3 /home/example/repos/skills-evals/scripts/loop_status.py collect` (use your own path in your own config; never commit it). Its stdout must be the schema 1 JSON document that `scripts/loop_status.py collect` in the skills-evals repository prints; any other schema, output over 256 KB, a non-zero exit or a run longer than `timeoutSeconds` (default 120) is an error, and the page keeps the last good status beside it. When the fresh Claude reading has a weekly window, the collector appends `--week-used <percent> --week-at <time> --week-resets <time>` so the guard sees the live meter. The command runs on every collector run, so it should finish well under the 5-minute interval. It costs no AI allowance: only deterministic scripts may run there. Only stdout is read; stderr is discarded and never logged, and a failure publishes only a fixed phrase such as `loop: status command failed (exit 1)`.
 
+## The week (optional)
+
+`week.html` (linked from the main page as "The week") draws one weekly window: the account meter against an even pace, the rate per hour by surface, and a five-minute view of what was running, with model, effort, tokens, tools, pull requests and a confidence level per row. Times are US Eastern. Turn it on with `"timeline": {}` in `~/.config/ai-usage/config.json`; optional keys are `publishEveryMinutes` (15), `days` (21, at most 28) and `budgetSeconds` (45, the most one run spends reading transcripts; the first read finishes over a few runs). Without the key nothing is read and the page says how to turn it on.
+
+It adds no model or Claude API calls: `collector/Timeline.psm1` only reads files already on the machine.
+
+| What you see | Where it comes from | Confidence |
+|---|---|---|
+| Cumulative line | the weekly meter readings the collector already takes, plus the `meterHistory` CSV | the meter itself |
+| Project threads, desktop, CLI, headless, subagents | Claude Code transcripts (Windows, and WSL while it is running); tokens turned into percent of the week with `collector/timeline-weights.json` | high or medium; low where the weights are mostly assumed |
+| Cloud routines | `spend/routine-fires.jsonl` in the `meterHistory` clone, priced from its dollar cost | medium |
+| Cloud (inferred) | the meter rose beyond the logs while the clone's `events/` show a cloud session | low |
+| Not logged (inferred) | the meter rose with no trace: claude.ai chat, another device, or cloud | low |
+
+Cloud sessions (the last three rows) exist only as far as the `meterHistory` clone is a usage-events clone; without it everything unexplained is "not logged". Codex use is not on this page.
+
+The data is a second gist file, `timeline.json`: gzip, then the same AES-256-GCM key as `usage.json`; never published without a key. It holds session titles, repository folder names, pull request numbers and tool names. No prompt or reply text, with one exception: a project thread that never named itself is titled with the first line (90 characters at most) of the task it was given. The gist keeps every revision, so the file is sent only when it changed, at most every `publishEveryMinutes`; `Install.ps1 -Rotate` drops the history.
+
 ## Tests and CI
 
     node --test tests/*.test.mjs

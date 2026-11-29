@@ -1,0 +1,203 @@
+BeforeAll {
+    Import-Module "$PSScriptRoot/../Timeline.psm1" -Force
+    $script:Now = [datetimeoffset]'2026-10-04T12:00:00Z'
+
+    function New-Dir {
+        $d = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
+        $null = New-Item -ItemType Directory -Path $d
+        $d
+    }
+    function ConvertTo-Line($Object) { ($Object | ConvertTo-Json -Depth 12 -Compress) }
+    function New-Call {
+        param($Request = 'req_1', $Session = 'session-aaaa', $Time = '2026-10-04T10:01:00Z', $Output = 100, $Tool,
+            $Model = 'claude-opus-5-5', $Entrypoint = 'claude-desktop', $Uuid = [guid]::NewGuid().ToString())
+        $content = if ($Tool) { @(@{ type = 'tool_use'; name = $Tool; input = @{ command = 'SECRET-COMMAND' } }) } else { @(@{ type = 'text'; text = 'SECRET-REPLY' }) }
+        ConvertTo-Line ([ordered]@{
+                type = 'assistant'; sessionId = $Session; timestamp = $Time; requestId = $Request; uuid = $Uuid
+                entrypoint = $Entrypoint; effort = 'high'; cwd = 'C:\src\example\sample-repo\.claude\worktrees\one'
+                message = [ordered]@{ model = $Model; content = $content; usage = [ordered]@{
+                        input_tokens = 10; cache_read_input_tokens = 1000; output_tokens = $Output
+                        cache_creation = @{ ephemeral_5m_input_tokens = 20; ephemeral_1h_input_tokens = 30 } } }
+            })
+    }
+    function Write-Lines([string]$Path, [string[]]$Lines) {
+        $null = New-Item -ItemType Directory -Force -Path (Split-Path $Path)
+        [IO.File]::AppendAllText($Path, (($Lines -join "`n") + "`n"))
+        # A fixed file time: transcripts are chosen by age against the tests' own "now".
+        [IO.File]::SetLastWriteTimeUtc($Path, [datetime]::new(2026, 10, 4, 11, 0, 0, [DateTimeKind]::Utc))
+    }
+    function Get-OnlyRow($State) { $State.rows[@($State.rows.Keys)[0]] }
+}
+
+Describe 'Update-FromTranscript' {
+    It 'counts one request once across its content-block lines, adding only the output growth' {
+        $dir = New-Dir; $file = Join-Path $dir 'session-aaaa.jsonl'
+        Write-Lines $file (New-Call -Output 40), (New-Call -Output 100 -Tool 'Bash')
+        $st = New-TimelineState
+        Update-FromTranscript -State $st -Path $file -Root 'windows'
+        $st.rows.Count | Should -Be 1
+        $r = Get-OnlyRow $st
+        $r.n | Should -Be 1
+        ($r.k -join ',') | Should -Be '10,20,30,1000,100'
+        $r.tools['Bash'] | Should -Be 1
+        $s = $st.sessions['session-aaaa']
+        $s.repo | Should -Be 'sample-repo'
+        Get-SessionSurface $s | Should -Be 'desktop'
+    }
+    It 'reads only what was appended, and leaves a half-written line for next time' {
+        $dir = New-Dir; $file = Join-Path $dir 'session-aaaa.jsonl'
+        $second = New-Call -Request 'req_2' -Time '2026-10-04T10:07:00Z'
+        Write-Lines $file (New-Call)
+        [IO.File]::AppendAllText($file, $second.Substring(0, 30))
+        $st = New-TimelineState
+        Update-FromTranscript -State $st -Path $file -Root 'windows'
+        $st.rows.Count | Should -Be 1
+        [IO.File]::AppendAllText($file, $second.Substring(30) + "`n")
+        Update-FromTranscript -State $st -Path $file -Root 'windows'
+        $st.rows.Count | Should -Be 2
+        Update-FromTranscript -State $st -Path $file -Root 'windows'
+        (@($st.rows.Values | ForEach-Object { $_.n }) | Measure-Object -Sum).Sum | Should -Be 2
+    }
+    It 'does not count a request again when a forked session copies it, even after the state is reloaded' {
+        $dir = New-Dir; $a = Join-Path $dir 'a.jsonl'; $b = Join-Path $dir 'b.jsonl'
+        Write-Lines $a (New-Call)
+        Write-Lines $b (New-Call -Session 'session-bbbb')
+        $st = New-TimelineState
+        Update-FromTranscript -State $st -Path $a -Root 'windows'
+        $path = Join-Path $dir 'state.json'
+        Save-TimelineState $st $path
+        $st = Read-TimelineState $path
+        Update-FromTranscript -State $st -Path $b -Root 'windows'
+        $st.rows.Count | Should -Be 1
+    }
+    It 'takes a subagent row with its type and description from the meta file' {
+        $dir = New-Dir; $file = Join-Path $dir 'session-aaaa/subagents/agent-abc123.jsonl'
+        Write-Lines $file (New-Call)
+        '{"agentType":"Explore","description":"Look for the thing"}' | Set-Content (Join-Path $dir 'session-aaaa/subagents/agent-abc123.meta.json')
+        $st = New-TimelineState
+        Update-FromTranscript -State $st -Path $file -Root 'wsl'
+        @($st.rows.Keys)[0].Split('|')[2] | Should -Be 'abc123'
+        $st.agents['abc123'].type | Should -Be 'Explore'
+        $st.agents['abc123'].desc | Should -Be 'Look for the thing'
+    }
+    It 'knows a project thread from its first prompt, titles it from the task, and prefers its own title' {
+        $dir = New-Dir; $file = Join-Path $dir 'session-aaaa.jsonl'
+        $prompt = "<relay from=`"coordinator`">`n  <note>`n      Fix the sample widget. SECRET-DETAIL`n  </note>"
+        $first = ConvertTo-Line @{ type = 'user'; sessionId = 'session-aaaa'; message = @{ content = $prompt } }
+        Write-Lines $file $first, (New-Call -Entrypoint 'sdk-cli')
+        $st = New-TimelineState
+        Update-FromTranscript -State $st -Path $file -Root 'wsl'
+        $s = $st.sessions['session-aaaa']
+        Get-SessionSurface $s | Should -Be 'thread'
+        $s.title | Should -Be 'Fix the sample widget. SECRET-DETAIL'
+        $rename = ConvertTo-Line @{ type = 'assistant'; sessionId = 'session-aaaa'; timestamp = '2026-10-04T10:02:00Z'; requestId = 'req_9'
+            message = @{ model = 'claude-opus-5-5'; usage = @{ output_tokens = 1 }; content = @(@{ type = 'tool_use'; name = 'mcp__hearthbot__rename_thread'; input = @{ title = 'Fix sample widget' } }) } }
+        Write-Lines $file $rename
+        Update-FromTranscript -State $st -Path $file -Root 'wsl'
+        $st.sessions['session-aaaa'].title | Should -Be 'Fix sample widget'
+    }
+    It 'does not take a later quotation of a wake for a thread' {
+        $dir = New-Dir; $file = Join-Path $dir 'session-aaaa.jsonl'
+        $one = ConvertTo-Line @{ type = 'user'; sessionId = 'session-aaaa'; message = @{ content = 'hello' } }
+        $two = ConvertTo-Line @{ type = 'user'; sessionId = 'session-aaaa'; message = @{ content = '<wake reason="mention">' } }
+        Write-Lines $file $one, $two, (New-Call -Entrypoint 'cli')
+        $st = New-TimelineState
+        Update-FromTranscript -State $st -Path $file -Root 'windows'
+        Get-SessionSurface $st.sessions['session-aaaa'] | Should -Be 'cli'
+    }
+}
+
+Describe 'Get-CallPoints' {
+    It 'prices each token type and reports the share resting on assumed weights' {
+        $w = @{ models = @{ 'claude-x' = @{
+                    input = @{ point = 1; basis = 'assumed' }; cache_write_5m = @{ point = 0; basis = 'measured' }; cache_write_1h = @{ point = 0; basis = 'measured' }
+                    cache_read = @{ point = 0; basis = 'measured' }; output = @{ point = 3; basis = 'measured' } } } }
+        $r = Get-CallPoints -Weights $w -Model 'claude-x[1m]' -Tokens ([long[]]@(1000000, 0, 0, 0, 1000000))
+        $r.points | Should -Be 4
+        $r.assumed | Should -Be 0.25
+        (Get-CallPoints -Weights $w -Model 'claude-unknown' -Tokens ([long[]]@(1, 0, 0, 0, 0))).points | Should -Be $null
+    }
+    It 'ships weights for the current models' {
+        $w = Get-TimelineWeights
+        foreach ($m in 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2') { $w.models.Contains($m) | Should -Be $true }
+        $w.usd_per_point | Should -Be 12.35
+    }
+}
+
+Describe 'Update-TimelineMeter' {
+    It 'merges the CSV history and the fresh reading, ignoring other meters and old rows' {
+        $dir = New-Dir; $csv = Join-Path $dir 'meter.csv'
+        Write-Lines $csv 'ts_utc,meter_name,percent,resets_at',
+        '2026-08-01T00:00:00Z,seven_day,5,2026-08-03T17:00:00Z',
+        '2026-10-04T10:00:00Z,seven_day,12,2026-10-05T17:00:00Z',
+        '2026-10-04T10:00:00Z,seven_day_fable,3,2026-10-05T17:00:00Z',
+        '2026-10-04T10:00:00Z,iguana_necktie,100,2026-10-05T17:00:00Z'
+        $st = New-TimelineState
+        $source = @{ ok = $true; fetched_at = '2026-10-04T11:00:00Z'; windows = @(@{ id = 'seven_day'; used_pct = 14; resets_at = '2026-10-05T17:00:00Z' }) }
+        Update-TimelineMeter -State $st -ClaudeSource $source -CsvPaths $csv -Now $script:Now
+        $st.meter.Count | Should -Be 2
+        $m = $st.meter["$(ConvertTo-Epoch '2026-10-04T10:00:00Z')"]
+        $m[0] | Should -Be 12
+        $m[1] | Should -Be 3
+    }
+}
+
+Describe 'Get-CloudActivity' {
+    It 'reads cloud session traces and routine runs from the events clone' {
+        $dir = New-Dir
+        Write-Lines (Join-Path $dir 'events/2026-10/cloud-guidance.jsonl') '{"ts":"2026-10-03T10:00:00Z","session":"s1","surface":"remote_projects"}', 'not json'
+        Write-Lines (Join-Path $dir 'events/2026-10/cloud-skills/s1.jsonl') '{"ts":"2026-10-03T10:30:00Z","session":"s1","surface":"cloud"}'
+        Write-Lines (Join-Path $dir 'spend/routine-fires.jsonl') '{"fired_at":"2026-10-03T02:00:00Z","finished_at":"2026-10-03T02:05:00Z","name":"Sample routine","session_id":"x","session_usage_cost_usd":1.5,"last_served_model":"claude-sonnet-5-5"}'
+        $c = Get-CloudActivity -Clone $dir -Since ([datetimeoffset]'2026-09-30T00:00:00Z')
+        $c.sessions.Count | Should -Be 1
+        $c.sessions[0].surface | Should -Be 'remote_projects'
+        ($c.sessions[0].end - $c.sessions[0].start) | Should -Be 1800
+        $c.routines.Count | Should -Be 1
+        $c.routines[0].usd | Should -Be 1.5
+    }
+}
+
+Describe 'Invoke-AiUsageTimeline' {
+    It 'does nothing without the timeline setting' {
+        $dir = New-Dir
+        Invoke-AiUsageTimeline -ConfigDir $dir -Config ([pscustomobject]@{}) -Now $script:Now -Roots @()
+        (Test-Path (Join-Path $dir 'timeline-state.json')) | Should -Be $false
+    }
+    It 'publishes an encrypted document without prompt or reply text, then waits before publishing again' {
+        $dir = New-Dir; $projects = Join-Path $dir 'projects'
+        Write-Lines (Join-Path $projects 'p/session-aaaa.jsonl') (New-Call -Tool 'mcp__server__send'), (New-Call -Request 'req_2')
+        $key = 'A' * 43
+        $config = [pscustomobject]@{ timeline = [pscustomobject]@{}; key = $key; gistId = 'abc' }
+        $roots = @(@{ name = 'windows'; path = $projects; ok = $true })
+        $sent = [Collections.Generic.List[string]]::new()
+        $publish = { param($Id, $Text) $sent.Add($Text) }.GetNewClosure()
+        $now = $script:Now
+        Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $now -Roots $roots -Publish $publish
+        $sent.Count | Should -Be 1
+        $json = Get-Content -Raw (Join-Path $dir 'timeline.json')
+        $json.Contains('SECRET') | Should -Be $false
+        (Get-Content -Raw (Join-Path $dir 'timeline-state.json')).Contains('SECRET') | Should -Be $false
+        $sent[0].Contains('sample-repo') | Should -Be $false
+        $doc = $json | ConvertFrom-Json
+        $doc.rows.Count | Should -Be 1
+        $doc.rows[0][5] | Should -Be 2
+        $doc.rows[0][13][0][0] | Should -Be 'send'
+        $doc.sessions[0].repo | Should -Be 'sample-repo'
+        Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $now.AddMinutes(5) -Roots $roots -Publish $publish
+        $sent.Count | Should -Be 1
+        # Past the interval but with nothing new, the gist is left alone.
+        Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $now.AddMinutes(20) -Roots $roots -Publish $publish
+        $sent.Count | Should -Be 1
+    }
+    It 'refuses to publish without a key' {
+        $dir = New-Dir
+        $config = [pscustomobject]@{ timeline = [pscustomobject]@{}; gistId = 'abc' }
+        $sent = [Collections.Generic.List[string]]::new()
+        $message = try {
+            Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $script:Now -Roots @() -Publish ({ param($Id, $Text) $sent.Add($Text) }.GetNewClosure())
+        }
+        catch { $_.Exception.Message }
+        $message | Should -Be 'timeline: not published without an encryption key; run Install.ps1'
+        $sent.Count | Should -Be 0
+    }
+}

@@ -615,6 +615,19 @@ function Invoke-AiUsageCollect {
         try { Invoke-MeterHistory -ConfigDir $ConfigDir -Config $config -ClaudeSource $sources['claude'] -Now $now }
         catch { "$(ConvertTo-IsoUtc $now) meter history: $($_.Exception.Message)" | Add-Content (Join-Path $ConfigDir 'error.log') }
     }
+    # WEEKLY TIMELINE (optional, config.json "timeline"): last, so a slow first read cannot delay the numbers above.
+    # See Timeline.psm1. A failure is logged and never stops the collector.
+    if ($null -ne (Get-Prop $config 'timeline')) {
+        try {
+            Import-Module (Join-Path $PSScriptRoot 'Timeline.psm1')
+            Invoke-AiUsageTimeline -ConfigDir $ConfigDir -Config $config -ClaudeSource $sources['claude'] -Now $now -NoPublish:$NoPublish
+        }
+        catch {
+            # Timeline.psm1's own messages are fixed phrases; anything else is named by type only, as it could quote a transcript.
+            $what = if ($_.Exception.Message -like 'timeline: *') { $_.Exception.Message } else { "timeline: $($_.Exception.GetType().Name) at line $($_.InvocationInfo.ScriptLineNumber)" }
+            "$(ConvertTo-IsoUtc $now) $what" | Add-Content (Join-Path $ConfigDir 'error.log')
+        }
+    }
     $payload.json
 }
 
