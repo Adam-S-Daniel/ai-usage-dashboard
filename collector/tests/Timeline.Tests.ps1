@@ -173,8 +173,13 @@ Describe 'Update-TimelineCloud' {
                 param($Path)
                 $Asked.Add($Path)
                 if ($Path -like 'v1/code/sessions[?]*') { return @{ status = 200; body = @{ data = $list } } }
-                if ($Path -like '*from_first_event*') { return @{ status = 200; body = @{ data = @(@{ created_at = '2026-10-04T10:30:00Z'; payload = ($call | ConvertFrom-Json -AsHashtable) }); next_cursor = 'two' } } }
-                @{ status = 200; body = @{ data = @(@{ created_at = '2026-10-04T10:31:00Z'; session_agent_id = 'agent9'; payload = ($call.Replace('req_cloud', 'req_sub') | ConvertFrom-Json -AsHashtable) }) } }
+                # The main loop and the subagents are separate streams; the main one has two pages here.
+                $row = { param($request, $agent) $e = $call.Replace('req_cloud', $request) | ConvertFrom-Json -AsHashtable
+                    if ($agent) { $e.agentId = $agent; $e.isSidechain = $true }
+                    @{ created_at = '2026-10-04T10:30:00Z'; payload = $e } }
+                if ($Path -like '*subagents=true*') { return @{ status = 200; body = @{ data = @(& $row 'req_sub' 'agent9') } } }
+                if ($Path -like '*cursor=two*') { return @{ status = 200; body = @{ data = @() } } }
+                @{ status = 200; body = @{ data = @(& $row 'req_main' $null); next_cursor = 'two' } }
             }.GetNewClosure()
         }
     }
@@ -186,6 +191,7 @@ Describe 'Update-TimelineCloud' {
         $done | Should -Be $true
         @($asked | Where-Object { $_ -like '*cse_here/*' -or $_ -like '*cse_bridge/*' }).Count | Should -Be 0
         $st.rows.Count | Should -Be 2
+        (@($st.rows.Keys | ForEach-Object { $_.Split('|')[2] } | Sort-Object) -join ',') | Should -Be ',agent9'
         $s = $st.sessions['cse_cloud1']
         Get-SessionSurface $s | Should -Be 'cloud'
         $s.kind | Should -Be 'Project thread'

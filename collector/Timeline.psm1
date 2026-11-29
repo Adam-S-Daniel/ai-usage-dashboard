@@ -329,32 +329,37 @@ function Get-CloudSessionList {
     @($found.Values | Sort-Object { $_.at } -Descending)
 }
 
-# Reads what one session's log gained since last time. The cursor of the last page is kept, so a later read starts
-# there; requests already counted are skipped by their ids.
+# Reads what one session's log gained since last time. The log is two streams: the main loop, and (with
+# subagents=true) its subagents. The cursor of each stream's last page is kept, so a later read starts there; requests
+# already counted are skipped by their ids.
 function Update-FromCloudSession {
     param($State, $Session, $Record, [scriptblock]$Fetch, [int]$MaxPages = 20)
     $id = $Session.id
-    $cursor = $Record.cursor
-    $first = $true
-    for ($page = 0; $page -lt $MaxPages; $page++) {
-        $path = "v1/code/sessions/$id/teleport-events?limit=1000&subagents=true"
-        if ($cursor) { $path += "&cursor=$([uri]::EscapeDataString($cursor))" }
-        elseif ($first) { $path += '&from_first_event=true' }
-        $r = & $Fetch $path
-        if ($r.status -eq 400 -and -not $cursor -and $first) { $first = $false; $page--; continue }
-        if ($r.status -eq 400 -and $cursor) { $cursor = $null; $Record.cursor = $null; continue }
-        if ($r.status -ne 200) { return $r.status }
-        foreach ($row in @(Get-Key $r.body 'data')) {
-            $e = Get-Key $row 'payload'
-            if ($null -eq $e) { continue }
-            if (-not (Get-Key $e 'timestamp')) { $e['timestamp'] = Get-Key $row 'created_at' }
-            $agent = [string]((Get-Key $row 'session_agent_id') ?? $(if (Get-Key $e 'isSidechain') { Get-Key $e 'agentId' }))
-            $agent = $agent -replace '[^A-Za-z0-9_-]', ''
-            Add-TranscriptEntry -State $State -Entry $e -Source $Record -SessionId $id -AgentId $agent -Root 'cloud'
+    foreach ($side in $false, $true) {
+        $slot = if ($side) { 'sub_cursor' } else { 'cursor' }
+        $cursor = Get-Key $Record $slot
+        $first = $true
+        for ($page = 0; $page -lt $MaxPages; $page++) {
+            $path = "v1/code/sessions/$id/teleport-events?limit=1000"
+            if ($side) { $path += '&subagents=true' }
+            if ($cursor) { $path += "&cursor=$([uri]::EscapeDataString($cursor))" }
+            elseif ($first) { $path += '&from_first_event=true' }
+            $r = & $Fetch $path
+            if ($r.status -eq 400 -and -not $cursor -and $first) { $first = $false; $page--; continue }
+            if ($r.status -eq 400 -and $cursor) { $cursor = $null; $Record[$slot] = $null; continue }
+            if ($r.status -ne 200) { return $r.status }
+            foreach ($row in @(Get-Key $r.body 'data')) {
+                $e = Get-Key $row 'payload'
+                if ($null -eq $e) { continue }
+                if (-not (Get-Key $e 'timestamp')) { $e['timestamp'] = Get-Key $row 'created_at' }
+                $agent = if ($side) { [string]((Get-Key $e 'agentId') ?? (Get-Key $row 'session_agent_id')) } else { '' }
+                $agent = $agent -replace '[^A-Za-z0-9_-]', ''
+                Add-TranscriptEntry -State $State -Entry $e -Source $Record -SessionId $id -AgentId $agent -Root 'cloud'
+            }
+            $next = [string](Get-Key $r.body 'next_cursor')
+            if (-not $next) { break }
+            $cursor = $next; $Record[$slot] = $next
         }
-        $next = [string](Get-Key $r.body 'next_cursor')
-        if (-not $next) { break }
-        $cursor = $next; $Record.cursor = $next
     }
     200
 }
@@ -381,7 +386,7 @@ function Update-TimelineCloud {
         $record = $State.cloud[$session.id]
         if (-not $record) {
             $State.next_file++
-            $record = @{ id = "$($State.next_file)"; first = $false; cursor = $null; at = 0 }
+            $record = @{ id = "$($State.next_file)"; first = $false; cursor = $null; sub_cursor = $null; at = 0 }
             $State.cloud[$session.id] = $record
         }
         $item = $session.item
