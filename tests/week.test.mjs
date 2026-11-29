@@ -117,7 +117,7 @@ test("unexplained use is called cloud only within 15 minutes of a trace, not acr
   const p = await boot({ file: seal(doc()) });
   // One session with a trace two days before the rise and one inside it: only the buckets near the latter count.
   const s = split(p, doc({ rows: [], meter: [[T - 3 * H, 10, 1, RESET], [T - H, 15, 1, RESET]], cloud: [["remote_projects", [T - 50 * H, T - 2 * H], []]] }));
-  const cloud = s.extra.filter((e) => e.surface === "cloud"), none = s.extra.filter((e) => e.surface === "unlogged");
+  const cloud = s.extra.filter((e) => e.surface === "guess"), none = s.extra.filter((e) => e.surface === "unlogged");
   assert.ok(cloud.length > 0 && none.length > 0);
   assert.ok(cloud.every((e) => Math.abs(e.t - (T - 2 * H)) <= 900));
   assert.equal((total(cloud) + total(none)).toFixed(9), "5.000000000");

@@ -1,8 +1,9 @@
 Set-StrictMode -Version 3
 $ErrorActionPreference = 'Stop'
 
-# Weekly timeline: what Claude work happened in each 5-minute bucket, read from files already on this machine.
-# Nothing here calls a model or any Claude API. Inputs:
+# Weekly timeline: what Claude work happened in each 5-minute bucket. Nothing here invokes a model or spends usage.
+# Inputs:
+#   - the account's own cloud session list and logs (read-only GETs)
 #   - Claude Code transcripts (~/.claude/projects, plus the running WSL distro's), read incrementally
 #   - the weekly meter readings the collector already takes (and its meter-history CSV, when configured)
 #   - the Claude desktop app's session files, for titles
@@ -34,7 +35,7 @@ function ConvertTo-Epoch($Value) {
 function New-TimelineState {
     [ordered]@{
         v = 1; next_file = 0; files = @{}; seen = @{}; rows = @{}; sessions = @{}; agents = @{}
-        meter = @{}; last_publish = $null; last_hash = $null
+        meter = @{}; cloud = @{}; last_publish = $null; last_hash = $null
     }
 }
 
@@ -220,57 +221,186 @@ function Update-FromTranscript {
         try { $e = $line | ConvertFrom-Json -AsHashtable -Depth 100 }
         catch { Write-Verbose 'skipped an unreadable transcript line'; continue }
         $sid = [string](Get-Key $e 'sessionId')
-        if (-not $sid) { continue }
-        $s = Get-SessionRecord $State $sid
-        switch ([string](Get-Key $e 'type')) {
-            'custom-title' { Set-SessionTitle $s (Get-Key $e 'customTitle') 4 }
-            'ai-title' { Set-SessionTitle $s (Get-Key $e 'aiTitle') 3 }
-            'agent-name' { if (-not $agentId) { Set-SessionTitle $s (Get-Key $e 'agentName') 2 } }
-            'bridge-session' { $s.remote = $true }
-            'pr-link' {
-                $pr = "$(Get-Key $e 'prRepository')#$(Get-Key $e 'prNumber')"
-                if ($s.prs -notcontains $pr -and @($s.prs).Count -lt 12) { $s.prs = @($s.prs) + $pr }
-            }
-            { $_ -in 'user', 'queue-operation' } {
-                $has = (Get-Key $e 'content') ?? (Get-Key (Get-Key $e 'message') 'content')
-                if (-not $f.first -and -not $agentId -and $has -and -not (Get-Key $e 'isMeta')) {
-                    $f.first = $true
-                    if (Test-ThreadPrompt $e) {
-                        $s.thread = $true
-                        $line = Get-TaskLine $e
-                        if ($line) { Set-SessionTitle $s $line 0 }
-                    }
+        if ($sid) { Add-TranscriptEntry -State $State -Entry $e -Source $f -SessionId $sid -AgentId $agentId -Root $Root -MetaPath ([IO.Path]::ChangeExtension($Path, '.meta.json')) }
+    }
+}
+
+# One parsed transcript entry. $Source is the record of where it came from: its id (a request is counted by the one
+# source that had it first) and whether the opening prompt has been seen.
+function Add-TranscriptEntry {
+    param($State, $Entry, $Source, [string]$SessionId, [string]$AgentId, [string]$Root, [string]$MetaPath)
+    $e = $Entry
+    $s = Get-SessionRecord $State $SessionId
+    switch ([string](Get-Key $e 'type')) {
+        'custom-title' { Set-SessionTitle $s (Get-Key $e 'customTitle') 4 }
+        'ai-title' { Set-SessionTitle $s (Get-Key $e 'aiTitle') 3 }
+        'agent-name' { if (-not $AgentId) { Set-SessionTitle $s (Get-Key $e 'agentName') 2 } }
+        # The cloud's own id for a session that runs here, so it is not read twice.
+        'bridge-session' { $s.remote = $true; $s.bridge = [string](Get-Key $e 'bridgeSessionId') }
+        'pr-link' {
+            $pr = "$(Get-Key $e 'prRepository')#$(Get-Key $e 'prNumber')"
+            if ($s.prs -notcontains $pr -and @($s.prs).Count -lt 12) { $s.prs = @($s.prs) + $pr }
+        }
+        { $_ -in 'user', 'queue-operation' } {
+            $has = (Get-Key $e 'content') ?? (Get-Key (Get-Key $e 'message') 'content')
+            if (-not $Source.first -and -not $AgentId -and $has -and -not (Get-Key $e 'isMeta')) {
+                $Source.first = $true
+                if (Test-ThreadPrompt $e) {
+                    $s.thread = $true
+                    $line = Get-TaskLine $e
+                    if ($line) { Set-SessionTitle $s $line 0 }
                 }
-            }
-            'assistant' {
-                if (-not $s.entrypoint) { $s.entrypoint = [string](Get-Key $e 'entrypoint') }
-                if (-not $s.repo) { $s.repo = Get-RepoName (Get-Key $e 'cwd') }
-                $branch = [string](Get-Key $e 'gitBranch')
-                if ($branch -and $branch -ne 'HEAD') { $s.branch = $branch }
-                $s.root = $Root
-                if ($agentId -and -not $State.agents.Contains($agentId)) {
-                    $a = @{ type = [string](Get-Key $e 'attributionAgent'); desc = $null }
-                    $metaPath = [IO.Path]::ChangeExtension($Path, '.meta.json')
-                    if (Test-Path -LiteralPath $metaPath) {
-                        try {
-                            $m = Get-Content -Raw -LiteralPath $metaPath | ConvertFrom-Json -AsHashtable
-                            if ($m.agentType) { $a.type = [string]$m.agentType }
-                            $a.desc = [string](Get-Key $m 'description')
-                        }
-                        catch { Write-Verbose 'skipped an unreadable agent meta file' }
-                    }
-                    $State.agents[$agentId] = $a
-                }
-                # A thread that names itself says best what it is doing.
-                foreach ($block in @(Get-Key (Get-Key $e 'message') 'content')) {
-                    if (([string](Get-Key $block 'name')) -like 'mcp__*__rename_thread') {
-                        Set-SessionTitle $s (Get-Key (Get-Key $block 'input') 'title') 5
-                    }
-                }
-                Add-AssistantEntry $State $e $f.id $sid $agentId
             }
         }
+        'assistant' {
+            if (-not $s.entrypoint) { $s.entrypoint = [string](Get-Key $e 'entrypoint') }
+            if (-not $s.repo) { $s.repo = Get-RepoName (Get-Key $e 'cwd') }
+            $branch = [string](Get-Key $e 'gitBranch')
+            if ($branch -and $branch -ne 'HEAD') { $s.branch = $branch }
+            $s.root = $Root
+            if ($AgentId -and -not $State.agents.Contains($AgentId)) {
+                $agent = @{ type = [string](Get-Key $e 'attributionAgent'); desc = $null }
+                if ($MetaPath -and (Test-Path -LiteralPath $MetaPath)) {
+                    try {
+                        $m = Get-Content -Raw -LiteralPath $MetaPath | ConvertFrom-Json -AsHashtable
+                        if ($m.agentType) { $agent.type = [string]$m.agentType }
+                        $agent.desc = [string](Get-Key $m 'description')
+                    }
+                    catch { Write-Verbose 'skipped an unreadable agent meta file' }
+                }
+                $State.agents[$AgentId] = $agent
+            }
+            # A thread that names itself says best what it is doing.
+            foreach ($block in @(Get-Key (Get-Key $e 'message') 'content')) {
+                if (([string](Get-Key $block 'name')) -like 'mcp__*__rename_thread') {
+                    Set-SessionTitle $s (Get-Key (Get-Key $block 'input') 'title') 5
+                }
+            }
+            Add-AssistantEntry $State $e $Source.id $SessionId $AgentId
+        }
     }
+}
+
+# ---------- cloud sessions ----------
+# Read-only GETs of the account's own session list and session logs, with the Claude Code login the collector already
+# reads. No model is invoked and nothing is written to the service. $Fetch takes a path and returns @{status; body}.
+
+$script:CloudKinds = @{ claude_code_cli = 'Claude Code'; desktop_app = 'Desktop'; ios = 'iPhone'; android = 'Android'; web_claude_ai = 'Web' }
+
+function Get-CloudKind($Item) {
+    $tags = @(Get-Key $Item 'tags')
+    if ($tags -contains 'hearth-thread') { return 'Project thread' }
+    if ($tags -contains 'cowork-remote') { return 'Cowork' }
+    $origin = [string](Get-Key (Get-Key $Item 'config') 'origin')
+    if ($origin -eq 'claude-in-hearth') { return 'Project thread' }
+    if ($script:CloudKinds.Contains($origin)) { return $script:CloudKinds[$origin] }
+    if ($origin -match 'trigger|routine|schedule') { return 'Routine' }
+    'Session'
+}
+
+# Sessions with activity since $Since, newest activity first.
+function Get-CloudSessionList {
+    param([scriptblock]$Fetch, [long]$Since, [int]$MaxPages = 10)
+    $found = @{}
+    $queries = 'limit=100', 'limit=100&tags=hearth-thread&tags=cowork-local&tags=cowork-remote'
+    foreach ($query in $queries) {
+        $cursor = $null
+        for ($page = 0; $page -lt $MaxPages; $page++) {
+            $path = "v1/code/sessions?$query" + $(if ($cursor) { "&cursor=$([uri]::EscapeDataString($cursor))" })
+            $r = & $Fetch $path
+            if ($r.status -ne 200) { throw "timeline: cloud session list failed (HTTP $($r.status))" }
+            $items = @(Get-Key $r.body 'data')
+            $recent = 0
+            foreach ($item in $items) {
+                $id = [string](Get-Key $item 'id')
+                if ($id -notmatch '^cse_[A-Za-z0-9_-]+$') { continue }
+                $at = ConvertTo-Epoch ((Get-Key $item 'last_event_at') ?? (Get-Key $item 'updated_at'))
+                if ($null -eq $at -or $at -lt $Since) { continue }
+                $recent++
+                $found[$id] = @{ id = $id; at = $at; item = $item }
+            }
+            $cursor = [string](Get-Key $r.body 'next_cursor')
+            # The first query is paged until a page holds nothing recent; the tagged one is a single page.
+            if (-not $cursor -or -not $recent -or $query -ne $queries[0]) { break }
+        }
+    }
+    @($found.Values | Sort-Object { $_.at } -Descending)
+}
+
+# Reads what one session's log gained since last time. The cursor of the last page is kept, so a later read starts
+# there; requests already counted are skipped by their ids.
+function Update-FromCloudSession {
+    param($State, $Session, $Record, [scriptblock]$Fetch, [int]$MaxPages = 20)
+    $id = $Session.id
+    $cursor = $Record.cursor
+    $first = $true
+    for ($page = 0; $page -lt $MaxPages; $page++) {
+        $path = "v1/code/sessions/$id/teleport-events?limit=1000&subagents=true"
+        if ($cursor) { $path += "&cursor=$([uri]::EscapeDataString($cursor))" }
+        elseif ($first) { $path += '&from_first_event=true' }
+        $r = & $Fetch $path
+        if ($r.status -eq 400 -and -not $cursor -and $first) { $first = $false; $page--; continue }
+        if ($r.status -eq 400 -and $cursor) { $cursor = $null; $Record.cursor = $null; continue }
+        if ($r.status -ne 200) { return $r.status }
+        foreach ($row in @(Get-Key $r.body 'data')) {
+            $e = Get-Key $row 'payload'
+            if ($null -eq $e) { continue }
+            if (-not (Get-Key $e 'timestamp')) { $e['timestamp'] = Get-Key $row 'created_at' }
+            $agent = [string]((Get-Key $row 'session_agent_id') ?? $(if (Get-Key $e 'isSidechain') { Get-Key $e 'agentId' }))
+            $agent = $agent -replace '[^A-Za-z0-9_-]', ''
+            Add-TranscriptEntry -State $State -Entry $e -Source $Record -SessionId $id -AgentId $agent -Root 'cloud'
+        }
+        $next = [string](Get-Key $r.body 'next_cursor')
+        if (-not $next) { break }
+        $cursor = $next; $Record.cursor = $next
+    }
+    200
+}
+
+# Newest first, a limited number of sessions a run, saved along the way. Returns $true when every recent session has
+# been read up to its latest activity.
+function Update-TimelineCloud {
+    param($State, [scriptblock]$Fetch, [datetimeoffset]$Now, [int]$Days, [double]$BudgetSeconds = 30, [int]$MaxSessions = 25, [scriptblock]$Checkpoint)
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    if (-not $State.Contains('cloud')) { $State['cloud'] = @{} }
+    $since = $Now.ToUnixTimeSeconds() - $Days * 86400
+    $here = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($s in $State.sessions.Values) { $b = [string](Get-Key $s 'bridge'); if ($b) { $null = $here.Add(($b -replace '^session_', 'cse_')) } }
+    $todo = foreach ($session in Get-CloudSessionList -Fetch $Fetch -Since $since) {
+        # A session that runs on this machine (Remote Control) is already read from its transcript.
+        if ($here.Contains($session.id) -or ([string](Get-Key $session.item 'environment_kind')) -match 'bridge') { continue }
+        $record = $State.cloud[$session.id]
+        if ($record -and $record.at -ge $session.at) { continue }
+        $session
+    }
+    $done = 0
+    foreach ($session in @($todo)) {
+        if ($done -ge $MaxSessions -or $watch.Elapsed.TotalSeconds -ge $BudgetSeconds) { return $false }
+        $record = $State.cloud[$session.id]
+        if (-not $record) {
+            $State.next_file++
+            $record = @{ id = "$($State.next_file)"; first = $false; cursor = $null; at = 0 }
+            $State.cloud[$session.id] = $record
+        }
+        $item = $session.item
+        $status = Update-FromCloudSession -State $State -Session $session -Record $record -Fetch $Fetch
+        # Signed out or told to slow down: nothing else will work this run.
+        if ($status -in 401, 429) { throw "timeline: cloud session log failed (HTTP $status)" }
+        # Any other refusal belongs to this session (one bound to another device, say): do not ask again until it moves.
+        $record.at = $session.at
+        $done++
+        if ($State.sessions.Contains($session.id)) {
+            $s = $State.sessions[$session.id]
+            $s['kind'] = Get-CloudKind $item
+            Set-SessionTitle $s (Get-Key $item 'title') 4
+            foreach ($o in @(Get-Key (Get-Key $item 'config') 'outcomes')) {
+                $repo = [string](Get-Key (Get-Key $o 'git_info') 'repo')
+                if ($repo -and -not $s.repo) { $s.repo = ($repo -split '/')[-1] }
+            }
+        }
+        if ($Checkpoint -and $done % 5 -eq 0) { & $Checkpoint }
+    }
+    $true
 }
 
 # Transcripts changed since $Cut, as {path; length; written}. Walking a WSL tree over \\wsl.localhost takes tens of
@@ -339,6 +469,7 @@ function Remove-OldTimelineData($State, [datetimeoffset]$Now) {
     # By age, not by whether the file exists: a stopped WSL distro must not make its files look new again.
     foreach ($p in @($State.files.Keys)) { if ([long]$State.files[$p].at -lt $cut) { $State.files.Remove($p) } }
     foreach ($t in @($State.meter.Keys)) { if ([long]$t -lt $cut) { $State.meter.Remove($t) } }
+    if ($State.Contains('cloud')) { foreach ($id in @($State.cloud.Keys)) { if ([long]$State.cloud[$id].at -lt $cut) { $State.cloud.Remove($id) } } }
 }
 
 # ---------- meter ----------
@@ -432,7 +563,7 @@ function Get-CloudActivity {
             $usd = (Get-Key $e 'session_usage_cost_usd') ?? (Get-Key $e 'total_cost_usd')
             $id = [string]((Get-Key $e 'session_id') ?? "$(Get-Key $e 'trigger_id')@$start")
             $routines[$id] = @{
-                start = $start; end = $(if ($null -eq $end) { $start } else { $end }); name = [string](Get-Key $e 'name')
+                id = $id; start = $start; end = $(if ($null -eq $end) { $start } else { $end }); name = [string](Get-Key $e 'name')
                 model = [string](Get-Key $e 'last_served_model'); usd = $(if ($null -eq $usd) { $null } else { [double]$usd })
             }
         }
@@ -470,6 +601,7 @@ function Get-CallPoints {
 }
 
 function Get-SessionSurface($Session) {
+    if ($Session.root -eq 'cloud') { return 'cloud' }
     if ($Session.root -eq 'cowork') { return 'cowork' }
     if ($Session.thread) { return 'thread' }
     switch -Wildcard ([string]$Session.entrypoint) {
@@ -500,7 +632,7 @@ function ConvertTo-TimelineDocument {
             $sessionIndex[$sid] = $sessions.Count
             $sessions.Add([ordered]@{
                     id = $sid.Substring(0, [Math]::Min(8, $sid.Length)); title = $s.title; from_task = [bool]($s.title -and $s.title_rank -eq 0)
-                    surface = Get-SessionSurface $s
+                    surface = Get-SessionSurface $s; kind = (Get-Key $s 'kind')
                     repo = $s.repo; branch = (Get-Key $s 'branch'); root = $s.root; remote = [bool]$s.remote; prs = @($s.prs)
                 })
         }
@@ -546,7 +678,7 @@ function ConvertTo-TimelineDocument {
         meter = @($meter); sessions = @($sessions); agents = @($agents); models = @($models); efforts = @($efforts); rows = @($rows)
         cloud = @($Cloud.sessions | Where-Object { $_.times.Max -ge $from } |
                 ForEach-Object { , @($_.surface, @($_.times | Where-Object { $_ -ge $from }), @($_.skills | Select-Object -First 5)) })
-        routines = @($Cloud.routines | Where-Object { $_.end -ge $from } | ForEach-Object { , @($_.start, $_.end, $_.name, $_.model, $_.usd) })
+        routines = @($Cloud.routines | Where-Object { $_.end -ge $from -and -not ($_.id -and $sessionIndex.Contains($_.id)) } | ForEach-Object { , @($_.start, $_.end, $_.name, $_.model, $_.usd) })
     }
 }
 
@@ -617,10 +749,10 @@ function Publish-TimelineGist([string]$GistId, [string]$Text) {
     finally { Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue }
 }
 
-# config.json "timeline": {"publishEveryMinutes": 30, "days": 21, "budgetSeconds": 45}. Absent: nothing happens.
+# config.json "timeline": {"publishEveryMinutes": 30, "days": 21, "budgetSeconds": 45, "cloud": true}. Absent: nothing happens.
 function Invoke-AiUsageTimeline {
     param([string]$ConfigDir, $Config, $ClaudeSource, [datetimeoffset]$Now, [switch]$NoPublish,
-        [object[]]$Roots, [double]$MaxSeconds = 150, [scriptblock]$Publish = { param($Id, $Text) Publish-TimelineGist -GistId $Id -Text $Text })
+        [object[]]$Roots, [double]$MaxSeconds = 150, [scriptblock]$CloudFetch, [scriptblock]$Publish = { param($Id, $Text) Publish-TimelineGist -GistId $Id -Text $Text })
     $settings = Get-Key $Config 'timeline'
     if ($null -eq $settings) { return }
     $int = { param($name, $default, $max) $n = 0; if ([int]::TryParse([string](Get-Key $settings $name), [ref]$n) -and $n -gt 0) { [Math]::Min($n, $max) } else { $default } }
@@ -633,6 +765,20 @@ function Invoke-AiUsageTimeline {
     $own = $PSBoundParameters.ContainsKey('Roots')
     if (-not $own) { $Roots = Get-TimelineRoots }
     $complete = Update-TimelineTranscripts -State $state -Roots $Roots -Now $Now -Days $days -BudgetSeconds $budget -Checkpoint { Save-TimelineState $state $statePath }
+    # Cloud sessions: on unless config.json "timeline" has "cloud": false, and only when the caller can sign requests.
+    if ($CloudFetch -and (Get-Key $settings 'cloud') -ne $false) {
+        $cloudRoot = @{ name = 'cloud sessions'; ok = $true }
+        try {
+            $left = [Math]::Max(5, [Math]::Min(40, $MaxSeconds - $budget))
+            if (-not (Update-TimelineCloud -State $state -Fetch $CloudFetch -Now $Now -Days $days -BudgetSeconds $left -Checkpoint { Save-TimelineState $state $statePath })) { $complete = $false }
+        }
+        catch {
+            $cloudRoot.ok = $false
+            $what = if ($_.Exception.Message -like 'timeline: *') { $_.Exception.Message } else { "timeline: cloud sessions ($($_.Exception.GetType().Name))" }
+            Write-Warning $what
+        }
+        $Roots = @($Roots) + $cloudRoot
+    }
     $clone = [string](Get-Key (Get-Key $Config 'meterHistory') 'clone')
     $csv = @()
     if ($clone) {
@@ -667,4 +813,4 @@ function Invoke-AiUsageTimeline {
 
 Export-ModuleMember -Function Invoke-AiUsageTimeline, New-TimelineState, Read-TimelineState, Save-TimelineState, Update-FromTranscript,
     Update-TimelineTranscripts, Remove-OldTimelineData, Update-TimelineMeter, Get-CloudActivity, Get-CallPoints, Get-TimelineWeights,
-    ConvertTo-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots
+    ConvertTo-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots

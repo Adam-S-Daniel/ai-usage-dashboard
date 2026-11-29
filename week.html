@@ -2,21 +2,21 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-iIkt63D98E57v5ddMMatcX2elLVkTlJrzjrR3e0sniU='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-lckzHLT6JNLr8b/7P8Y6MMq4nNG6mYlOWD0+gzxQky0='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
 <style>
 :root{
   --paper:#f3eee2;--sheet:#f8f4ea;--ink:#1d1a14;--ink2:#55503f;--faint:#8b8470;--rule:#d9d1bd;--rule2:#ebe5d5;--mark:#c23b22;
-  --thread:#1f5fa8;--subagent:#d9581e;--desktop:#0f8f72;--cli:#a87a08;--headless:#b23f7c;--cloud:#4f7d1e;--cowork:#6a4fb0;--unlogged:#8b8470;
+  --thread:#1f5fa8;--subagent:#d9581e;--desktop:#0f8f72;--cli:#a87a08;--headless:#b23f7c;--cloud:#4f7d1e;--cowork:#6a4fb0;--guess:#4f7d1e;--unlogged:#8b8470;
   --display:Bahnschrift,"DIN Alternate","DIN Condensed","Franklin Gothic Medium","Arial Narrow",sans-serif;
   --text:"Sitka Text",Charter,"Iowan Old Style",Cambria,Georgia,serif;
   --mono:"Cascadia Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
 }
 @media (prefers-color-scheme:dark){:root{
   --paper:#15191b;--sheet:#1b2022;--ink:#ece6d6;--ink2:#b9b3a2;--faint:#857f6f;--rule:#363c3d;--rule2:#262c2e;--mark:#ef6a4c;
-  --thread:#4a8bd6;--subagent:#d9672f;--desktop:#1f9e80;--cli:#b88a14;--headless:#cc5f98;--cloud:#6f9a35;--cowork:#8f78d0;--unlogged:#857f6f;
+  --thread:#4a8bd6;--subagent:#d9672f;--desktop:#1f9e80;--cli:#b88a14;--headless:#cc5f98;--cloud:#6f9a35;--cowork:#8f78d0;--guess:#6f9a35;--unlogged:#857f6f;
 }}
 *{box-sizing:border-box}
 body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.45 var(--text);
@@ -120,7 +120,7 @@ const MAX_TEXT = 4e6, MAX_API = 1e7, MAX_PLAIN = 2e7, MAX_ROWS = 60000, MAX_LIST
 // Fixed order and color per surface: color follows the surface, whatever is on screen.
 const SURFACES = [
   ["thread", "Project threads"], ["subagent", "Subagents"], ["desktop", "Desktop"], ["cli", "CLI"],
-  ["headless", "Headless / scheduled"], ["cloud", "Cloud"], ["cowork", "Cowork"], ["unlogged", "Not logged"]];
+  ["headless", "Headless / scheduled"], ["cloud", "Cloud"], ["cowork", "Cowork"], ["guess", "Cloud, inferred"], ["unlogged", "Not logged"]];
 const LABEL = Object.assign(Object.create(null), Object.fromEntries(SURFACES), { other: "Other" });
 const surfaceKey = (s) => (s === "other" ? "headless" : s);
 // A queued estimate that the meter has not shown within this long is dropped (the meter moves in whole points).
@@ -157,7 +157,7 @@ function validate(doc) {
   list(doc.meter, "meter", MAX_LIST, (m) => Array.isArray(m) && num(m[0]) && num(m[1]) && onum(m[2]) && onum(m[3]));
   list(doc.models, "models", 200, str);
   list(doc.efforts, "efforts", 50, str);
-  list(doc.sessions, "sessions", MAX_LIST, (s) => obj(s) && str(s.id) && ostr(s.title) && str(s.surface) && ostr(s.repo) && ostr(s.branch) && ostr(s.root) && Array.isArray(s.prs) && s.prs.length <= 20 && s.prs.every(str));
+  list(doc.sessions, "sessions", MAX_LIST, (s) => obj(s) && str(s.id) && ostr(s.title) && str(s.surface) && ostr(s.repo) && ostr(s.branch) && ostr(s.kind) && ostr(s.root) && Array.isArray(s.prs) && s.prs.length <= 20 && s.prs.every(str));
   list(doc.agents, "agents", MAX_LIST, (a) => obj(a) && str(a.id) && ostr(a.type) && ostr(a.desc));
   const idx = (i, n) => Number.isInteger(i) && i >= 0 && i < n;
   list(doc.rows, "rows", MAX_ROWS, (r) => Array.isArray(r) && r.length >= 14 && num(r[0]) && idx(r[1], doc.sessions.length) && (r[2] === -1 || idx(r[2], doc.agents.length)) &&
@@ -236,7 +236,7 @@ function infer(doc, list) {
         const first = isReset ? shown : Math.min(shown, floorTo(prev.t, BUCKET) + BUCKET), n = Math.round((shown - first) / BUCKET) + 1;
         for (let k = 0; k < n; k++) {
           const at = first + k * BUCKET, cloud = seen.has(at);
-          extra.push({ t: at, surface: cloud ? "cloud" : "unlogged", inferred: true, lane: cloud ? "inferred/cloud" : "inferred/unlogged",
+          extra.push({ t: at, surface: cloud ? "guess" : "unlogged", inferred: true, lane: cloud ? "inferred/cloud" : "inferred/unlogged",
             points: rise / n, weighted: true, confidence: "low", gap: t - prev.t > 1800, tools: [], skills: [] });
         }
       }
@@ -346,7 +346,7 @@ const state = { doc: null, all: null, split: null, week: -1, span: 3 * HOUR, fro
 
 const title = (e) => {
   if (e.routine) return e.routine.name;
-  if (e.inferred) return e.surface === "cloud" ? "Cloud sessions (inferred)" : "No local record (inferred)";
+  if (e.inferred) return e.surface === "guess" ? "Cloud sessions (inferred)" : "No record (inferred)";
   if (e.agent) return e.agent.desc || e.agent.type || "subagent " + e.agent.id;
   return sessionName(e.session);
 };
@@ -367,9 +367,9 @@ function sessionName(s) {
   }
   return s.title || `${s.branch || s.repo || "session"} · ${s.id}`;
 }
-const sw = (k) => `<span class="sw${k === "unlogged" || k === "cloud" ? " hatch" : ""}" style="background-color:var(--${k})"></span>`;
-const fill = (k) => (k === "unlogged" || k === "cloud" ? `url(#h-${k})` : `var(--${k})`);
-const defs = () => `<defs>${["cloud", "unlogged"].map((k) => `<pattern id="h-${k}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="var(--${k})"/><rect width="1.6" height="5" fill="var(--sheet)"/></pattern>`).join("")}</defs>`;
+const sw = (k) => `<span class="sw${k === "unlogged" || k === "guess" ? " hatch" : ""}" style="background-color:var(--${k})"></span>`;
+const fill = (k) => (k === "unlogged" || k === "guess" ? `url(#h-${k})` : `var(--${k})`);
+const defs = () => `<defs>${["guess", "unlogged"].map((k) => `<pattern id="h-${k}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="var(--${k})"/><rect width="1.6" height="5" fill="var(--sheet)"/></pattern>`).join("")}</defs>`;
 const width = () => Math.max(320, Math.min(1180, ($("#app").clientWidth || 960) - 2));
 const L = 40, R = 8;
 
@@ -524,7 +524,7 @@ function weekCharts(m) {
     <h2>The climb <small>the account meter, filled with what drove it · drag across to zoom</small></h2>
     <div class="plot"><svg class="pick" tabindex="0" viewBox="0 -8 ${W} ${CH + 30}" height="${CH + 30}" role="img" aria-label="Cumulative use through the week by surface, against an even pace">${c}</svg></div>
     <div class="key"><span><span class="sw ln" style="border-top:3px solid var(--mark)"></span>All models</span><span><span class="sw ln" style="border-top:2px dotted var(--ink2)"></span>Fable</span><span><span class="sw ln" style="border-top:2px dashed var(--ink2)"></span>Even pace</span>${SURFACES.filter(([k]) => m.list.some((e) => e.surface === k)).map(([k, n]) => `<span>${sw(k)}${n}${k === "unlogged" ? " (inferred)" : ""}</span>`).join("")}</div>
-    <p class="sub">Striped areas are inferred from the meter alone: cloud sessions keep no token log on this laptop.</p>
+    <p class="sub">Striped areas are inferred from the meter alone: use with no session log to point to.</p>
     ${W < 640 && state.rises.length ? `<ol class="top">${state.rises.map((p, i) => `<li><button data-rise="${i}"><span class="rank">${i + 1}</span><span class="what">${esc(p.what)}</span><span class="sub">${esc(fShort(p.from))}</span><span class="num">+${p.up}%</span></button></li>`).join("")}</ol>` : ""}
     <h2>Rate <small>% of the weekly allowance per hour, estimated · ▲ is off the scale</small></h2>
     <div class="plot"><svg class="pick" tabindex="0" viewBox="0 -10 ${W} ${RH + 32}" height="${RH + 32}" role="img" aria-label="Usage rate per hour by surface">${r}</svg></div>`;
@@ -648,11 +648,11 @@ function describe(r) {
   const s = r.session;
   const meta = [];
   if (r.agent) meta.push(`${r.agent.type || "subagent"} of “${s.title || s.repo || s.id}” (${LABEL[s.surface] || s.surface})`);
-  if (s && !r.agent) meta.push([s.repo, s.branch, s.root, s.remote ? "Remote Control" : null].filter(Boolean).join(" · "));
+  if (s && !r.agent) meta.push([s.kind, s.repo, s.branch, s.root, s.remote ? "Remote Control" : null].filter(Boolean).join(" · "));
   if (r.skills.length) meta.push("skills: " + r.skills.join(", "));
   if (s && s.from_task && !r.agent) meta.push(`task began: “${s.title}”`);
   if (r.routine) meta.push(`cloud routine, ${fTime(r.routine.start)} to ${fTime(r.routine.end)}${r.routine.usd == null ? "" : `, run cost $${r.routine.usd.toFixed(2)}`}`);
-  if (r.inferred) meta.push(r.surface === "cloud" ? "meter rose beyond the logs while a cloud session was active" : `meter rose with no record here: claude.ai chat, another device or cloud${r.gap ? "; across a gap in readings" : ""}`);
+  if (r.inferred) meta.push(r.surface === "guess" ? "meter rose beyond the logs while a cloud session was active" : `meter rose with no record here: claude.ai chat, another device or cloud${r.gap ? "; across a gap in readings" : ""}`);
   // A subagent's pull requests are its session's, already shown on the session's own row.
   const links = s && !r.agent ? s.prs.map((p) => { const m = PR.exec(p); return m ? `<a href="https://github.com/${m[1]}/pull/${m[2]}" rel="noopener noreferrer" target="_blank">${esc(p.split("/")[1])}</a>` : ""; }).filter(Boolean) : [];
   const prs = links.slice(0, 5).join(" ") + (links.length > 5 ? ` +${links.length - 5} more` : "");
@@ -715,7 +715,7 @@ function draw() {
     </div>` + weekCharts(m) + topList(m) + drill(m) +
     `<div class="notes"><p><b>How sure is this?</b> The red line is the account meter itself (whole percent, read every 5 minutes). Token counts, models, effort and titles come from Claude Code’s own transcripts. Turning tokens into percent of the week uses weights measured on one account (table ${esc(doc.weights || "?")}), so every bar is an estimate.</p>
     <p><span class="conf high">high</span> logged calls priced mostly with measured weights. <span class="conf medium">medium</span> logged calls priced partly with assumed weights (such as 1-hour cache writes), or a cloud routine priced from its logged dollar cost. <span class="conf low">low</span> mostly assumed weights, a model with no weights, or use inferred from the meter alone.</p>
-    <p>The filled areas split the meter’s own rise: logged estimates first, the rest inferred. Cloud threads leave no transcript on this laptop. Codex use is not shown. Updated ${age} min ago.</p></div>`;
+    <p>The filled areas split the meter’s own rise: logged estimates first, the rest inferred. Cloud sessions are read from their own logs; claude.ai chat leaves none. Codex use is not shown. Updated ${age} min ago.</p></div>`;
 }
 
 // ---------- events ----------

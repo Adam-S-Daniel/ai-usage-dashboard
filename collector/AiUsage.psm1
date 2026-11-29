@@ -447,6 +447,33 @@ function Get-ClaudeCredentialCandidates {
     $list
 }
 
+# A read-only GET with the login, for the timeline's cloud sessions. Returns $null when there is no usable login:
+# like the usage reading, this never refreshes one.
+function Get-ClaudeSessionFetch([datetimeoffset]$Now) {
+    $cred = Select-ClaudeCredential -JsonCandidates (Get-ClaudeCredentialCandidates)
+    if (-not $cred -or [long]$cred.expiresAt -lt $Now.ToUnixTimeMilliseconds()) { return $null }
+    $org = $null
+    $profiles = @(Read-TextIfExists (Join-Path $HOME '.claude.json'))
+    if ($IsWindows -and (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
+        $running = ((wsl.exe --list --running --quiet 2>$null) -join '') -replace "`0", ''
+        if ($running.Trim()) { $profiles += ((wsl.exe -e sh -c 'cat ~/.claude.json 2>/dev/null') -join "`n") }
+    }
+    foreach ($text in $profiles) {
+        if (-not $text) { continue }
+        $found = try { [string](Get-Prop (Get-Prop (ConvertFrom-Json $text -AsHashtable) 'oauthAccount') 'organizationUuid') } catch { '' }
+        if ($found -match '^[0-9a-f-]{36}$') { $org = $found; break }
+    }
+    if (-not $org) { return $null }
+    $headers = @{ Authorization = "Bearer $($cred.accessToken)"; 'anthropic-version' = '2023-06-01'; 'x-organization-uuid' = $org; 'User-Agent' = 'ai-usage-collector/1' }
+    {
+        param([string]$Path)
+        # The host is fixed here; a redirect is not followed, so the login goes nowhere else.
+        $r = Invoke-WebRequest -Method Get -Uri "https://api.anthropic.com/$Path" -Headers $headers -TimeoutSec 20 -SkipHttpErrorCheck -MaximumRedirection 0
+        $body = if ($r.StatusCode -eq 200) { $r.Content | ConvertFrom-Json -AsHashtable -Depth 100 }
+        @{ status = [int]$r.StatusCode; body = $body }
+    }.GetNewClosure()
+}
+
 function Get-ClaudeSource([datetimeoffset]$Now) {
     $cred = Select-ClaudeCredential -JsonCandidates (Get-ClaudeCredentialCandidates)
     if (-not $cred) { throw 'No Claude Code login found. Run `claude` and log in.' }
@@ -622,7 +649,9 @@ function Invoke-AiUsageCollect {
             Import-Module (Join-Path $PSScriptRoot 'Timeline.psm1')
             # The task is killed at 3 minutes; what the sources above took comes out of the timeline's time.
             $left = 140 - ([datetimeoffset]::UtcNow - $now).TotalSeconds
-            Invoke-AiUsageTimeline -ConfigDir $ConfigDir -Config $config -ClaudeSource $sources['claude'] -Now $now -NoPublish:$NoPublish -MaxSeconds $left
+            $fetch = Get-ClaudeSessionFetch $now
+            Invoke-AiUsageTimeline -ConfigDir $ConfigDir -Config $config -ClaudeSource $sources['claude'] -Now $now -NoPublish:$NoPublish -MaxSeconds $left -CloudFetch $fetch -WarningVariable notes
+            foreach ($note in $notes) { if ("$note" -like 'timeline: *') { "$(ConvertTo-IsoUtc $now) $note" | Add-Content (Join-Path $ConfigDir 'error.log') } }
         }
         catch {
             # Timeline.psm1's own messages are fixed phrases; anything else is named by type only, as it could quote a transcript.

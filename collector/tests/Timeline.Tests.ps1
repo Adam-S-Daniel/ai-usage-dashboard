@@ -161,6 +161,48 @@ Describe 'Get-CloudActivity' {
     }
 }
 
+Describe 'Update-TimelineCloud' {
+    BeforeAll {
+        function New-CloudFetch($Asked) {
+            $item = { param($id, $kind, $tags) @{ id = $id; last_event_at = '2026-10-04T11:00:00Z'; title = "Title of $id"; environment_kind = $kind; tags = $tags
+                    config = @{ outcomes = @(@{ git_info = @{ repo = 'example/sample-repo' } }) } } }
+            $list = @((& $item 'cse_cloud1' 'anthropic_cloud' @('hearth-thread')), (& $item 'cse_here' 'anthropic_cloud' @()), (& $item 'cse_bridge' 'bridge' @()))
+            $call = ConvertTo-Line @{ type = 'assistant'; requestId = 'req_cloud'; effort = 'high'
+                message = @{ model = 'claude-opus-5-5'; content = @(@{ type = 'text'; text = 'SECRET' }); usage = @{ input_tokens = 5; output_tokens = 50 } } }
+            {
+                param($Path)
+                $Asked.Add($Path)
+                if ($Path -like 'v1/code/sessions[?]*') { return @{ status = 200; body = @{ data = $list } } }
+                if ($Path -like '*from_first_event*') { return @{ status = 200; body = @{ data = @(@{ created_at = '2026-10-04T10:30:00Z'; payload = ($call | ConvertFrom-Json -AsHashtable) }); next_cursor = 'two' } } }
+                @{ status = 200; body = @{ data = @(@{ created_at = '2026-10-04T10:31:00Z'; session_agent_id = 'agent9'; payload = ($call.Replace('req_cloud', 'req_sub') | ConvertFrom-Json -AsHashtable) }) } }
+            }.GetNewClosure()
+        }
+    }
+    It 'records a cloud session from its log, skipping sessions that run here' {
+        $asked = [Collections.Generic.List[string]]::new()
+        $st = New-TimelineState
+        $st.sessions['local'] = @{ bridge = 'cse_here' }
+        $done = Update-TimelineCloud -State $st -Fetch (New-CloudFetch $asked) -Now $script:Now -Days 7
+        $done | Should -Be $true
+        @($asked | Where-Object { $_ -like '*cse_here/*' -or $_ -like '*cse_bridge/*' }).Count | Should -Be 0
+        $st.rows.Count | Should -Be 2
+        $s = $st.sessions['cse_cloud1']
+        Get-SessionSurface $s | Should -Be 'cloud'
+        $s.kind | Should -Be 'Project thread'
+        $s.title | Should -Be 'Title of cse_cloud1'
+        $s.repo | Should -Be 'sample-repo'
+        ($st | ConvertTo-Json -Depth 10).Contains('SECRET') | Should -Be $false
+        # Nothing new: the list is read, no log is asked for again.
+        $before = $asked.Count
+        $null = Update-TimelineCloud -State $st -Fetch (New-CloudFetch $asked) -Now $script:Now -Days 7
+        @($asked | Select-Object -Skip $before | Where-Object { $_ -like '*teleport*' }).Count | Should -Be 0
+    }
+    It 'stops with a fixed phrase when the login is refused' {
+        $message = try { Update-TimelineCloud -State (New-TimelineState) -Fetch { param($Path) $null = $Path; @{ status = 401 } } -Now $script:Now -Days 7 } catch { $_.Exception.Message }
+        $message | Should -Be 'timeline: cloud session list failed (HTTP 401)'
+    }
+}
+
 Describe 'Update-TimelineTranscripts' {
     It 'saves along the way, so a run that is killed keeps what it read' {
         $dir = New-Dir; Write-Lines (Join-Path $dir 'a.jsonl') (New-Call); Write-Lines (Join-Path $dir 'b.jsonl') (New-Call -Request 'req_2')
