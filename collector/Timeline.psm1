@@ -102,9 +102,11 @@ function Get-TaskLine($Entry) {
     foreach ($t in $texts) {
         if ($t -and $t -match '(?s)<(?:note|cited[^>]*|message[^>]*)>(?<body>[^<]+)') {
             foreach ($raw in $Matches.body -split '\r?\n') {
-                $line = ($raw -replace '\s+', ' ').Trim()
+                # Without markup, a shouted heading in front, or the long part of a GitHub address.
+                $line = ($raw -replace '\s+', ' ' -creplace '^\s*(#+|[A-Z][A-Z ]{3,}[.:])\s*', '' -replace 'https://github\.com/[^/\s]+/', '').Trim()
+                if ($line -match '^(&lt;|<)') { continue }
                 # A line that only introduces the task says nothing about it.
-                if (-not $line -or $line -match '^(The note below|This is a |Hi\b|Hello\b)|:$') { continue }
+                if (-not $line -or $line -match '^(The note below|This is a |Hi\b|Hello\b|You (are|continue|will)\b)|:$') { continue }
                 if ($line.Length -gt 90) { $line = $line.Substring(0, 90) }
                 return $line
             }

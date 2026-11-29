@@ -175,8 +175,8 @@ Describe 'Update-TimelineTranscripts' {
 
 Describe 'Get-TaskLine' {
     It 'passes over a line that only introduces the task' {
-        $e = @{ content = "<relay from=`"coordinator`">`n  <note>`n  The note below was written by someone.`n  Background:`n  Fix the sample widget.`n  </note>" }
-        Get-TaskLine $e | Should -Be 'Fix the sample widget.'
+        $e = @{ content = "<relay from=`"coordinator`">`n  <note>`n  The note below was written by someone.`n  Background:`n  You are working for a sample person.`n  &lt;!-- a comment --&gt;`n  BACKGROUND. Fix https://github.com/example/widget now.`n  </note>" }
+        Get-TaskLine $e | Should -Be 'Fix widget now.'
     }
 }
 

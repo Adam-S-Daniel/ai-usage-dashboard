@@ -8,7 +8,7 @@ import zlib from "node:zlib";
 import { spawnSync } from "node:child_process";
 
 const html = fs.readFileSync(new URL("../week.html", import.meta.url), "utf8").replace(/\r\n?/g, "\n");
-const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+const script = html.match(/<script>([\s\S]*?)<\/script>/i)[1];
 const NOW = Date.parse("2026-10-04T12:00:00Z"), T = NOW / 1000, H = 3600, RESET = Date.parse("2026-10-05T16:00:00Z") / 1000;
 class FakeDate extends Date {
   constructor(...a) { if (a.length) super(...a); else super(NOW); }
@@ -26,24 +26,28 @@ const doc = (over = {}) => ({
   agents: [], rows: [row(T - 2 * H + 300, 2)], cloud: [], routines: [], ...over,
 });
 
-async function boot({ hash = "#" + A + "." + KEY, saved = {}, file, status = 200 } = {}) {
+async function boot({ hash = "#" + A + "." + KEY, saved = {}, file, status = 200, truncated } = {}) {
   const els = {}, fetched = [], store = new Map(Object.entries(saved)), listeners = {};
   const el = () => ({ textContent: "", innerHTML: "", disabled: false, style: {}, clientWidth: 900, addEventListener(t, f) { this["on" + t] = f; } });
   const ctx = {
     document: { querySelector: (s) => (els[s] ||= el()), addEventListener(t, f) { listeners[t] = f; }, hidden: false },
     addEventListener() {}, setInterval() {}, setTimeout, clearTimeout, console, Date: FakeDate, Intl, atob, TextDecoder, Response, DecompressionStream,
-    crypto: globalThis.crypto, location: { hash },
+    crypto: globalThis.crypto, URL, location: { hash },
     localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) },
     fetch: async (url) => {
       fetched.push(url);
-      return new Response(JSON.stringify({ files: file === undefined ? {} : { "timeline.json": { content: file } } }), { status });
+      if (!url.startsWith("https://api.github.com/")) return new Response(file);
+      const entry = truncated ? { truncated: true, raw_url: truncated } : { content: file };
+      return new Response(JSON.stringify({ files: file === undefined ? {} : { "timeline.json": entry } }), { status });
     },
   };
   vm.createContext(ctx);
   vm.runInContext(script, ctx);
   const text = () => els["#app"]?.innerHTML ?? "";
   for (let i = 0; i < 20000 && !text(); i++) await new Promise((r) => setImmediate(r));
-  return { ctx, els, fetched, store, listeners, app: text, run: (code) => vm.runInContext(code, ctx) };
+  // Test data goes into the page as a value, never as source text.
+  const run = (code, input) => { ctx.input = input; return vm.runInContext(code, ctx); };
+  return { ctx, els, fetched, store, listeners, app: text, run };
 }
 // Objects made inside the page have another realm's prototypes; a JSON round trip makes them comparable.
 const plain = (v) => JSON.parse(JSON.stringify(v));
@@ -67,7 +71,8 @@ test("an encrypted, gzipped timeline is drawn with its work, model, effort and c
   assert.match(p.app(), /opus-5-5/);
   assert.match(p.app(), /high effort/);
   assert.match(p.app(), /class="conf high"/);
-  assert.match(p.app(), /https:\/\/github\.com\/example\/sample-repo\/pull\/4/);
+  const links = [...p.app().matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+  assert.ok(links.length > 0 && links.every((h) => h === "https://github.com/example/sample-repo/pull/4"));
   assert.equal(p.store.size, 0, "this page never saves a link");
 });
 
@@ -93,7 +98,7 @@ test("a wrong key, a missing file and a link unlike the saved one are explained,
   assert.equal(p.fetched.length, 0);
 });
 
-const split = (p, d) => plain(p.run(`(() => { const d = ${JSON.stringify(d)}; return infer(d, entries(d)); })()`));
+const split = (p, d) => plain(p.run("infer(input, entries(input))", d));
 const total = (a) => a.reduce((t, e) => t + e.points, 0);
 
 test("the meter's rise splits into what the logs cover and what is inferred, and the two add up to it", async () => {
@@ -127,9 +132,28 @@ test("an estimate the meter shows later is not counted twice, and a weekly reset
   assert.deepEqual(s.resets, [T - H]);
 });
 
+test("unexplained rise lands between its two readings, and after a reset in the new week", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const s = split(p, doc({ rows: [], meter: [[T - 3 * H + 10, 10, 1, RESET], [T - 3 * H + 910, 13, 1, RESET]] }));
+  assert.ok(s.extra.every((e) => e.t > T - 3 * H + 10 && e.t < T - 3 * H + 910));
+  assert.equal(total(s.extra).toFixed(9), "3.000000000");
+  // A first reading of 2 after the reset belongs to the new week, in one bucket just before that reading.
+  const next = RESET + 7 * 86400;
+  const r = split(p, doc({ rows: [], meter: [[RESET - 300, 90, 0, RESET], [RESET + 310, 2, 0, next]] }));
+  assert.deepEqual(r.extra.map((e) => [e.t, e.points]), [[RESET + 300, 2]]);
+});
+
+test("the week's steepest rises are labelled with the work behind them", async () => {
+  const meter = [[T - 20 * H, 1, 0, RESET], [T - 19 * H, 9, 0, RESET], [T - 5 * H, 9, 0, RESET], [T - 4 * H, 14, 0, RESET]];
+  const p = await boot({ file: seal(doc({ meter, rows: [row(T - 20 * H + 300, 7)] })) });
+  const found = plain(p.run("state.rises.map((r) => [r.up, r.what])"));
+  assert.deepEqual(found, [[8, "Sample work"], [5, "mostly not logged here"]]);
+  assert.match(p.app(), /\+8% ·/);
+});
+
 test("the projection carries the week's average pace to the reset, or to when it runs out", async () => {
   const p = await boot({ file: seal(doc()) });
-  const run = (used, elapsed) => plain(p.run(`projection({ used: ${used}, at: 1000000 + ${elapsed}, week: { start: 1000000, end: 1000000 + 7 * 86400 } }, 1000000 + ${elapsed})`));
+  const run = (used, elapsed) => plain(p.run("projection(input, input.at)", { used, at: 1000000 + elapsed, week: { start: 1000000, end: 1000000 + 7 * 86400 } }));
   assert.deepEqual(run(20, 86400), { atReset: 140, full: 1000000 + 5 * 86400 });
   assert.deepEqual(run(10, 86400), { atReset: 70, full: null });
   assert.equal(run(1, 3600), null);
@@ -156,7 +180,7 @@ test("arrow keys step through five-minute buckets", async () => {
 
 test("a routine's logged cost becomes cloud points spread over the minutes it ran", async () => {
   const p = await boot({ file: seal(doc()) });
-  const list = plain(p.run(`entries(${JSON.stringify(doc({ rows: [], routines: [[T - H, T - H + 600, "Sample routine", "claude-sonnet-5-5", 5]] }))})`));
+  const list = plain(p.run("entries(input)", doc({ rows: [], routines: [[T - H, T - H + 600, "Sample routine", "claude-sonnet-5-5", 5]] })));
   assert.equal(list.length, 2);
   assert.ok(list.every((e) => e.surface === "cloud" && e.confidence === "medium" && e.points === 0.25));
 });
@@ -170,6 +194,16 @@ test("the week starts a week before the meter's reset, and times are US Eastern"
   const p = await boot({ file: seal(doc()) });
   assert.deepEqual(plain(p.run("weeks(state.doc)")), [{ start: RESET - 7 * 86400, end: RESET }]);
   assert.match(p.els["#range"].textContent, /Mon, Sep 28, 12:00 PM to Mon, Oct 5, 12:00 PM ET/);
+});
+
+test("a long file is downloaded from GitHub's raw host only", async () => {
+  const sealed = seal(doc());
+  const p = await boot({ truncated: "https://gist.githubusercontent.com/example/raw/timeline.json", file: sealed });
+  assert.match(p.app(), /Sample work/);
+  assert.equal(p.fetched[1], "https://gist.githubusercontent.com/example/raw/timeline.json");
+  const q = await boot({ truncated: "https://example.com/timeline.json", file: sealed });
+  assert.match(q.app(), /no usable download link/);
+  assert.equal(q.fetched.length, 1);
 });
 
 test("#demo draws sample data without fetching", async () => {

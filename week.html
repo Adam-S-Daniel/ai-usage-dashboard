@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-emaTrPW5I9rzlLSKZJ1kk0Hb7eA3D7T3J528f4xGr0Q='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-iIkt63D98E57v5ddMMatcX2elLVkTlJrzjrR3e0sniU='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -42,6 +42,10 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
 .plot{background:var(--sheet);border:1px solid var(--rule);padding:6px 0 0;position:relative}
 svg{display:block;width:100%;overflow:visible;touch-action:pan-y}
 svg text{fill:var(--ink2);font:11px var(--mono)}
+.rise{cursor:pointer}
+svg text.head{font:600 14px var(--display);fill:var(--ink);letter-spacing:.03em;paint-order:stroke;stroke:var(--sheet);stroke-width:4px}
+svg text.what{font:italic 12px var(--text);paint-order:stroke;stroke:var(--sheet);stroke-width:4px}
+.rise:hover text.what,.rise:focus text.what{fill:var(--ink);text-decoration:underline}
 svg text.day{font:600 12px var(--display);text-transform:uppercase;letter-spacing:.08em}
 .key{display:flex;flex-wrap:wrap;gap:6px 16px;margin:8px 0 0;font:13px var(--display);text-transform:uppercase;letter-spacing:.06em;color:var(--ink2)}
 .sw{display:inline-block;width:11px;height:11px;margin-right:6px;vertical-align:-1px}
@@ -50,8 +54,8 @@ svg text.day{font:600 12px var(--display);text-transform:uppercase;letter-spacin
 #tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--paper);font:12px/1.5 var(--mono);padding:7px 10px;z-index:9;max-width:300px;white-space:pre-line;display:none}
 .tools{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
 .lanes{overflow-x:auto}
-.lane{display:grid;grid-template-columns:minmax(120px,260px) minmax(0,1fr) 62px;gap:10px;align-items:center;border-bottom:1px solid var(--rule2);min-height:26px}
-.lane .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.lane{display:grid;grid-template-columns:minmax(150px,340px) minmax(0,1fr) 62px;gap:10px;align-items:center;border-bottom:1px solid var(--rule2);min-height:26px}
+.lane .name{overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-size:13px;line-height:1.25;overflow-wrap:anywhere}
 .lane.child .name{padding-left:16px;color:var(--ink2);font-style:italic}
 .lane .num{font:12px var(--mono);text-align:right}
 .group{font:600 12px var(--display);text-transform:uppercase;letter-spacing:.1em;margin-top:12px;border-bottom:1px solid var(--ink);padding-bottom:2px}
@@ -128,6 +132,7 @@ const fmt = (opts) => { const f = new Intl.DateTimeFormat("en-US", { timeZone: T
 const fDay = fmt({ weekday: "short", month: "short", day: "numeric" });
 const fTime = fmt({ hour: "numeric", minute: "2-digit" });
 const fStamp = fmt({ weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const fShort = fmt({ weekday: "short", hour: "numeric" });
 const fHour = fmt({ hour: "numeric", hourCycle: "h23" });
 const pts = (n) => (n > 0 && n < 0.005 ? "<0.01" : n >= 10 ? n.toFixed(0) : n >= 1 ? n.toFixed(1) : n.toFixed(2));
 const tok = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + "k" : String(n));
@@ -227,7 +232,8 @@ function infer(doc, list) {
         q.left -= take; rise -= take;
       }
       if (rise > 1e-9) {
-        const first = floorTo(prev.t, BUCKET), n = Math.max(1, Math.round((floorTo(t, BUCKET) - first) / BUCKET));
+        // Between the two readings, never before the earlier one; all of it just before the reading after a reset.
+        const first = isReset ? shown : Math.min(shown, floorTo(prev.t, BUCKET) + BUCKET), n = Math.round((shown - first) / BUCKET) + 1;
         for (let k = 0; k < n; k++) {
           const at = first + k * BUCKET, cloud = seen.has(at);
           extra.push({ t: at, surface: cloud ? "cloud" : "unlogged", inferred: true, lane: cloud ? "inferred/cloud" : "inferred/unlogged",
@@ -256,7 +262,9 @@ function weekModel(doc, all, week, split) {
   const covered = split.covered.filter(inWeek), extra = list.filter((e) => e.inferred);
   const last = meter.length ? meter[meter.length - 1] : null;
   const pace = last ? Math.min(100, ((last[0] - week.start) / WEEK) * 100) : null;
-  return { week, list, meter, estimated, covered: sum(covered), inferred: sum(extra), climb: covered.concat(extra).sort((a, b) => a.t - b.t),
+  // Only the oldest week on record can start above zero.
+  const before = meter.length && meter[0] === doc.meter[0] ? meter[0][1] : 0;
+  return { week, list, meter, before, estimated, covered: sum(covered), inferred: sum(extra), climb: covered.concat(extra).sort((a, b) => a.t - b.t),
     resets: split.resets.filter((t) => t >= week.start && t < week.end), used: last ? last[1] : null, pace, at: last ? last[0] : null };
 }
 
@@ -282,7 +290,7 @@ function topWork(list, n = 6) {
     const h = floorTo(e.t, HOUR); w.hours.set(h, (w.hours.get(h) || 0) + e.points);
   }
   return [...by.values()].sort((a, b) => b.points - a.points).slice(0, n)
-    .map((w) => ({ ...w, name: w.e.session ? w.e.session.title || `${w.e.session.repo || "session"} · ${w.e.session.id}` : w.e.routine.name,
+    .map((w) => ({ ...w, name: w.e.session ? sessionName(w.e.session) : w.e.routine.name,
       peak: [...w.hours].sort((a, b) => b[1] - a[1])[0][0] }));
 }
 
@@ -340,8 +348,25 @@ const title = (e) => {
   if (e.routine) return e.routine.name;
   if (e.inferred) return e.surface === "cloud" ? "Cloud sessions (inferred)" : "No local record (inferred)";
   if (e.agent) return e.agent.desc || e.agent.type || "subagent " + e.agent.id;
-  return e.session.title || `${e.session.repo || "session"} · ${e.session.id}`;
+  return sessionName(e.session);
 };
+// A title the work gave itself; else its pull requests, which say more than a task's opening words or a folder name.
+function sessionName(s) {
+  if (s.title && !s.from_task) return s.title;
+  const by = new Map();
+  for (const p of s.prs) {
+    const m = PR.exec(p);
+    if (!m) continue;
+    const repo = m[1].split("/")[1];
+    by.set(repo, (by.get(repo) || []).concat("#" + m[2]));
+  }
+  if (by.size) {
+    const [repo, numbers] = [...by].sort((a, b) => b[1].length - a[1].length)[0];
+    const rest = s.prs.length - Math.min(3, numbers.length);
+    return `${repo} ${numbers.slice(0, 3).join(", ")}${rest > 0 ? ` +${rest} PRs` : ""}`;
+  }
+  return s.title || `${s.branch || s.repo || "session"} · ${s.id}`;
+}
 const sw = (k) => `<span class="sw${k === "unlogged" || k === "cloud" ? " hatch" : ""}" style="background-color:var(--${k})"></span>`;
 const fill = (k) => (k === "unlogged" || k === "cloud" ? `url(#h-${k})` : `var(--${k})`);
 const defs = () => `<defs>${["cloud", "unlogged"].map((k) => `<pattern id="h-${k}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="var(--${k})"/><rect width="1.6" height="5" fill="var(--sheet)"/></pattern>`).join("")}</defs>`;
@@ -384,14 +409,21 @@ function climbAreas(m, x, y) {
   for (const mt of m.meter) {
     while (r < m.resets.length && m.resets[r] <= mt[0]) {
       for (const k in total) delete total[k];
-      while (i < m.climb.length && m.climb[i].t < m.resets[r] - BUCKET) i++;
+      while (i < m.climb.length && m.climb[i].t < floorTo(m.resets[r] - 1, BUCKET)) i++;
       r++;
     }
     while (i < m.climb.length && m.climb[i].t < mt[0]) { const e = m.climb[i++]; total[e.surface] = (total[e.surface] || 0) + e.points; }
     times.push(mt[0]); rows.push({ ...total });
   }
   if (!times.length) return "";
-  let g = "", below = rows.map(() => 0);
+  // Use from before the first reading on record is a plain band: nothing is known about it.
+  const before = m.before;
+  let g = "", below = rows.map((_, n) => (m.resets.some((t) => t <= times[n]) ? 0 : before));
+  if (before > 0) {
+    let d = `M${x(times[0]).toFixed(1)} ${y(below[0]).toFixed(1)}`;
+    for (let n = 1; n < times.length; n++) d += `H${x(times[n]).toFixed(1)}V${y(below[n]).toFixed(1)}`;
+    g += `<path d="${d}V${y(0).toFixed(1)}H${x(times[0]).toFixed(1)}Z" fill="var(--rule)"><title>Used before the records begin</title></path>`;
+  }
   for (const [k] of SURFACES) {
     if (!rows.some((row) => row[k] > 0)) continue;
     const above = rows.map((row, n) => below[n] + (row[k] || 0));
@@ -403,6 +435,31 @@ function climbAreas(m, x, y) {
   }
   return g;
 }
+
+// The steepest climbs of the week: the largest meter rises over three hours, at least six hours apart, each with the
+// work that took most of it.
+function rises(m, n = 3) {
+  const found = [];
+  let j = 0;
+  for (let i = 0; i < m.meter.length; i++) {
+    while (m.meter[i][0] - m.meter[j][0] > 3 * HOUR) j++;
+    const up = m.meter[i][1] - m.meter[j][1];
+    if (up >= 3) found.push({ from: m.meter[j][0], to: m.meter[i][0], up, at: m.meter[i][1] });
+  }
+  found.sort((a, b) => b.up - a.up || a.to - b.to);
+  const picked = [];
+  for (const f of found) {
+    if (picked.length === n) break;
+    if (picked.every((p) => f.from >= p.to + 3 * HOUR || f.to <= p.from - 3 * HOUR)) picked.push(f);
+  }
+  return picked.map((p) => {
+    const inside = m.list.filter((e) => e.t >= p.from - BUCKET && e.t < p.to);
+    const top = topWork(inside, 1)[0];
+    const unknown = inside.filter((e) => e.inferred).reduce((a, e) => a + e.points, 0);
+    return { ...p, what: top && top.points >= unknown ? top.name : "mostly not logged here" };
+  }).sort((a, b) => a.to - b.to);
+}
+const short = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
 
 function weekCharts(m) {
   const W = width(), { week } = m, x = (t) => L + ((t - week.start) / WEEK) * (W - L - R);
@@ -435,6 +492,18 @@ function weekCharts(m) {
     c += `<line x1="${x(m.at)}" y1="${cy(m.used)}" x2="${x(endT)}" y2="${cy(endV)}" stroke="var(--mark)" stroke-width="1.6" stroke-dasharray="7 4"/><circle cx="${x(endT)}" cy="${cy(endV)}" r="3.5" fill="var(--sheet)" stroke="var(--mark)" stroke-width="1.6"/><text x="${x(endT) - 7}" y="${cy(endV) - 8}" text-anchor="end">${ahead.full ? "full " + esc(fStamp(ahead.full)) : "≈" + ahead.atReset.toFixed(0) + "% at reset"}</text>`;
   }
   if (m.at != null) c += `<circle cx="${x(m.at)}" cy="${cy(m.used)}" r="5" fill="var(--mark)" stroke="var(--sheet)" stroke-width="2"/><text x="${x(m.at) - 8}" y="${cy(m.used) - 10}" text-anchor="end">${m.used}%</text>`;
+  // Labels sit above and left of their rise, where a rising line leaves the chart empty.
+  state.rises = rises(m);
+  let low = 0;
+  state.rises.forEach((p, i) => {
+    const px = x(p.to), py = cy(p.at);
+    if (W < 640) { c += `<g class="rise" data-rise="${i}"><circle cx="${px}" cy="${py}" r="9" fill="var(--ink)"/><text x="${px}" y="${py + 4}" text-anchor="middle" style="fill:var(--paper)">${i + 1}</text></g>`; return; }
+    const ty = Math.max(18 + i * 38, Math.min(py - 44, low || py - 44)), right = px > 300;
+    low = 0;
+    const tx = right ? px - 22 : px + 22;
+    c += `<g class="rise" data-rise="${i}" tabindex="0" role="button"><path d="M${px} ${py}L${tx} ${ty + 4}" stroke="var(--ink)" stroke-width="1" fill="none"/><circle cx="${px}" cy="${py}" r="3" fill="var(--ink)"/>
+      <text class="head" x="${tx}" y="${ty}" text-anchor="${right ? "end" : "start"}">+${p.up}% · ${esc(fStamp(p.from).replace(/, \w{3} \d+/, ""))}</text><text class="what" x="${tx}" y="${ty + 15}" text-anchor="${right ? "end" : "start"}">${esc(short(p.what, 44))}</text></g>`;
+  });
   c += cross(CH);
   // Rate: percent of the weekly allowance per hour. One spike must not flatten the rest, so the scale stops near the
   // 97th percentile and taller hours are marked.
@@ -455,6 +524,8 @@ function weekCharts(m) {
     <h2>The climb <small>the account meter, filled with what drove it · drag across to zoom</small></h2>
     <div class="plot"><svg class="pick" tabindex="0" viewBox="0 -8 ${W} ${CH + 30}" height="${CH + 30}" role="img" aria-label="Cumulative use through the week by surface, against an even pace">${c}</svg></div>
     <div class="key"><span><span class="sw ln" style="border-top:3px solid var(--mark)"></span>All models</span><span><span class="sw ln" style="border-top:2px dotted var(--ink2)"></span>Fable</span><span><span class="sw ln" style="border-top:2px dashed var(--ink2)"></span>Even pace</span>${SURFACES.filter(([k]) => m.list.some((e) => e.surface === k)).map(([k, n]) => `<span>${sw(k)}${n}${k === "unlogged" ? " (inferred)" : ""}</span>`).join("")}</div>
+    <p class="sub">Striped areas are inferred from the meter alone: cloud sessions keep no token log on this laptop.</p>
+    ${W < 640 && state.rises.length ? `<ol class="top">${state.rises.map((p, i) => `<li><button data-rise="${i}"><span class="rank">${i + 1}</span><span class="what">${esc(p.what)}</span><span class="sub">${esc(fShort(p.from))}</span><span class="num">+${p.up}%</span></button></li>`).join("")}</ol>` : ""}
     <h2>Rate <small>% of the weekly allowance per hour, estimated · ▲ is off the scale</small></h2>
     <div class="plot"><svg class="pick" tabindex="0" viewBox="0 -10 ${W} ${RH + 32}" height="${RH + 32}" role="img" aria-label="Usage rate per hour by surface">${r}</svg></div>`;
 }
@@ -579,7 +650,7 @@ function describe(r) {
   if (r.agent) meta.push(`${r.agent.type || "subagent"} of “${s.title || s.repo || s.id}” (${LABEL[s.surface] || s.surface})`);
   if (s && !r.agent) meta.push([s.repo, s.branch, s.root, s.remote ? "Remote Control" : null].filter(Boolean).join(" · "));
   if (r.skills.length) meta.push("skills: " + r.skills.join(", "));
-  if (s && s.from_task && !r.agent) meta.push("title taken from the task's first line");
+  if (s && s.from_task && !r.agent) meta.push(`task began: “${s.title}”`);
   if (r.routine) meta.push(`cloud routine, ${fTime(r.routine.start)} to ${fTime(r.routine.end)}${r.routine.usd == null ? "" : `, run cost $${r.routine.usd.toFixed(2)}`}`);
   if (r.inferred) meta.push(r.surface === "cloud" ? "meter rose beyond the logs while a cloud session was active" : `meter rose with no record here: claude.ai chat, another device or cloud${r.gap ? "; across a gap in readings" : ""}`);
   // A subagent's pull requests are its session's, already shown on the session's own row.
@@ -606,7 +677,16 @@ function card(r) {
     <div class="nums"><span>${r.weighted ? "≈" + pts(r.points) + "%" : "no weight"}</span><span class="conf ${r.confidence}">${r.confidence}</span></div></div>`;
 }
 
+// Redrawing replaces the elements, so the one that had the keyboard's focus is found again by its data.
 function render() {
+  const held = document.activeElement, data = held && held.dataset ? Object.entries(held.dataset)[0] : null;
+  draw();
+  if (data && /^(lane|span|move|top|rise)$/.test(data[0])) {
+    const again = [...document.querySelectorAll(`[data-${data[0]}]`)].find((el) => el.dataset[data[0]] === data[1]);
+    if (again && again.focus) again.focus({ preventScroll: true });
+  }
+}
+function draw() {
   const app = $("#app");
   $("#tip").style.display = "none";
   const doc = state.doc;
@@ -665,7 +745,8 @@ function show(from, span) {
   state.bucket = null; state.lane = null;
 }
 document.addEventListener("pointerdown", (e) => {
-  const el = e.target.closest && e.target.closest("svg.pick");
+  // A label on the chart is its own target, not the start of a drag.
+  const el = e.target.closest && !e.target.closest("[data-rise]") && e.target.closest("svg.pick");
   state.dragged = false;
   drag = el && state.doc ? { el, at: pickHour(el, e.clientX).t, x: e.clientX } : null;
 });
@@ -698,9 +779,13 @@ document.addEventListener("pointermove", (e) => {
 });
 document.addEventListener("click", (e) => {
   if (!state.doc) return;
-  const el = e.target.closest && e.target.closest("svg.pick, rect.slot, button[data-span], button[data-move], button[data-clear], button[data-lane], button[data-top], summary");
+  const el = e.target.closest && e.target.closest("[data-rise], svg.pick, rect.slot, button[data-span], button[data-move], button[data-clear], button[data-lane], button[data-top], [data-rise], summary");
   if (!el) return;
   if (el.matches("summary")) { state.table = !el.parentElement.open; return; }
+  if (el.dataset.rise != null) {
+    const p = state.rises[+el.dataset.rise];
+    show(floorTo(p.from, HOUR), 3 * HOUR); render(); $("#drill").scrollIntoView({ behavior: "smooth" }); return;
+  }
   if (el.matches("svg.pick")) {
     if (state.dragged) { state.dragged = false; return; }
     // Center the span on the hour tapped.
@@ -716,6 +801,7 @@ document.addEventListener("click", (e) => {
 // Left and right step the picked five minutes (the whole span with Shift); Escape lets go.
 document.addEventListener("keydown", (e) => {
   if (!state.doc || e.ctrlKey || e.metaKey || e.altKey) return;
+  if ((e.key === "Enter" || e.key === " ") && e.target && e.target.dataset && e.target.dataset.rise != null) { e.preventDefault(); e.target.dispatchEvent(new MouseEvent("click", { bubbles: true })); return; }
   if (e.key === "Escape") { state.bucket = null; state.lane = null; }
   else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
     const d = e.key === "ArrowLeft" ? -1 : 1;
@@ -784,15 +870,18 @@ function adopt(doc) {
 
 async function fetchDoc(ref) {
   const [id, key] = ref.split(".");
-  const r = await fetch("https://api.github.com/gists/" + id, { cache: "no-store", headers: { Accept: "application/vnd.github+json" } });
+  const r = await fetch("https://api.github.com/gists/" + encodeURIComponent(id), { cache: "no-store", headers: { Accept: "application/vnd.github+json" } });
   if (!r.ok) throw new Error(r.status === 403 ? "GitHub rate limit reached; try again in a few minutes" : "GitHub returned " + r.status);
   const body = parseJson(await readText(r, MAX_API), "The GitHub response");
   const f = body && body.files && body.files["timeline.json"];
   if (!f) throw new Error('No timeline in the gist yet. Add "timeline": {} to ~/.config/ai-usage/config.json on the laptop.');
   let text = f.content;
   if (f.truncated) {
-    if (typeof f.raw_url !== "string" || !f.raw_url.startsWith("https://gist.githubusercontent.com/")) throw new Error("timeline.json has no usable download link");
-    const raw = await fetch(f.raw_url, { cache: "no-store" });
+    // Only GitHub's raw host, rebuilt from its parsed path, whatever the response says.
+    let link = null;
+    try { link = new URL(f.raw_url); } catch { link = null; }
+    if (!link || link.protocol !== "https:" || link.hostname !== "gist.githubusercontent.com") throw new Error("timeline.json has no usable download link");
+    const raw = await fetch("https://gist.githubusercontent.com" + link.pathname, { cache: "no-store" });
     if (!raw.ok) throw new Error("GitHub returned " + raw.status);
     text = await readText(raw, MAX_TEXT);
   }
