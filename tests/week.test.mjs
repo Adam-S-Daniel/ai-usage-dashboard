@@ -227,6 +227,13 @@ test("daily files are joined, with a session kept as one across days", async () 
   assert.match((await boot({ file: gone })).app(), /timeline-2026-10-02\.json is missing/);
 });
 
+test("a cloud session split across daily files is counted once, and the backfill says what is left", async () => {
+  const one = doc({ cloud: [["remote_projects", [T - 2 * H + 300], [], "c1"]] }), two = doc({ meter: [], rows: [], cloud: [["remote_projects", [T - H], [], "c1"]] });
+  const p = await boot({ file: seal(doc({ complete: false }), KEY, [one, two]) });
+  assert.equal(p.run("state.doc.cloud.length"), 1);
+  assert.match(p.app(), /Still reading older logs/);
+});
+
 test("#demo draws sample data without fetching", async () => {
   const p = await boot({ hash: "#demo" });
   assert.match(p.app(), /Sample:/);

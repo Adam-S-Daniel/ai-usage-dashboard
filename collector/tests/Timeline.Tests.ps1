@@ -226,6 +226,20 @@ Describe 'Update-TimelineCloud' {
         $null = Update-TimelineCloud -State (New-TimelineState) -Fetch $fetch -Now $script:Now -Days 7
         @($asked | Where-Object { $_ -like '*tags=*cursor=p2' }).Count | Should -Be 1
     }
+    It 'takes up a session again after a server error, and counts what is left' {
+        $fail = { param($Path) if ($Path -like 'v1/code/sessions[?]*') { return @{ status = 200; body = @{ data = @(@{ id = 'cse_x'; last_event_at = '2026-10-04T11:00:00Z' }) } } }; @{ status = 500 } }
+        $st = New-TimelineState
+        Update-TimelineCloud -State $st -Fetch $fail -Now $script:Now -Days 7 | Should -Be $false
+        $st.cloud['cse_x'].at | Should -Be 0
+        $st.cloud_pending | Should -Be 1
+    }
+    It 'titles a session that runs here from the session list' {
+        $st = New-TimelineState
+        $st.sessions['local'] = @{ bridge = 'cse_l'; title = 'first words of a task'; title_rank = 0; prs = @() }
+        $fetch = { param($Path) if ($Path -like 'v1/code/sessions[?]*') { return @{ status = 200; body = @{ data = @(@{ id = 'cse_l'; last_event_at = '2026-10-04T11:00:00Z'; title = 'Fix the sample widget' }) } } }; @{ status = 200; body = @{ data = @() } } }
+        $null = Update-TimelineCloud -State $st -Fetch $fetch -Now $script:Now -Days 7
+        $st.sessions['local'].title | Should -Be 'Fix the sample widget'
+    }
     It 'stops with a fixed phrase when the login is refused' {
         $message = try { Update-TimelineCloud -State (New-TimelineState) -Fetch { param($Path) $null = $Path; @{ status = 401 } } -Now $script:Now -Days 7 } catch { $_.Exception.Message }
         $message | Should -Be 'timeline: cloud session list failed (HTTP 401)'
@@ -305,6 +319,13 @@ Describe 'Invoke-AiUsageTimeline' {
         $config.gistId = 'def'
         & $run $script:Now.AddDays(6).AddHours(1)
         $sent[3].Contains('timeline-2026-10-04.json') | Should -Be $true
+    }
+    It 'can be called the way the collector calls it, collecting its warnings' {
+        $dir = New-Dir
+        $config = [pscustomobject]@{ timeline = [pscustomobject]@{}; key = 'A' * 43; gistId = 'abc' }
+        Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $script:Now -Roots @() -NoPublish -WarningVariable notes -WarningAction SilentlyContinue `
+            -CloudFetch { param($Path) $null = $Path; @{ status = 401 } }
+        @($notes | ForEach-Object { "$_" }) -join ';' | Should -Be 'timeline: cloud session list failed (HTTP 401)'
     }
     It 'refuses to publish without a key' {
         $dir = New-Dir
