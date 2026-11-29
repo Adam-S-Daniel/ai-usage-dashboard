@@ -302,7 +302,7 @@ function Get-CloudKind($Item) {
 
 # Sessions with activity since $Since, newest activity first.
 function Get-CloudSessionList {
-    param([scriptblock]$Fetch, [long]$Since, [int]$MaxPages = 10)
+    param([scriptblock]$Fetch, [long]$Since, [int]$MaxPages = 20)
     $found = @{}
     $queries = 'limit=100', 'limit=100&tags=hearth-thread&tags=cowork-local&tags=cowork-remote'
     foreach ($query in $queries) {
@@ -322,8 +322,8 @@ function Get-CloudSessionList {
                 $found[$id] = @{ id = $id; at = $at; item = $item }
             }
             $cursor = [string](Get-Key $r.body 'next_cursor')
-            # The first query is paged until a page holds nothing recent; the tagged one is a single page.
-            if (-not $cursor -or -not $recent -or $query -ne $queries[0]) { break }
+            # Both lists are newest first and run to many pages: stop at the first page that holds nothing recent.
+            if (-not $cursor -or -not $recent) { break }
         }
     }
     @($found.Values | Sort-Object { $_.at } -Descending)

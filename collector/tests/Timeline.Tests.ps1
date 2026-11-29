@@ -213,6 +213,19 @@ Describe 'Update-TimelineCloud' {
         $null = Update-TimelineCloud -State $st -Fetch $fetch -Now $script:Now -Days 7
         Get-SessionSurface $st.sessions['cse_d1'] | Should -Be 'duet'
     }
+    It 'pages the tagged list too, where project threads are' {
+        $asked = [Collections.Generic.List[string]]::new()
+        $fetch = {
+            param($Path)
+            $asked.Add($Path)
+            if ($Path -notlike '*tags=*') { return @{ status = 200; body = @{ data = @() } } }
+            if ($Path -like '*cursor=*') { return @{ status = 200; body = @{ data = @() } } }
+            if ($Path -like 'v1/code/sessions[?]*') { return @{ status = 200; body = @{ data = @(@{ id = 'cse_t1'; last_event_at = '2026-10-04T11:00:00Z' }); next_cursor = 'p2' } } }
+            @{ status = 200; body = @{ data = @() } }
+        }.GetNewClosure()
+        $null = Update-TimelineCloud -State (New-TimelineState) -Fetch $fetch -Now $script:Now -Days 7
+        @($asked | Where-Object { $_ -like '*tags=*cursor=p2' }).Count | Should -Be 1
+    }
     It 'stops with a fixed phrase when the login is refused' {
         $message = try { Update-TimelineCloud -State (New-TimelineState) -Fetch { param($Path) $null = $Path; @{ status = 401 } } -Now $script:Now -Days 7 } catch { $_.Exception.Message }
         $message | Should -Be 'timeline: cloud session list failed (HTTP 401)'
