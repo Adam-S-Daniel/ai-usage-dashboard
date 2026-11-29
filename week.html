@@ -2,21 +2,21 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-lckzHLT6JNLr8b/7P8Y6MMq4nNG6mYlOWD0+gzxQky0='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-MpIgbIhRhhHqTHqLJh7x3Qn6HSn5RybGk4ZQXO+tELs='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
 <style>
 :root{
   --paper:#f3eee2;--sheet:#f8f4ea;--ink:#1d1a14;--ink2:#55503f;--faint:#8b8470;--rule:#d9d1bd;--rule2:#ebe5d5;--mark:#c23b22;
-  --thread:#1f5fa8;--subagent:#d9581e;--desktop:#0f8f72;--cli:#a87a08;--headless:#b23f7c;--cloud:#4f7d1e;--cowork:#6a4fb0;--guess:#4f7d1e;--unlogged:#8b8470;
+  --thread:#1f5fa8;--subagent:#d9581e;--desktop:#0f8f72;--cli:#a87a08;--headless:#b23f7c;--cloud:#4f7d1e;--cowork:#6a4fb0;--guess:#4f7d1e;--duet:#8a8a00;--unlogged:#8b8470;
   --display:Bahnschrift,"DIN Alternate","DIN Condensed","Franklin Gothic Medium","Arial Narrow",sans-serif;
   --text:"Sitka Text",Charter,"Iowan Old Style",Cambria,Georgia,serif;
   --mono:"Cascadia Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
 }
 @media (prefers-color-scheme:dark){:root{
   --paper:#15191b;--sheet:#1b2022;--ink:#ece6d6;--ink2:#b9b3a2;--faint:#857f6f;--rule:#363c3d;--rule2:#262c2e;--mark:#ef6a4c;
-  --thread:#4a8bd6;--subagent:#d9672f;--desktop:#1f9e80;--cli:#b88a14;--headless:#cc5f98;--cloud:#6f9a35;--cowork:#8f78d0;--guess:#6f9a35;--unlogged:#857f6f;
+  --thread:#4a8bd6;--subagent:#d9672f;--desktop:#1f9e80;--cli:#b88a14;--headless:#cc5f98;--cloud:#6f9a35;--cowork:#8f78d0;--guess:#6f9a35;--duet:#9a9a20;--unlogged:#857f6f;
 }}
 *{box-sizing:border-box}
 body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.45 var(--text);
@@ -120,7 +120,7 @@ const MAX_TEXT = 4e6, MAX_API = 1e7, MAX_PLAIN = 2e7, MAX_ROWS = 60000, MAX_LIST
 // Fixed order and color per surface: color follows the surface, whatever is on screen.
 const SURFACES = [
   ["thread", "Project threads"], ["subagent", "Subagents"], ["desktop", "Desktop"], ["cli", "CLI"],
-  ["headless", "Headless / scheduled"], ["cloud", "Cloud"], ["cowork", "Cowork"], ["guess", "Cloud, inferred"], ["unlogged", "Not logged"]];
+  ["headless", "Headless / scheduled"], ["cloud", "Cloud"], ["cowork", "Cowork"], ["duet", "Claude Duet"], ["guess", "Cloud, inferred"], ["unlogged", "Not logged"]];
 const LABEL = Object.assign(Object.create(null), Object.fromEntries(SURFACES), { other: "Other" });
 const surfaceKey = (s) => (s === "other" ? "headless" : s);
 // A queued estimate that the meter has not shown within this long is dropped (the meter moves in whole points).
@@ -652,7 +652,7 @@ function describe(r) {
   if (r.skills.length) meta.push("skills: " + r.skills.join(", "));
   if (s && s.from_task && !r.agent) meta.push(`task began: “${s.title}”`);
   if (r.routine) meta.push(`cloud routine, ${fTime(r.routine.start)} to ${fTime(r.routine.end)}${r.routine.usd == null ? "" : `, run cost $${r.routine.usd.toFixed(2)}`}`);
-  if (r.inferred) meta.push(r.surface === "guess" ? "meter rose beyond the logs while a cloud session was active" : `meter rose with no record here: claude.ai chat, another device or cloud${r.gap ? "; across a gap in readings" : ""}`);
+  if (r.inferred) meta.push(r.surface === "guess" ? "meter rose beyond the logs while a cloud session was active" : `meter rose with no record here: possibly Claude Duet, claude.ai chat, another device or cloud${r.gap ? "; across a gap in readings" : ""}`);
   // A subagent's pull requests are its session's, already shown on the session's own row.
   const links = s && !r.agent ? s.prs.map((p) => { const m = PR.exec(p); return m ? `<a href="https://github.com/${m[1]}/pull/${m[2]}" rel="noopener noreferrer" target="_blank">${esc(p.split("/")[1])}</a>` : ""; }).filter(Boolean) : [];
   const prs = links.slice(0, 5).join(" ") + (links.length > 5 ? ` +${links.length - 5} more` : "");
@@ -715,7 +715,7 @@ function draw() {
     </div>` + weekCharts(m) + topList(m) + drill(m) +
     `<div class="notes"><p><b>How sure is this?</b> The red line is the account meter itself (whole percent, read every 5 minutes). Token counts, models, effort and titles come from Claude Code’s own transcripts. Turning tokens into percent of the week uses weights measured on one account (table ${esc(doc.weights || "?")}), so every bar is an estimate.</p>
     <p><span class="conf high">high</span> logged calls priced mostly with measured weights. <span class="conf medium">medium</span> logged calls priced partly with assumed weights (such as 1-hour cache writes), or a cloud routine priced from its logged dollar cost. <span class="conf low">low</span> mostly assumed weights, a model with no weights, or use inferred from the meter alone.</p>
-    <p>The filled areas split the meter’s own rise: logged estimates first, the rest inferred. Cloud sessions are read from their own logs; claude.ai chat leaves none. Codex use is not shown. Updated ${age} min ago.</p></div>`;
+    <p>The filled areas split the meter’s own rise: logged estimates first, the rest inferred. Cloud sessions are read from their own logs; claude.ai chat leaves none, and Claude Duet work appears by name only where the session list labels it. Codex use is not shown. Updated ${age} min ago.</p></div>`;
 }
 
 // ---------- events ----------

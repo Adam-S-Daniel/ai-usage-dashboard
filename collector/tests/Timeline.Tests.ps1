@@ -197,6 +197,16 @@ Describe 'Update-TimelineCloud' {
         $null = Update-TimelineCloud -State $st -Fetch (New-CloudFetch $asked) -Now $script:Now -Days 7
         @($asked | Select-Object -Skip $before | Where-Object { $_ -like '*teleport*' }).Count | Should -Be 0
     }
+    It 'shows a session labeled as Claude Duet as its own surface' {
+        $st = New-TimelineState
+        $fetch = {
+            param($Path)
+            if ($Path -like 'v1/code/sessions[?]*') { return @{ status = 200; body = @{ data = @(@{ id = 'cse_d1'; last_event_at = '2026-10-04T11:00:00Z'; tags = @('claude-duet') }) } } }
+            @{ status = 200; body = @{ data = @(@{ created_at = '2026-10-04T10:00:00Z'; payload = @{ type = 'assistant'; requestId = 'r1'; message = @{ model = 'claude-opus-5-5'; usage = @{ output_tokens = 1 } } } }) } }
+        }
+        $null = Update-TimelineCloud -State $st -Fetch $fetch -Now $script:Now -Days 7
+        Get-SessionSurface $st.sessions['cse_d1'] | Should -Be 'duet'
+    }
     It 'stops with a fixed phrase when the login is refused' {
         $message = try { Update-TimelineCloud -State (New-TimelineState) -Fetch { param($Path) $null = $Path; @{ status = 401 } } -Now $script:Now -Days 7 } catch { $_.Exception.Message }
         $message | Should -Be 'timeline: cloud session list failed (HTTP 401)'

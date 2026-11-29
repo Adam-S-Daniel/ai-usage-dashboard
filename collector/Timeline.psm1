@@ -289,9 +289,11 @@ $script:CloudKinds = @{ claude_code_cli = 'Claude Code'; desktop_app = 'Desktop'
 
 function Get-CloudKind($Item) {
     $tags = @(Get-Key $Item 'tags')
+    $origin = [string](Get-Key (Get-Key $Item 'config') 'origin')
+    # Claude Duet's labels are not documented, so any tag or origin naming it counts.
+    if (@($tags + $origin) -match 'duet') { return 'Claude Duet' }
     if ($tags -contains 'hearth-thread') { return 'Project thread' }
     if ($tags -contains 'cowork-remote') { return 'Cowork' }
-    $origin = [string](Get-Key (Get-Key $Item 'config') 'origin')
     if ($origin -eq 'claude-in-hearth') { return 'Project thread' }
     if ($script:CloudKinds.Contains($origin)) { return $script:CloudKinds[$origin] }
     if ($origin -match 'trigger|routine|schedule') { return 'Routine' }
@@ -601,7 +603,7 @@ function Get-CallPoints {
 }
 
 function Get-SessionSurface($Session) {
-    if ($Session.root -eq 'cloud') { return 'cloud' }
+    if ($Session.root -eq 'cloud') { if ((Get-Key $Session 'kind') -eq 'Claude Duet') { return 'duet' } else { return 'cloud' } }
     if ($Session.root -eq 'cowork') { return 'cowork' }
     if ($Session.thread) { return 'thread' }
     switch -Wildcard ([string]$Session.entrypoint) {
