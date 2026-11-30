@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-2/xNWBhjKPIfNPZ00yPUl5oaKpAh7QB9GOmWxRdBDKs='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ae57FEdNZJ1+Qr7RKLg+LOW5j4ugeZLQMjnK+J0zx6I='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -29,12 +29,13 @@ h1{font:600 30px/1 var(--display);font-stretch:condensed;text-transform:uppercas
 #range{font-size:13px;color:var(--ink2)}
 h2{font:600 15px/1.2 var(--display);text-transform:uppercase;letter-spacing:.09em;margin:22px 0 6px}
 nav{display:flex;gap:6px}
-/* Bigger symbols in the same 44px boxes. */
-header nav button{width:44px;height:44px;padding:0;font-size:28px;line-height:1}
-header nav #refresh{font-size:25px}
+/* Icons are drawn and nearly fill the same 44px boxes. A tap on one counts as a tap on its button. */
+header nav button{width:44px;height:44px;padding:0}
+button svg.icon{width:24px;height:24px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round;overflow:visible;pointer-events:none}
+header nav button svg.icon{width:32px;height:32px}
 button,.btn{font:600 13px/1 var(--display);text-transform:uppercase;letter-spacing:.06em;color:var(--ink);background:transparent;border:1px solid var(--rule);border-radius:10px;padding:0 12px;min-height:44px;min-width:44px;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;touch-action:manipulation}
 button[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:var(--paper)}
-button:disabled{opacity:.3;cursor:default}
+button:disabled{opacity:.4;cursor:default}
 button:focus-visible,a:focus-visible,[tabindex]:focus-visible,summary:focus-visible{outline:2px solid var(--mark);outline-offset:2px}
 .slicer{position:sticky;top:env(safe-area-inset-top);z-index:6;background:var(--paper);border-bottom:1px solid var(--ink);margin:0 -12px;padding:6px 12px}
 .strip{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain}
@@ -119,9 +120,9 @@ summary{cursor:pointer;font:600 13px var(--display);text-transform:uppercase;let
 <header>
   <div><h1>The Week</h1><div id="range">Loading…</div></div>
   <nav>
-    <button id="prev" aria-label="Previous week">‹</button>
-    <button id="next" aria-label="Next week">›</button>
-    <button id="refresh" aria-label="Refresh">⟳</button>
+    <button id="prev" aria-label="Previous week"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4L7 12l8 8"/></svg></button>
+    <button id="next" aria-label="Next week"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4l8 8-8 8"/></svg></button>
+    <button id="refresh" aria-label="Refresh"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.5-5.8M19 2.5v5h-5"/></svg></button>
     <a class="btn" href="./">Limits</a>
   </nav>
 </header>
@@ -775,7 +776,7 @@ function zoom(m) {
 
   return `<section class="zoom" id="drill">
     <div class="zoomhead"><h2>Zoom · ${esc(fStamp(from).replace(/, \w{3} \d+/, ""))} to ${esc(fTime(to))}</h2>
-      <div class="tools"><button data-move="-1" aria-label="Earlier">‹</button>${[1, 3, 6, 12, 24].map((h) => `<button data-span="${h}" aria-pressed="${state.span === h * HOUR}">${h}h</button>`).join("")}<button data-move="1" aria-label="Later">›</button></div></div>
+      <div class="tools"><button data-move="-1" aria-label="Earlier"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4L7 12l8 8"/></svg></button>${[1, 3, 6, 12, 24].map((h) => `<button data-span="${h}" aria-pressed="${state.span === h * HOUR}">${h}h</button>`).join("")}<button data-move="1" aria-label="Later"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4l8 8-8 8"/></svg></button></div></div>
     <div class="plot"><svg viewBox="0 -8 ${W} ${H + 30}" height="${H + 30}" role="img" aria-label="Usage per five minutes">${g}</svg></div>
     <h2>Totals <span class="sub">zoom</span></h2>${totals(inSpan)}
     <h2>Work <button data-all="1">Details</button></h2>${body || '<p class="sub">Nothing recorded.</p>'}
@@ -791,8 +792,8 @@ function sheet(m) {
   const merged = merge(shownOnly(m.list), a, b);
   const rows = state.lane ? merged.filter((r) => r.lane === state.lane) : merged;
   const head = picked != null ? `${fTime(picked)} to ${fTime(picked + BUCKET)}` : `${fTime(a)} to ${fTime(b)}`;
-  const steps = picked != null ? '<button data-step="-1" aria-label="Five minutes earlier">‹</button><button data-step="1" aria-label="Five minutes later">›</button>' : "";
-  return `<aside class="sheet" aria-label="Details"><div class="bar"><h2>${esc(head)} <span class="sub">≈${pts(rows.reduce((t, r) => t + r.points, 0))}%</span></h2><nav>${steps}<button data-clear="1" aria-label="Close">✕</button></nav></div>
+  const steps = picked != null ? '<button data-step="-1" aria-label="Five minutes earlier"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4L7 12l8 8"/></svg></button><button data-step="1" aria-label="Five minutes later"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4l8 8-8 8"/></svg></button>' : "";
+  return `<aside class="sheet" aria-label="Details"><div class="bar"><h2>${esc(head)} <span class="sub">≈${pts(rows.reduce((t, r) => t + r.points, 0))}%</span></h2><nav>${steps}<button data-clear="1" aria-label="Close"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button></nav></div>
     ${rows.slice(0, 40).map(card).join("") || '<p class="sub">Nothing recorded.</p>'}${rows.length > 40 ? `<p class="sub">+${rows.length - 40} smaller</p>` : ""}
     ${state.lane ? "" : maybe(m, a, b)}</aside>`;
 }
