@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-GqHwd+MBULx2+7kYFL4X0MTrG88gwWoEi66mREIp3ZE=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-nsTjAZxaF+UvkaongRIdEE92YzaQ0p33VZUC4JAMnlo=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -194,7 +194,7 @@ const SURFACES = [
 const SURFACE = new Map(SURFACES.map(([k, label, c]) => [k, { label, color: `var(--c${c})` }]));
 const KINDS = { "Project thread": "thread", "Project coordinator": "coordinator", "Claude Duet": "duet", Routine: "routine", iPhone: "mobile", Android: "mobile", Web: "mobile", Desktop: "desktop", "Claude Code": "cli" };
 // What the week can be sliced by. "surface" counts subagents on their own; "parent" counts them with their session.
-const DIMS = [["surface", "Surface"], ["parent", "Parent surface"], ["project", "Project"], ["repo", "Repo"], ["client", "Driven from"], ["trigger", "Started by"], ["app", "App"], ["where", "Ran on"], ["sched", "Scheduled"], ["model", "Model"], ["effort", "Effort"], ["conf", "Confidence"]];
+const DIMS = [["surface", "Surface"], ["parent", "Parent surface"], ["project", "Project"], ["repo", "Repo"], ["client", "Driven from"], ["trigger", "Started by"], ["app", "App"], ["where", "Ran on"], ["sched", "Scheduled"], ["model", "Model"], ["effort", "Effort"], ["conf", "Confidence"], ["band", "Prompt size"]];
 // Use the meter shows that no log explains is grouped the same way however the rest is sliced.
 const GUESS = "~cloud", NONE = "~none";
 
@@ -217,6 +217,10 @@ function projectOf(s) {
   return s.project === "Claude" ? "Claude Duet" : "Duet · " + s.project;
 }
 const effortName = (e) => e || "None";
+// A call's prompt size in bands of 100k tokens (0-99k, 100-199k, ...). The collector files calls by band, so a row's
+// largest size says which; a row from before sizes were collected has none.
+const BAND = 100000, NO_BAND = "Not recorded";
+const bandName = (ctx) => { const n = Math.floor(ctx / BAND); return `${n * 100}-${n * 100 + 99}k`; };
 // The log's own labels, in words. A label this page does not know is shown as it is.
 const CLIENTS = { ios: "iPhone app", android: "Android app", desktop_app: "Desktop app", web_claude_ai: "Browser", web: "Browser", "claude-in-hearth": "Project chat", terminal: "Terminal", cli: "Terminal" };
 const TRIGGERS = { human: "A person", scheduled: "A schedule", task_notification: "Background task", "task-notification": "Background task", peer: "Another session", sdk: "Script", system: "The system" };
@@ -252,6 +256,7 @@ function keyOf(e, dim) {
     case "app": return appOf(e);
     case "model": return modelName(e.model);
     case "effort": return effortName(e.effort);
+    case "band": return e.ctx > 0 ? bandName(e.ctx) : NO_BAND;
     default: return e.confidence;
   }
 }
@@ -262,6 +267,13 @@ const FIXED = { sched: ["On demand", "Scheduled", "Script-run, unknown"], conf: 
 function groups(dim, all) {
   let named;
   if (dim === "surface" || dim === "parent") named = SURFACES.map(([k]) => [k, SURFACE.get(k).label, SURFACE.get(k).color]);
+  else if (dim === "band") {
+    // In size order, not by use, with a color for each of the first eight bands.
+    const seen = new Set();
+    for (const e of all) if (!e.inferred) seen.add(keyOf(e, dim));
+    const order = [...seen].sort((a, b) => (a === NO_BAND) - (b === NO_BAND) || parseInt(a) - parseInt(b));
+    named = order.map((k, i) => [k, k, k === NO_BAND || i >= 8 ? "var(--other)" : `var(--c${i})`]);
+  }
   else if (Object.hasOwn(FIXED, dim)) named = FIXED[dim].map((k, i) => [k, k[0].toUpperCase() + k.slice(1), `var(--c${[0, 1, 4][i]})`]);
   else {
     const total = new Map();

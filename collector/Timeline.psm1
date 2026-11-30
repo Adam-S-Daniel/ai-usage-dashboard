@@ -220,7 +220,9 @@ function Add-AssistantEntry($State, $Entry, [string]$FileId, [string]$SessionId,
     if (-not $seen) {
         $bucket = $at - ($at % $script:BucketSeconds)
         $effort = [string](Get-Key $Entry 'effort')
-        $rowKey = "$bucket|$SessionId|$AgentId|$model|$effort"
+        # A call is filed by its prompt size in bands of 100k tokens, so the page can slice tokens by how full the context was.
+        $band = [long][Math]::Floor((Get-PromptSize $tokens) / 100000)
+        $rowKey = "$bucket|$SessionId|$AgentId|$model|$effort|$band"
         Add-RowTokens $State $rowKey $tokens 1 (Get-PromptSize $tokens) $at
         $seen = @{ f = $FileId; k = $rowKey; o = $tokens[4] }
         $State.seen[$id] = $seen
