@@ -116,6 +116,26 @@ function Test-ThreadPrompt($Entry) {
     $false
 }
 
+# One line of a task as plain words, or nothing when the line says nothing about the work: markup, a banner, or the
+# attribution a pull request body is told to open with. Links go before the cut, so none is ever cut apart.
+function Format-TaskLine([string]$Raw) {
+    $line = $Raw -replace '\s+', ' ' -replace '!?\[([^\[\]]*)\]\([^)]*\)', '$1' -replace '!?\[([^\[\]]*)\]\([^)]*$', '$1'
+    $line = $line.Trim()
+    if ($line -match '^(&lt;|<|={3}|-{3}|\*{3}|~{3}|🤖)' -or $line -match '^[_*>\s]*(Requested by\b|Generated with\b)') { return $null }
+    # Without a list, quote or heading mark, a shouted heading in front, emphasis, or the long part of a GitHub address.
+    $line = $line -creplace '^(>\s*|[-*]\s+|\d+\.\s+)', '' -creplace '^(#+\s*)?([A-Z][A-Z ]{3,}[.:])?\s*', ''
+    $line = $line -replace '`', '' -replace '\*\*', '' -replace '(?<!\w)[_*](?=\S)(.+?)(?<=\S)[_*](?!\w)', '$1' -replace 'https://github\.com/[^/\s]+/', ''
+    $line = $line.Trim()
+    # A line that only introduces the task says nothing about it.
+    if (-not $line -or $line -match '^(The note below|This is a |Hi\b|Hello\b|You (are|continue|will)\b|(Start|Begin) (every|each|the) (PR|pull request)\b|then (a )?(#+ )?TL;?DR\b|TL;?DR$)|:$') { return $null }
+    if ($line.Length -gt 90) {
+        # At a word's end, unless that would throw away most of the line.
+        $space = $line.LastIndexOf(' ', 89)
+        $line = $line.Substring(0, $(if ($space -ge 45) { $space } else { 89 })).TrimEnd() + '…'
+    }
+    $line
+}
+
 # For a project thread with no title of its own: the first line of the task it was given. This is the one place any
 # prompt text is kept, 90 characters at most, and the page marks it as taken from the task.
 function Get-TaskLine($Entry) {
@@ -125,17 +145,43 @@ function Get-TaskLine($Entry) {
     foreach ($t in $texts) {
         if ($t -and $t -match '(?s)<(?:note|cited[^>]*|message[^>]*)>(?<body>[^<]+)') {
             foreach ($raw in $Matches.body -split '\r?\n') {
-                # Without markup, a shouted heading in front, or the long part of a GitHub address.
-                $line = ($raw -replace '\s+', ' ' -creplace '^\s*(#+|[A-Z][A-Z ]{3,}[.:])\s*', '' -replace 'https://github\.com/[^/\s]+/', '').Trim()
-                if ($line -match '^(&lt;|<)') { continue }
-                # A line that only introduces the task says nothing about it.
-                if (-not $line -or $line -match '^(The note below|This is a |Hi\b|Hello\b|You (are|continue|will)\b)|:$') { continue }
-                if ($line.Length -gt 90) { $line = $line.Substring(0, 90) }
-                return $line
+                $line = Format-TaskLine $raw
+                if ($line) { return $line }
             }
         }
     }
     $null
+}
+
+# Task lines kept before attribution boilerplate and markdown were passed over: each is taken once more from the
+# opening prompt of its transcript. A file that cannot be reached now is tried again on a later run.
+function Update-TaskLines($State) {
+    $wanted = @{}
+    foreach ($sid in $State.sessions.Keys) {
+        $s = $State.sessions[$sid]
+        if ((Get-Key $s 'thread') -and [int](Get-Key $s 'title_rank') -eq 0 -and [int](Get-Key $s 'task_v') -lt 2) { $wanted["$sid.jsonl"] = $sid }
+    }
+    if (-not $wanted.Count) { return }
+    foreach ($path in @($State.files.Keys)) {
+        $sid = $wanted[($path -split '[\\/]')[-1]]
+        if (-not $sid -or -not (Test-Path -LiteralPath $path)) { continue }
+        $s = $State.sessions[$sid]
+        try {
+            foreach ($text in [IO.File]::ReadLines($path)) {
+                if (-not ($text.Contains('"type":"user"') -or $text.Contains('"type":"queue-operation"'))) { continue }
+                try { $e = $text | ConvertFrom-Json -AsHashtable -Depth 100 }
+                catch { Write-Verbose 'skipped an unreadable transcript line'; continue }
+                if ((Get-Key $e 'type') -notin 'user', 'queue-operation' -or (Get-Key $e 'isMeta')) { continue }
+                if (-not ((Get-Key $e 'content') ?? (Get-Key (Get-Key $e 'message') 'content'))) { continue }
+                $s['title'] = $null
+                $line = Get-TaskLine $e
+                if ($line) { Set-SessionTitle $s $line 0 }
+                break
+            }
+            $s['task_v'] = 2
+        }
+        catch { Write-Warning "timeline: one transcript could not be read ($($_.Exception.GetType().Name))" }
+    }
 }
 
 # Which Claude project a session belongs to. A local log names it in the system prompt it keeps; a cloud log carries
@@ -856,8 +902,10 @@ function ConvertTo-TimelineDocument {
         if (-not $sessionIndex.Contains($sid)) {
             $s = $State.sessions[$sid]
             $sessionIndex[$sid] = $sessions.Count
+            # A task line kept by an earlier collector is cleaned on the way out, where its transcript cannot be read again.
+            $title = if ($s.title -and $s.title_rank -eq 0) { Format-TaskLine $s.title } else { $s.title }
             $sessions.Add([ordered]@{
-                    key = Get-ShortHash $sid; id = $sid.Substring([Math]::Max(0, $sid.Length - 8)); title = $s.title; from_task = [bool]($s.title -and $s.title_rank -eq 0)
+                    key = Get-ShortHash $sid; id = $sid.Substring([Math]::Max(0, $sid.Length - 8)); title = $title; from_task = [bool]($title -and $s.title_rank -eq 0)
                     surface = Get-SessionSurface $s; kind = (Get-Key $s 'kind')
                     project = (Get-ProjectOf $State $s); scheduled = [bool](Get-Key $s 'scheduled')
                     entry = (Get-Key $s 'entrypoint'); origin = (Get-Key $s 'origin')
@@ -1167,6 +1215,7 @@ function Invoke-AiUsageTimeline {
     }
     Update-TimelineMeter -State $state -ClaudeSource $ClaudeSource -CsvPaths $csv -Now $Now
     if (-not $own) { Add-DesktopTitles $state }
+    Update-TaskLines $state
     if ($complete -and (Get-Key $state 'rows_prev')) { $state.Remove('rows_prev') }
     Remove-OldTimelineData $state $Now
     # Saved before publishing, so a failed publish never loses what was read.
@@ -1186,4 +1235,4 @@ function Invoke-AiUsageTimeline {
 
 Export-ModuleMember -Function Invoke-AiUsageTimeline, New-TimelineState, Read-TimelineState, Save-TimelineState, Update-FromTranscript,
     Update-TimelineTranscripts, Remove-OldTimelineData, Update-TimelineMeter, Get-CloudActivity, Get-CallPoints, Get-TimelineWeights,
-    ConvertTo-TimelineDocument, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows, Start-ContextRebuild, Get-TimelineView
+    ConvertTo-TimelineDocument, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Format-TaskLine, Update-TaskLines, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows, Start-ContextRebuild, Get-TimelineView
