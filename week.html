@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Pvc6npIjSnhCRJsEjq8hs0pMxDfmxmX0Ftez2p9+vrc='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-k0MnYohW9vM7XUjQ1Dr4PDkGsSKwIrU2+we/esEOuCE='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -38,7 +38,7 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible,summary:focus-visi
 .strip::-webkit-scrollbar{display:none}
 .strip button{flex:0 0 auto}
 .strip.legend{margin-top:6px}
-.strip.legend button{min-height:36px;text-transform:none;letter-spacing:0;font:14px var(--text);border-radius:18px}
+.strip.legend button{min-height:44px;text-transform:none;letter-spacing:0;font:14px var(--text);border-radius:18px}
 .strip.legend button.off{opacity:.4}
 .sums{display:flex;gap:16px;flex-wrap:wrap;margin:10px 0 0;font:13px var(--display);text-transform:uppercase;letter-spacing:.07em;color:var(--ink2)}
 .sums b{font:600 18px var(--mono);color:var(--ink);text-transform:none;letter-spacing:0}
@@ -63,7 +63,7 @@ svg text.tag{font:600 11px var(--display);fill:var(--zoom);letter-spacing:.08em}
 .bars .share{display:flex;height:10px;background:var(--rule2);border-radius:5px;overflow:hidden}
 .bars .share i{display:block;height:100%}
 .bars .num{font:13px var(--mono);text-align:right}
-.zoom{margin-top:30px;border:2px solid var(--zoom);border-radius:16px;padding:0 10px 12px;background:var(--zoomwash)}
+.zoom{scroll-margin-top:calc(env(safe-area-inset-top) + var(--slicer,100px));margin-top:30px;border:2px solid var(--zoom);border-radius:16px;padding:0 10px 12px;background:var(--zoomwash)}
 .zoomhead{position:sticky;top:calc(env(safe-area-inset-top) + var(--slicer,100px));z-index:5;background:var(--paper);margin:0 -10px;padding:8px 10px;border-bottom:2px solid var(--zoom);border-radius:14px 14px 0 0}
 .zoomhead h2{margin:0 0 6px;color:var(--zoom)}
 .tools{display:flex;gap:6px;justify-content:space-between}
@@ -83,12 +83,13 @@ svg text.tag{font:600 11px var(--display);fill:var(--zoom);letter-spacing:.08em}
 .conf{font:600 11px var(--display);text-transform:uppercase;letter-spacing:.08em;white-space:nowrap;border:1px solid var(--ink2);border-radius:4px;padding:1px 6px}
 .conf.medium{border-style:dashed}
 .conf.low{border-style:dotted;color:var(--faint);border-color:var(--faint)}
-.sheet{position:fixed;left:0;right:0;bottom:0;z-index:10;background:var(--sheet);border-top:3px solid var(--zoom);border-radius:18px 18px 0 0;max-height:68vh;overflow:auto;overscroll-behavior:contain;padding:0 16px max(16px,env(safe-area-inset-bottom));box-shadow:0 -8px 30px #0004}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:10;background:var(--sheet);border-top:3px solid var(--zoom);border-radius:18px 18px 0 0;max-height:68vh;max-height:68dvh;overflow:auto;overscroll-behavior:contain;padding:0 16px max(16px,env(safe-area-inset-bottom));box-shadow:0 -8px 30px #0004}
 .sheet .bar{position:sticky;top:0;background:var(--sheet);display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--ink)}
 .sheet .bar h2{margin:0}
 details{margin-top:18px}
 summary{cursor:pointer;font:600 13px var(--display);text-transform:uppercase;letter-spacing:.08em;min-height:44px;display:flex;align-items:center}
 @media (min-width:760px){
+  body:has(.sheet) main{margin-right:430px}
   .sheet{left:auto;width:420px;top:0;max-height:none;border-radius:0;border-top:0;border-left:3px solid var(--zoom)}
   .lane{grid-template-columns:minmax(0,300px) minmax(0,1fr) 6ch;grid-template-areas:"name strip num";align-items:center}
   .lane svg{height:18px}
@@ -122,7 +123,7 @@ const SURFACES = [
 const SURFACE = new Map(SURFACES.map(([k, label, c]) => [k, { label, color: `var(--c${c})` }]));
 const KINDS = { "Project thread": "thread", "Claude Duet": "duet", Routine: "routine", iPhone: "mobile", Android: "mobile", Web: "mobile", Desktop: "desktop", "Claude Code": "cli" };
 // What the week can be sliced by. "surface" counts subagents on their own; "parent" counts them with their session.
-const DIMS = [["surface", "Surface"], ["parent", "Parent surface"], ["project", "Project"], ["repo", "Repo"], ["sched", "Scheduled"], ["where", "Where"], ["model", "Model"], ["effort", "Effort"], ["conf", "Confidence"]];
+const DIMS = [["surface", "Surface"], ["parent", "Parent surface"], ["project", "Project"], ["repo", "Repo"], ["client", "Driven from"], ["trigger", "Started by"], ["app", "App"], ["where", "Ran on"], ["sched", "Scheduled"], ["model", "Model"], ["effort", "Effort"], ["conf", "Confidence"]];
 // Use the meter shows that no log explains is grouped the same way however the rest is sliced.
 const GUESS = "~cloud", NONE = "~none";
 
@@ -139,6 +140,22 @@ function repoOf(session) {
   return session.repo && !["repos", "workspace", "home", "user"].includes(session.repo) ? session.repo : "No repo";
 }
 const effortName = (e) => e || "None";
+// The log's own labels, in words. A label this page does not know is shown as it is.
+const CLIENTS = { ios: "iPhone app", android: "Android app", desktop_app: "Desktop app", web_claude_ai: "Browser", web: "Browser", terminal: "Terminal", cli: "Terminal" };
+const TRIGGERS = { human: "A person", scheduled: "A schedule", task_notification: "Background task", "task-notification": "Background task", peer: "Another session", sdk: "Script" };
+const named = (map, key) => (!key ? "Not recorded" : Object.hasOwn(map, key) ? map[key] : key);
+// The program that ran the session.
+function appOf(e) {
+  const s = e.session;
+  if (e.routine || s.root === "cloud") return "Cloud container";
+  const entry = s.entry || "";
+  if (entry.startsWith("claude-desktop")) return "Desktop app";
+  if (entry === "cli") return "Terminal";
+  if (entry.startsWith("sdk")) return s.surface === "thread" ? "Project thread runner" : "Headless";
+  if (entry === "local-agent" || s.root === "cowork") return "Cowork";
+  return "Not recorded";
+}
+const PLACES = { windows: "Windows", wsl: "WSL", linux: "Linux", cowork: "Cowork", cloud: "Cloud" };
 const modelName = (m) => (m || "").replace(/^claude-/, "") || "Unknown";
 
 // The group an entry falls in under one dimension.
@@ -150,8 +167,12 @@ function keyOf(e, dim) {
     case "parent": return e.parent;
     case "project": return s ? s.project || "No project" : "No project";
     case "repo": return s ? repoOf(s) : "No repo";
-    case "sched": return e.routine || s.scheduled || e.parent === "routine" ? "Scheduled" : e.parent === "headless" ? "Headless" : "On demand";
-    case "where": return e.routine || s.root === "cloud" ? "Cloud" : "Laptop";
+    case "sched": return e.routine || s.scheduled || e.parent === "routine" ? "Scheduled" : e.parent === "headless" ? "Script-run, unknown" : "On demand";
+    case "where": return e.routine ? "Cloud" : named(PLACES, s.root);
+    // A turn no person started was not driven from anywhere, whatever the last prompt came from.
+    case "client": return e.routine || (e.trigger && e.trigger !== "human") ? "No person" : e.client ? named(CLIENTS, e.client) : "Not recorded";
+    case "trigger": return e.routine ? "A schedule" : named(TRIGGERS, e.trigger);
+    case "app": return appOf(e);
     case "model": return modelName(e.model);
     case "effort": return effortName(e.effort);
     default: return e.confidence;
@@ -160,7 +181,7 @@ function keyOf(e, dim) {
 
 // Groups of one dimension in drawing order, each with its label and color. Color goes with the name (ranked by use over
 // everything on record), so a filter, a zoom or another week never repaints a group.
-const FIXED = { sched: ["On demand", "Scheduled", "Headless"], where: ["Laptop", "Cloud"], conf: ["high", "medium", "low"] };
+const FIXED = { sched: ["On demand", "Scheduled", "Script-run, unknown"], conf: ["high", "medium", "low"] };
 function groups(dim, all) {
   let named;
   if (dim === "surface" || dim === "parent") named = SURFACES.map(([k]) => [k, SURFACE.get(k).label, SURFACE.get(k).color]);
@@ -168,7 +189,7 @@ function groups(dim, all) {
   else {
     const total = new Map();
     for (const e of all) if (!e.inferred) { const k = keyOf(e, dim); total.set(k, (total.get(k) || 0) + e.points); }
-    named = [...total].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([k], i) => [k, k, /^No /.test(k) ? "var(--other)" : i < 8 ? `var(--c${i})` : "var(--other)"]);
+    named = [...total].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([k], i) => [k, k, /^No[t ]/.test(k) ? "var(--other)" : i < 8 ? `var(--c${i})` : "var(--other)"]);
   }
   return named.map(([key, label, color]) => ({ key, label, color })).concat(
     { key: GUESS, label: "Cloud, inferred", color: "var(--c5)", hatch: true }, { key: NONE, label: "Not logged", color: "var(--other)", hatch: true });
@@ -209,13 +230,13 @@ function validate(doc) {
   list(doc.meter, "meter", MAX_LIST, (m) => Array.isArray(m) && num(m[0]) && num(m[1]) && onum(m[2]) && onum(m[3]));
   list(doc.models, "models", 200, str);
   list(doc.efforts, "efforts", 50, str);
-  list(doc.sessions, "sessions", MAX_LIST, (s) => obj(s) && ostr(s.project) && (s.scheduled == null || typeof s.scheduled === "boolean") && ostr(s.key) && str(s.id) && ostr(s.title) && str(s.surface) && ostr(s.repo) && ostr(s.branch) && ostr(s.kind) && ostr(s.root) && Array.isArray(s.prs) && s.prs.length <= 20 && s.prs.every(str));
+  list(doc.sessions, "sessions", MAX_LIST, (s) => obj(s) && ostr(s.project) && ostr(s.entry) && ostr(s.origin) && (s.scheduled == null || typeof s.scheduled === "boolean") && ostr(s.key) && str(s.id) && ostr(s.title) && str(s.surface) && ostr(s.repo) && ostr(s.branch) && ostr(s.kind) && ostr(s.root) && Array.isArray(s.prs) && s.prs.length <= 20 && s.prs.every(str));
   list(doc.agents, "agents", MAX_LIST, (a) => obj(a) && ostr(a.key) && str(a.id) && ostr(a.type) && ostr(a.desc));
   const idx = (i, n) => Number.isInteger(i) && i >= 0 && i < n;
   list(doc.rows, "rows", MAX_ROWS, (r) => Array.isArray(r) && r.length >= 14 && num(r[0]) && idx(r[1], doc.sessions.length) && (r[2] === -1 || idx(r[2], doc.agents.length)) &&
     idx(r[3], doc.models.length) && idx(r[4], doc.efforts.length) && [5, 6, 7, 8, 9, 10].every((k) => num(r[k]) && r[k] >= 0) && onum(r[11]) && onum(r[12]) &&
     Array.isArray(r[13]) && r[13].length <= 8 && r[13].every((t) => Array.isArray(t) && str(t[0]) && num(t[1])) &&
-    (r[14] == null || (Array.isArray(r[14]) && r[14].length <= 8 && r[14].every(str))));
+    (r[14] == null || (Array.isArray(r[14]) && r[14].length <= 8 && r[14].every(str))) && ostr(r[15]) && ostr(r[16]));
   list(doc.cloud, "cloud", MAX_LIST, (c) => Array.isArray(c) && ostr(c[3]) && str(c[0]) && Array.isArray(c[1]) && c[1].length <= 6000 && c[1].every(num) && Array.isArray(c[2]) && c[2].length <= 8 && c[2].every(str));
   list(doc.routines, "routines", MAX_LIST, (c) => Array.isArray(c) && num(c[0]) && num(c[1]) && ostr(c[2]) && ostr(c[3]) && onum(c[4]));
   return doc;
@@ -236,7 +257,7 @@ function entries(doc) {
     const parent = surfaceOf(s);
     return { t: r[0], surface: a ? "subagent" : parent, parent, session: s, agent: a, lane: `${r[1]}/${r[2]}`,
       model: doc.models[r[3]], effort: doc.efforts[r[4]], calls: r[5], input: r[6], write: r[7] + r[8], read: r[9], output: r[10],
-      points: r[11] ?? 0, weighted: r[11] != null, confidence: rowConfidence(r[11], r[12] ?? 1), tools: r[13], skills: r[14] || [] };
+      points: r[11] ?? 0, weighted: r[11] != null, confidence: rowConfidence(r[11], r[12] ?? 1), tools: r[13], skills: r[14] || [], client: r[15] || "", trigger: r[16] || "" };
   });
   doc.routines.forEach(([start, end, name, model, usd], i) => {
     const first = floorTo(start, BUCKET), n = Math.min(288, Math.max(1, Math.ceil((end - first) / BUCKET)));
@@ -595,6 +616,8 @@ function weekCharts(m) {
     <div class="plot"><svg class="pick" tabindex="0" viewBox="0 -12 ${W} ${CH + 34}" height="${CH + 34}" role="img" aria-label="Cumulative use through the week against an even pace">${c}</svg><div class="readout" aria-live="polite"></div></div>`;
 }
 
+// The meter's rise this week, split the way the climb draws it: each part carries the entry that explains it.
+const meterParts = (m) => shownOnly(m.climb.map((c) => ({ ...(c.src || c), points: c.points })));
 // Totals by group: tap one to see only it everywhere.
 function totals(list) {
   const sum = new Map();
@@ -665,7 +688,7 @@ function zoom(m) {
     <div class="zoomhead"><h2>Zoom · ${esc(fStamp(from).replace(/, \w{3} \d+/, ""))} to ${esc(fTime(to))}</h2>
       <div class="tools"><button data-move="-1" aria-label="Earlier">‹</button>${[1, 3, 6, 12, 24].map((h) => `<button data-span="${h}" aria-pressed="${state.span === h * HOUR}">${h}h</button>`).join("")}<button data-move="1" aria-label="Later">›</button></div></div>
     <div class="plot"><svg viewBox="0 -8 ${W} ${H + 30}" height="${H + 30}" role="img" aria-label="Usage per five minutes">${g}</svg></div>
-    <h2>Totals <span class="sub">zoom</span></h2>${totals(inSpan)}
+    <h2>Totals <span class="sub">zoom, estimated</span></h2>${totals(inSpan)}
     <h2>Work <button data-all="1">Details</button></h2>${body || '<p class="sub">Nothing recorded.</p>'}
   </section>`;
 }
@@ -679,7 +702,8 @@ function sheet(m) {
   const merged = merge(shownOnly(m.list), a, b);
   const rows = state.lane ? merged.filter((r) => r.lane === state.lane) : merged;
   const head = picked != null ? `${fTime(picked)} to ${fTime(picked + BUCKET)}` : `${fTime(a)} to ${fTime(b)}`;
-  return `<aside class="sheet" aria-label="Details"><div class="bar"><h2>${esc(head)} <span class="sub">≈${pts(rows.reduce((t, r) => t + r.points, 0))}%</span></h2><button data-clear="1" aria-label="Close">✕</button></div>
+  const steps = picked != null ? '<button data-step="-1" aria-label="Five minutes earlier">‹</button><button data-step="1" aria-label="Five minutes later">›</button>' : "";
+  return `<aside class="sheet" aria-label="Details"><div class="bar"><h2>${esc(head)} <span class="sub">≈${pts(rows.reduce((t, r) => t + r.points, 0))}%</span></h2><nav>${steps}<button data-clear="1" aria-label="Close">✕</button></nav></div>
     ${rows.slice(0, 40).map(card).join("") || '<p class="sub">Nothing recorded.</p>'}${rows.length > 40 ? `<p class="sub">+${rows.length - 40} smaller</p>` : ""}
     ${state.lane ? "" : maybe(m, a, b)}</aside>`;
 }
@@ -724,6 +748,7 @@ function card(r) {
   if (r.agent) meta.push(`${r.agent.type || "subagent"} of “${sessionName(s)}”`);
   if (s && !r.agent) meta.push([s.project, s.repo, s.branch, s.root === "cloud" ? "cloud" : s.root, s.scheduled ? "scheduled" : null].filter(Boolean).join(" · "));
   if (r.skills.length) meta.push("skills: " + r.skills.join(", "));
+  if (logged && (r.client || r.trigger)) meta.push([appOf(r), r.client ? (r.trigger && r.trigger !== "human" ? "last prompt from " : "driven from ") + named(CLIENTS, r.client) : "", r.session.remote ? "Remote Control" : "", r.trigger ? "started by " + named(TRIGGERS, r.trigger).toLowerCase() : ""].filter(Boolean).join(" · "));
   if (s && s.from_task && !r.agent) meta.push(`task: “${s.title}”`);
   if (r.routine) meta.push(`${fTime(r.routine.start)} to ${fTime(r.routine.end)}${r.routine.usd == null ? "" : ` · $${r.routine.usd.toFixed(2)}`}`);
   if (r.inferred) meta.push(r.surface === "guess" ? "meter rose while a cloud session was active" : "meter rose with no record: maybe Duet, claude.ai or another device");
@@ -741,11 +766,14 @@ function card(r) {
 function render() {
   const held = document.activeElement, data = held && held.dataset ? Object.entries(held.dataset)[0] : null;
   const scrolled = [...document.querySelectorAll(".strip")].map((el) => el.scrollLeft);
+  const open = $(".sheet"), kept = open && open.scrollTop;
   draw();
+  const again_ = $(".sheet");
+  if (again_ && kept) again_.scrollTop = kept;
   [...document.querySelectorAll(".strip")].forEach((el, i) => { el.scrollLeft = scrolled[i] || 0; });
   const slicer = $(".slicer");
   if (slicer && slicer.offsetHeight && document.documentElement) document.documentElement.style.setProperty("--slicer", slicer.offsetHeight + "px");
-  if (data && /^(lane|span|move|top|dim|only)$/.test(data[0])) {
+  if (data && /^(lane|span|move|top|dim|only|step)$/.test(data[0])) {
     const again = [...document.querySelectorAll(`[data-${data[0]}]`)].find((el) => el.dataset[data[0]] === data[1]);
     if (again && again.focus) again.focus({ preventScroll: true });
   }
@@ -772,12 +800,12 @@ function draw() {
     (state.err ? `<p class="warn">▲ Refresh failed: ${esc(state.err)}</p>` : "") +
     (missing.length ? `<p class="warn">▲ Not read last run: ${esc(missing.join(", "))}</p>` : "") +
     (doc.complete === false && !missing.length ? `<p class="sub">${doc.pending_cloud > 0 ? `Still reading ${Math.round(doc.pending_cloud)} cloud sessions.` : "Still reading older logs."}</p>` : "") +
-    `<div class="sums"><span>Logged <b>≈${pts(m.covered)}%</b></span><span>Inferred <b>≈${pts(m.inferred)}%</b></span>${m.used != null && m.estimated > m.used ? `<span>Logs price at <b>${pts(m.estimated)}%</b></span>` : ""}</div>` +
-    weekCharts(m) + `<h2>Totals <span class="sub">week</span></h2>${totals(shownOnly(m.list))}` + topList(m) + zoom(m) +
+    `<div class="sums"><span>Logged <b>≈${pts(meterParts(m).filter((e) => !e.inferred).reduce((t, e) => t + e.points, 0))}%</b></span><span>Inferred <b>≈${pts(meterParts(m).filter((e) => e.inferred).reduce((t, e) => t + e.points, 0))}%</b></span>${state.only == null && m.used != null && m.estimated > m.used ? `<span>Logs price at <b>${pts(m.estimated)}%</b></span>` : ""}</div>` +
+    weekCharts(m) + `<h2>Totals <span class="sub">week, % of meter</span></h2>${totals(meterParts(m))}` + topList(m) + zoom(m) +
     `<details${state.about ? " open" : ""}><summary data-about="1">About these numbers</summary>
       <p class="sub">The red line is the account meter. Tokens, models, effort and titles come from session logs. Percent of week is estimated with weights measured on one account (${esc(doc.weights || "?")}).</p>
       <p class="sub"><span class="conf high">high</span> mostly measured weights · <span class="conf medium">medium</span> partly assumed, or priced from a routine’s cost · <span class="conf low">low</span> mostly assumed, or inferred from the meter</p>
-      <p class="sub">Dashed line: even pace. Dotted line: Fable. Codex and claude.ai chat are not logged.</p></details>` + sheet(m);
+      <p class="sub">Dashed line: even pace. Dotted line: Fable. “Driven from” is the client a person’s prompt came from; turns nothing human started read “No person”. Codex and claude.ai chats leave no log, so they are not shown.</p></details>` + sheet(m);
 }
 
 // ---------- events ----------
@@ -803,6 +831,11 @@ function show(from, span) {
   state.span = span;
   state.from = Math.max(week.start, Math.min(week.end - span, from));
   state.bucket = null; state.lane = null; state.open = false;
+}
+function stepBucket(d) {
+  const t = state.bucket == null ? state.from : state.bucket + d * BUCKET;
+  if (t < state.from || t >= state.from + state.span) show(state.from + d * state.span, state.span);
+  state.bucket = t;
 }
 const toZoom = () => { const z = $("#drill"); if (z && z.scrollIntoView) z.scrollIntoView({ behavior: "smooth" }); };
 document.addEventListener("pointerdown", (e) => {
@@ -835,7 +868,7 @@ document.addEventListener("pointermove", (e) => {
 });
 document.addEventListener("click", (e) => {
   if (!state.doc) return;
-  const el = e.target.closest && e.target.closest("[data-rise], svg.pick, rect.slot, button[data-span], button[data-move], button[data-clear], button[data-lane], button[data-top], button[data-dim], button[data-only], button[data-all], summary");
+  const el = e.target.closest && e.target.closest("[data-rise], svg.pick, rect.slot, button[data-span], button[data-move], button[data-clear], button[data-lane], button[data-top], button[data-dim], button[data-only], button[data-all], button[data-step], summary");
   if (!el) return;
   if (el.matches("summary")) { state.about = !el.parentElement.open; return; }
   if (el.dataset && el.dataset.rise != null) {
@@ -854,6 +887,7 @@ document.addEventListener("click", (e) => {
   else if (el.matches("rect.slot")) { state.bucket = +el.dataset.t; state.lane = null; }
   else if (el.dataset.lane) state.lane = state.lane === el.dataset.lane ? null : el.dataset.lane;
   else if (el.dataset.all) state.open = true;
+  else if (el.dataset.step) stepBucket(+el.dataset.step);
   else if (el.dataset.top) { show(state.top[+el.dataset.top].peak - HOUR, 3 * HOUR); render(); toZoom(); return; }
   else if (el.dataset.span) show(state.from, +el.dataset.span * HOUR);
   else if (el.dataset.move) show(state.from + +el.dataset.move * state.span, state.span);
@@ -868,11 +902,7 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
     const d = e.key === "ArrowLeft" ? -1 : 1;
     if (e.shiftKey) show(state.from + d * state.span, state.span);
-    else {
-      const t = state.bucket == null ? state.from : state.bucket + d * BUCKET;
-      if (t < state.from || t >= state.from + state.span) show(state.from + d * state.span, state.span);
-      state.bucket = t;
-    }
+    else stepBucket(d);
     e.preventDefault();
   } else return;
   render();
@@ -1034,7 +1064,7 @@ function demo() {
     if (!busy || rnd() < 0.35) continue;
     const p = rnd() * 0.12;
     rows.push([t, s, -1, s % 2, s % 3 === 0 ? 1 : 0, 1 + Math.floor(rnd() * 6), 40, 9000, 21000, 260000, 2400, p * 3, 0.4, [["Read", 3], ["Bash", 2]], s ? [] : ["sample-skill"]]);
-    if (rnd() < 0.25) rows.push([t, s, 0, 1, 0, 3, 20, 12000, 0, 90000, 1800, p * 1.5, 0.1, [["Grep", 4]], []]);
+    if (rnd() < 0.25) rows.push([t, s, 0, 1, 0, 3, 20, 12000, 0, 90000, 1800, p * 1.5, 0.1, [["Grep", 4]], [], "ios", "human"]);
   }
   const meter = [];
   let used = 0, exact = 0, next = 0;
