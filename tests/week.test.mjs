@@ -30,7 +30,7 @@ async function boot({ hash = "#" + A + "." + KEY, saved = {}, file, status = 200
   const els = {}, fetched = [], store = new Map(Object.entries(saved)), listeners = {};
   const el = () => ({ textContent: "", innerHTML: "", disabled: false, style: {}, clientWidth: 900, addEventListener(t, f) { this["on" + t] = f; } });
   const ctx = {
-    document: { querySelector: (s) => (els[s] ||= el()), addEventListener(t, f) { listeners[t] = f; }, hidden: false },
+    document: { querySelector: (s) => (els[s] ||= el()), querySelectorAll: () => [], addEventListener(t, f) { listeners[t] = f; }, hidden: false },
     addEventListener() {}, setInterval() {}, setTimeout, clearTimeout, console, Date: FakeDate, Intl, atob, TextDecoder, Response, DecompressionStream,
     crypto: globalThis.crypto, URL, location: { hash },
     localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) },
@@ -75,11 +75,13 @@ test("the page's script is the one its content security policy allows", () => {
 test("an encrypted, gzipped timeline is drawn with its work, model, effort and confidence", async () => {
   const p = await boot({ file: seal(doc()) });
   assert.match(p.app(), /Sample work/);
+  p.listeners.keydown({ key: "ArrowRight", preventDefault() {} });
+  p.run("state.bucket = null; state.open = true; state.from = input; render()", T - 2 * H);
   assert.match(p.app(), /opus-5-5/);
   assert.match(p.app(), /high effort/);
   assert.match(p.app(), /class="conf high"/);
   const links = [...p.app().matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
-  assert.ok(links.length > 0 && links.every((h) => h === "https://github.com/example/sample-repo/pull/4"));
+  assert.ok(links.some((h) => h === "https://github.com/example/sample-repo/pull/4"));
   assert.equal(p.store.size, 0, "this page never saves a link");
 });
 
@@ -166,12 +168,62 @@ test("the projection carries the week's average pace to the reset, or to when it
   assert.equal(run(1, 3600), null);
 });
 
+const click = (p, dataset, tag = "button") => p.listeners["doc:click"] ? p.listeners["doc:click"]({ target: { closest: () => ({ dataset, matches: (q) => q === tag }) } })
+  : p.listeners.click({ target: { closest: () => ({ dataset, matches: (q) => q === tag }) } });
+
 test("what may also have been running is listed with how likely it was", async () => {
   const p = await boot({ file: seal(doc({ cloud: [["remote_projects", [T - 2 * H + 300], ["sample-skill"]]] })) });
+  click(p, { all: "1" });
   assert.match(p.app(), /May also have been running/);
-  assert.match(p.app(), /Cloud project thread session/);
-  assert.match(p.app(), /skills: sample-skill/);
+  assert.match(p.app(), /Cloud project thread/);
+  assert.match(p.app(), /sample-skill/);
   assert.match(p.app(), />likely</);
+});
+
+// Two threads, one run on the laptop and one in the cloud, in different projects, plus a scheduled headless run.
+const mixed = () => {
+  const d = doc();
+  d.sessions = [
+    { id: "l", title: "Laptop thread", surface: "thread", repo: "repos", root: "wsl", prs: ["example/alpha#1"], project: "Project A", scheduled: false },
+    { id: "c", title: "Cloud thread", surface: "cloud", kind: "Project thread", repo: "beta", root: "cloud", prs: [], project: "Project B" },
+    { id: "h", title: "Nightly run", surface: "headless", repo: "gamma", root: "windows", prs: [], scheduled: true },
+  ];
+  d.agents = [{ id: "a", type: "Explore", desc: "Look around" }];
+  const at = (s, points, agent = -1) => { const r = row(T - 2 * H + 300, points, { agent }); r[1] = s; return r; };
+  d.rows = [at(0, 2), at(1, 1), at(2, 0.5), at(0, 0.25, 0)];
+  return d;
+};
+
+test("project threads count as project threads wherever they ran, and where they ran is its own slice", async () => {
+  const p = await boot({ file: seal(mixed()) });
+  const by = (dim) => plain(p.run("(() => { const o = {}; for (const e of state.all) if (!e.inferred) { const k = keyOf(e, input); o[k] = (o[k] || 0) + e.points; } return o; })()", dim));
+  assert.deepEqual(by("parent"), { thread: 3.25, headless: 0.5 });
+  assert.deepEqual(by("surface"), { thread: 3, headless: 0.5, subagent: 0.25 });
+  assert.deepEqual(by("where"), { Laptop: 2.75, Cloud: 1 });
+  assert.deepEqual(by("project"), { "Project A": 2.25, "Project B": 1, "No project": 0.5 });
+  assert.deepEqual(by("repo"), { alpha: 2.25, beta: 1, gamma: 0.5 });
+  assert.deepEqual(by("sched"), { "On demand": 3.25, Scheduled: 0.5 });
+});
+
+test("choosing a slice regroups the page, and choosing a group shows only it", async () => {
+  const p = await boot({ file: seal(mixed()) });
+  click(p, { dim: "project" });
+  assert.match(p.app(), /data-only="Project A"/);
+  assert.match(p.app(), /Nightly run/);
+  click(p, { only: "Project B" });
+  assert.match(p.app(), /Cloud thread/);
+  assert.doesNotMatch(p.app(), /Nightly run|Laptop thread/);
+  click(p, { only: "Project B" });
+  assert.match(p.app(), /Laptop thread/);
+});
+
+test("rate comes before the climb, the zoom is its own marked section, and the old figures are gone", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const html_ = p.app();
+  assert.ok(html_.indexOf(">Rate ") < html_.indexOf(">The climb "));
+  assert.match(html_, /class="zoom" id="drill"/);
+  assert.match(html_, />ZOOM<\/text>/);
+  assert.doesNotMatch(html_, /Against even pace|>Used</);
 });
 
 test("arrow keys step through five-minute buckets", async () => {
@@ -189,7 +241,7 @@ test("a routine's logged cost becomes cloud points spread over the minutes it ra
   const p = await boot({ file: seal(doc()) });
   const list = plain(p.run("entries(input)", doc({ rows: [], routines: [[T - H, T - H + 600, "Sample routine", "claude-sonnet-5-5", 5]] })));
   assert.equal(list.length, 2);
-  assert.ok(list.every((e) => e.surface === "cloud" && e.confidence === "medium" && e.points === 0.25));
+  assert.ok(list.every((e) => e.surface === "routine" && e.confidence === "medium" && e.points === 0.25));
 });
 
 test("confidence follows the share of assumed weights", async () => {
@@ -200,7 +252,7 @@ test("confidence follows the share of assumed weights", async () => {
 test("the week starts a week before the meter's reset, and times are US Eastern", async () => {
   const p = await boot({ file: seal(doc()) });
   assert.deepEqual(plain(p.run("weeks(state.doc)")), [{ start: RESET - 7 * 86400, end: RESET }]);
-  assert.match(p.els["#range"].textContent, /Mon, Sep 28, 12:00 PM to Mon, Oct 5, 12:00 PM ET/);
+  assert.match(p.els["#range"].textContent, /^Mon, Sep 28 – Mon, Oct 5 · updated 1m ago$/);
 });
 
 test("a long file is downloaded from GitHub's raw host only", async () => {
