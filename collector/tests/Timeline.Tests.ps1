@@ -302,6 +302,21 @@ Describe 'Update-TimelineCloud' {
         $null = Update-TimelineCloud -State $st -Fetch $fetch -Now $script:Now -Days 7
         $st.sessions['local'].title | Should -Be 'Fix the sample widget'
     }
+    It 'knows a Duet session by its app label, whatever else it is tagged' {
+        $fetch = {
+            param($Path)
+            if ($Path -like '*tags=hearth-overview*') { return @{ status = 200; body = @{ data = @(
+                            @{ id = 'cse_d2'; last_event_at = '2026-10-04T11:00:00Z'; tags = @('hearth-overview', 'config:hearth-channel-session', 'config:app:com.anthropic.aibo') },
+                            @{ id = 'cse_p2'; last_event_at = '2026-10-04T11:00:00Z'; tags = @('hearth-overview', 'config:hearth-channel-session') }) } } }
+            if ($Path -like 'v1/code/sessions[?]*') { return @{ status = 200; body = @{ data = @() } } }
+            @{ status = 200; body = @{ data = @(@{ created_at = '2026-10-04T10:00:00Z'; payload = @{ type = 'assistant'; requestId = [guid]::NewGuid().ToString(); message = @{ model = 'claude-opus-5-5'; usage = @{ output_tokens = 1 } } } }) } }
+        }
+        $st = New-TimelineState
+        $null = Update-TimelineCloud -State $st -Fetch $fetch -Now $script:Now -Days 7
+        $st.sessions['cse_d2'].kind | Should -Be 'Claude Duet'
+        Get-SessionSurface $st.sessions['cse_d2'] | Should -Be 'duet'
+        $st.sessions['cse_p2'].kind | Should -Be 'Project coordinator'
+    }
     It 'asks for coordinators by their tag and labels them as their own kind' {
         $asked = [Collections.Generic.List[string]]::new()
         $fetch = {
