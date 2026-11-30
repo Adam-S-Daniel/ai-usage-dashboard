@@ -161,6 +161,34 @@ Describe 'Get-CloudActivity' {
     }
 }
 
+Describe 'Project and schedule' {
+    BeforeAll {
+        $script:Snapshot = ConvertTo-Line @{ type = 'attachment'; sessionId = 'session-aaaa'; attachment = @{ type = 'prompt_snapshot'; systemPrompt = @("## Where you are`n`nProject: `"Sample project`" (id: ``chan_abc``)`nSECRET-PROMPT") } }
+    }
+    It 'takes the project from the system prompt and the schedule from the first prompt, and keeps nothing else' {
+        $dir = New-Dir; $file = Join-Path $dir 'session-aaaa.jsonl'
+        $first = ConvertTo-Line @{ type = 'user'; sessionId = 'session-aaaa'; message = @{ content = '<scheduled-task name="x">SECRET-TASK</scheduled-task>' } }
+        Write-Lines $file $first, $script:Snapshot, (New-Call -Entrypoint 'cli')
+        $st = New-TimelineState
+        Update-FromTranscript -State $st -Path $file -Root 'windows'
+        $st.sessions['session-aaaa'].project | Should -Be 'Sample project'
+        $st.sessions['session-aaaa'].scheduled | Should -Be $true
+        ($st | ConvertTo-Json -Depth 10).Contains('SECRET') | Should -Be $false
+    }
+    It 'picks both up once from a file read before they were collected, without counting again' {
+        $dir = New-Dir; $file = Join-Path $dir 'session-aaaa.jsonl'
+        Write-Lines $file (New-Call), $script:Snapshot
+        $st = New-TimelineState
+        Update-FromTranscript -State $st -Path $file -Root 'windows'
+        $st.sessions['session-aaaa'].project = $null
+        $st.files[$file].Remove('facts')
+        $null = Update-TimelineTranscripts -State $st -Roots @(@{ name = 'windows'; path = $dir; ok = $true }) -Now $script:Now -Days 7
+        $st.sessions['session-aaaa'].project | Should -Be 'Sample project'
+        $st.files[$file].facts | Should -Be 1
+        (@($st.rows.Values | ForEach-Object { $_.n }) | Measure-Object -Sum).Sum | Should -Be 1
+    }
+}
+
 Describe 'Update-TimelineCloud' {
     BeforeAll {
         function New-CloudFetch($Asked) {

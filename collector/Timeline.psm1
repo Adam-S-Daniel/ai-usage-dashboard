@@ -60,7 +60,7 @@ function Save-TimelineState($State, [string]$Path) {
 
 function Get-SessionRecord($State, [string]$Id) {
     if (-not $State.sessions.Contains($Id)) {
-        $State.sessions[$Id] = @{ title = $null; title_rank = 0; entrypoint = $null; thread = $false; remote = $false; repo = $null; branch = $null; root = $null; prs = @() }
+        $State.sessions[$Id] = @{ title = $null; title_rank = 0; entrypoint = $null; thread = $false; remote = $false; repo = $null; branch = $null; root = $null; prs = @(); project = $null; scheduled = $false }
     }
     $State.sessions[$Id]
 }
@@ -114,6 +114,21 @@ function Get-TaskLine($Entry) {
         }
     }
     $null
+}
+
+# The Claude project a session belongs to is named in its system prompt, which the log keeps as an attachment.
+function Get-ProjectName($Entry) {
+    foreach ($text in @(Get-Key (Get-Key $Entry 'attachment') 'systemPrompt')) {
+        if ($text -is [string] -and $text -match '(?m)^Project: "(?<name>[^"\r\n]{1,80})" \(id: `?chan_') { return $Matches.name }
+    }
+    $null
+}
+
+# The first prompt of a run that a schedule started says so itself.
+function Test-ScheduledPrompt($Entry) {
+    $content = (Get-Key $Entry 'content') ?? (Get-Key (Get-Key $Entry 'message') 'content')
+    $texts = if ($content -is [string]) { @($content) } else { @(@($content) | ForEach-Object { Get-Key $_ 'text' }) }
+    [bool]@($texts | Where-Object { $_ -and $_ -match '^\s*<scheduled-task[\s>]' }).Count
 }
 
 function Add-RowTokens($State, [string]$RowKey, [long[]]$Tokens, [int]$Calls) {
@@ -184,7 +199,7 @@ function Update-FromTranscript {
     $f = $State.files[$Path]
     if (-not $f) {
         $State.next_file++
-        $f = @{ id = "$($State.next_file)"; off = 0; first = $false; at = 0 }
+        $f = @{ id = "$($State.next_file)"; off = 0; first = $false; at = 0; facts = 1 }
         $State.files[$Path] = $f
     }
     $f.at = [datetimeoffset]::new([IO.File]::GetLastWriteTimeUtc($Path)).ToUnixTimeSeconds()
@@ -217,7 +232,8 @@ function Update-FromTranscript {
         $meta = $line.Contains('"type":"custom-title"') -or $line.Contains('"type":"ai-title"') -or
             $line.Contains('"type":"agent-name"') -or $line.Contains('"type":"pr-link"') -or $line.Contains('"type":"bridge-session"')
         $prompt = -not $f.first -and ($line.Contains('"type":"user"') -or $line.Contains('"type":"queue-operation"'))
-        if (-not ($assistant -or $meta -or $prompt)) { continue }
+        $snapshot = -not $agentId -and $line.Contains('"prompt_snapshot"') -and $line.Contains('Project: ')
+        if (-not ($assistant -or $meta -or $prompt -or $snapshot)) { continue }
         try { $e = $line | ConvertFrom-Json -AsHashtable -Depth 100 }
         catch { Write-Verbose 'skipped an unreadable transcript line'; continue }
         $sid = [string](Get-Key $e 'sessionId')
@@ -232,6 +248,12 @@ function Add-TranscriptEntry {
     $e = $Entry
     $s = Get-SessionRecord $State $SessionId
     switch ([string](Get-Key $e 'type')) {
+        'attachment' {
+            if (-not $AgentId -and -not (Get-Key $s 'project')) {
+                $project = Get-ProjectName $e
+                if ($project) { $s['project'] = $project }
+            }
+        }
         'custom-title' { Set-SessionTitle $s (Get-Key $e 'customTitle') 4 }
         'ai-title' { Set-SessionTitle $s (Get-Key $e 'aiTitle') 3 }
         'agent-name' { if (-not $AgentId) { Set-SessionTitle $s (Get-Key $e 'agentName') 2 } }
@@ -245,6 +267,7 @@ function Add-TranscriptEntry {
             $has = (Get-Key $e 'content') ?? (Get-Key (Get-Key $e 'message') 'content')
             if (-not $Source.first -and -not $AgentId -and $has -and -not (Get-Key $e 'isMeta')) {
                 $Source.first = $true
+                if (Test-ScheduledPrompt $e) { $s['scheduled'] = $true }
                 if (Test-ThreadPrompt $e) {
                     $s.thread = $true
                     $line = Get-TaskLine $e
@@ -366,6 +389,19 @@ function Update-FromCloudSession {
     if ($more) { 206 } else { 200 }
 }
 
+function Update-FromCloudFacts($State, [string]$Id, $Record, [scriptblock]$Fetch) {
+    $r = & $Fetch "v1/code/sessions/$Id/teleport-events?limit=1000&from_first_event=true"
+    if ($r.status -eq 400) { $r = & $Fetch "v1/code/sessions/$Id/teleport-events?limit=1000" }
+    if ($r.status -eq 200 -and $State.sessions.Contains($Id)) {
+        foreach ($row in @(Get-Key $r.body 'data')) {
+            $project = Get-ProjectName (Get-Key $row 'payload')
+            if ($project) { $State.sessions[$Id]['project'] = $project; break }
+        }
+    }
+    if ($r.status -in 200, 403, 404) { $Record['facts'] = 1 }
+    $r.status
+}
+
 # Newest first, a limited number of sessions a run, saved along the way. Returns $true when every recent session has
 # been read up to its latest activity.
 function Update-TimelineCloud {
@@ -389,6 +425,15 @@ function Update-TimelineCloud {
         if ($record -and $record.at -ge $session.at) { continue }
         $session
     }
+    # Sessions read before projects were collected get theirs, a few dozen a run.
+    $asked = 0
+    foreach ($session in $listed) {
+        $record = $State.cloud[$session.id]
+        if (-not $record -or (Get-Key $record 'facts') -or -not $record.at) { continue }
+        if ($asked -ge 60 -or $watch.Elapsed.TotalSeconds -ge $BudgetSeconds / 2) { break }
+        if ((Update-FromCloudFacts $State $session.id $record $Fetch) -in 401, 429) { break }
+        $asked++
+    }
     $done = 0
     $State['cloud_pending'] = @($todo).Count
     foreach ($session in @($todo)) {
@@ -405,7 +450,7 @@ function Update-TimelineCloud {
         if ($status -in 401, 429) { throw "timeline: cloud session log failed (HTTP $status)" }
         # Read to the end, or refused for good (a session bound to another device, say): not asked for again until it
         # moves. A server error or a log with pages left is taken up again next run.
-        if ($status -in 200, 403, 404) { $record.at = $session.at }
+        if ($status -in 200, 403, 404) { $record.at = $session.at; $record['facts'] = 1 }
         $done++
         if ($State.sessions.Contains($session.id)) {
             $s = $State.sessions[$session.id]
@@ -420,6 +465,32 @@ function Update-TimelineCloud {
         if ($Checkpoint -and $done % 5 -eq 0) { & $Checkpoint }
     }
     $State['cloud_pending'] -eq 0
+}
+
+# Files read before project names and schedules were collected: those two facts are picked up from them once, without
+# counting anything again.
+function Update-FromTranscriptFacts($State, [string]$Path) {
+    $f = $State.files[$Path]
+    $first = $false
+    foreach ($line in [IO.File]::ReadLines($Path)) {
+        $prompt = -not $first -and ($line.Contains('"type":"user"') -or $line.Contains('"type":"queue-operation"'))
+        $snapshot = $line.Contains('"prompt_snapshot"') -and $line.Contains('Project: ')
+        if (-not ($prompt -or $snapshot)) { continue }
+        try { $e = $line | ConvertFrom-Json -AsHashtable -Depth 100 }
+        catch { Write-Verbose 'skipped an unreadable transcript line'; continue }
+        $sid = [string](Get-Key $e 'sessionId')
+        if (-not $sid -or -not $State.sessions.Contains($sid)) { continue }
+        $s = $State.sessions[$sid]
+        if ($snapshot) {
+            $project = Get-ProjectName $e
+            if ($project) { $s['project'] = $project; break }
+        }
+        elseif (((Get-Key $e 'content') ?? (Get-Key (Get-Key $e 'message') 'content')) -and -not (Get-Key $e 'isMeta')) {
+            $first = $true
+            if (Test-ScheduledPrompt $e) { $s['scheduled'] = $true }
+        }
+    }
+    $f['facts'] = 1
 }
 
 # Transcripts changed since $Cut, as {path; length; written}. Walking a WSL tree over \\wsl.localhost takes tens of
@@ -469,6 +540,13 @@ function Update-TimelineTranscripts {
         if ($Checkpoint -and $watch.Elapsed.TotalSeconds - $saved -ge $CheckpointSeconds) { & $Checkpoint; $saved = $watch.Elapsed.TotalSeconds }
         try { Update-FromTranscript -State $State -Path $t.path -Root $t.root }
         catch { $complete = $false; Write-Warning "timeline: one transcript could not be read ($($_.Exception.GetType().Name))" }
+    }
+    foreach ($path in @($State.files.Keys | Where-Object { -not (Get-Key $State.files[$_] 'facts') -and $_ -notmatch '[\\/]subagents[\\/]' })) {
+        if ($watch.Elapsed.TotalSeconds -ge $BudgetSeconds) { return $false }
+        # A stopped WSL distro leaves its files for a later run.
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        try { Update-FromTranscriptFacts $State $path }
+        catch { Write-Warning "timeline: one transcript could not be read ($($_.Exception.GetType().Name))" }
     }
     $complete
 }
@@ -654,6 +732,7 @@ function ConvertTo-TimelineDocument {
             $sessions.Add([ordered]@{
                     key = Get-ShortHash $sid; id = $sid.Substring([Math]::Max(0, $sid.Length - 8)); title = $s.title; from_task = [bool]($s.title -and $s.title_rank -eq 0)
                     surface = Get-SessionSurface $s; kind = (Get-Key $s 'kind')
+                    project = (Get-Key $s 'project'); scheduled = [bool](Get-Key $s 'scheduled')
                     repo = $s.repo; branch = (Get-Key $s 'branch'); root = $s.root; remote = [bool]$s.remote; prs = @($s.prs)
                 })
         }
