@@ -575,6 +575,33 @@ Describe 'Get-TaskLine' {
         $e = @{ content = "<relay from=`"coordinator`">`n  <note>`n  The note below was written by someone.`n  Background:`n  You are working for a sample person.`n  &lt;!-- a comment --&gt;`n  BACKGROUND. Fix https://github.com/example/widget now.`n  </note>" }
         Get-TaskLine $e | Should -Be 'Fix widget now.'
     }
+    It 'passes over the attribution a pull request body is told to open with, and banners' {
+        $e = @{ content = "<note>`nStart every PR body with these two lines exactly:`n&lt;!-- sample-attribution --&gt;`n_Requested by **Sample** · [project thread](https://claude.ai/code/project/chan_1?thread=cmsg_2)_`nthen ``## TLDR``, and end it with a marker.`n## TLDR`n=== SPEC ===`n# Third pass on **sample-kit**: [the spec](https://example.com/spec) for ``update_kit```n</note>" }
+        Get-TaskLine $e | Should -Be 'Third pass on sample-kit: the spec for update_kit'
+    }
+    It 'keeps nothing of a line an earlier cut left inside a link' {
+        Format-TaskLine '_Requested by **Sample** · [project thread](https://claude.ai/code/project/chan_017V' | Should -Be $null
+        Format-TaskLine 'Fix the [widget](https://example.com/a/very/long' | Should -Be 'Fix the widget'
+    }
+    It 'cuts a long line between words, after its links are gone' {
+        $line = Format-TaskLine (('word ' * 17) + '[a link](https://example.com/x) and more words after it')
+        $line | Should -Be ((('word ' * 17) + 'a…'))
+        $line.Length | Should -BeLessOrEqual 90
+    }
+}
+
+Describe 'Update-TaskLines' {
+    It 'takes an old task line from the opening prompt again, once' {
+        $dir = New-Dir; $file = Join-Path $dir 'session-aaaa.jsonl'
+        $first = ConvertTo-Line @{ type = 'user'; sessionId = 'session-aaaa'; message = @{ content = "<relay from=`"coordinator`">`n<note>`n_Requested by **Sample**_`nFix the widget.`n</note>" } }
+        Write-Lines $file $first, (New-Call)
+        $st = New-TimelineState
+        Update-FromTranscript -State $st -Path $file -Root 'windows'
+        $st.sessions['session-aaaa'].title = '_Requested by **Sample** · [project thread](https://example.com/x'
+        Update-TaskLines $st
+        $st.sessions['session-aaaa'].title | Should -Be 'Fix the widget.'
+        $st.sessions['session-aaaa'].task_v | Should -Be 2
+    }
 }
 
 Describe 'Invoke-AiUsageTimeline' {

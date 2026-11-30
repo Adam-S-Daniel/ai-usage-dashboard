@@ -769,3 +769,10 @@ test("the week opens sliced by parent surface, subagents counted with their sess
   assert.match(p.app(), /<button data-dim="parent" aria-pressed="true">Parent surface<\/button>/);
   assert.match(p.app(), /<button data-dim="surface" aria-pressed="false">Surface<\/button>/);
 });
+
+test("a span that crosses midnight says the day at both ends", async () => {
+  const p = await boot({ file: { "timeline.json": sealOne(doc(), KEY) } });
+  const range = (from, to) => p.run("fRange(input.from, input.to)", { from: Date.parse(from) / 1000, to: Date.parse(to) / 1000 });
+  assert.match(range("2026-10-03T18:00:00Z", "2026-10-04T18:00:00Z"), /^Sat, Oct 3, 2:00\sPM to Sun, Oct 4, 2:00\sPM$/);
+  assert.match(range("2026-10-04T14:00:00Z", "2026-10-04T17:00:00Z"), /^10:00\sAM to 1:00\sPM$/);
+});
