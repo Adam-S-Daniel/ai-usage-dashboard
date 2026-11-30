@@ -359,6 +359,8 @@ function Get-CloudKind($Item) {
     $origin = [string](Get-Key (Get-Key $Item 'config') 'origin')
     # Claude Duet's labels are not documented, so any tag or origin naming it counts.
     if (@($tags + $origin) -match 'duet') { return 'Claude Duet' }
+    # A project's coordinator, which starts and steers its threads.
+    if ($tags -contains 'hearth-overview' -or $tags -contains 'config:hearth-channel-session') { return 'Project coordinator' }
     if ($tags -contains 'hearth-thread') { return 'Project thread' }
     if ($tags -contains 'cowork-remote') { return 'Cowork' }
     if ($origin -eq 'claude-in-hearth') { return 'Project thread' }
@@ -371,7 +373,7 @@ function Get-CloudKind($Item) {
 function Get-CloudSessionList {
     param([scriptblock]$Fetch, [long]$Since, [int]$MaxPages = 20)
     $found = @{}
-    $queries = 'limit=100', 'limit=100&tags=hearth-thread&tags=cowork-local&tags=cowork-remote'
+    $queries = 'limit=100', 'limit=100&tags=hearth-thread&tags=cowork-local&tags=cowork-remote', 'limit=100&tags=hearth-overview'
     foreach ($query in $queries) {
         $cursor = $null
         for ($page = 0; $page -lt $MaxPages; $page++) {
@@ -470,6 +472,11 @@ function Update-TimelineCloud {
     foreach ($sid in @($State.sessions.Keys)) { $b = [string](Get-Key $State.sessions[$sid] 'bridge'); if ($b) { $local[($b -replace '^session_', 'cse_')] = $sid } }
     foreach ($session in $listed) {
         if ($local.Contains($session.id)) { Set-SessionTitle $State.sessions[$local[$session.id]] (Get-Key $session.item 'title') 4 }
+        # What the list says about a session already read is kept up to date without reading its log again.
+        if ($State.sessions.Contains($session.id)) {
+            $State.sessions[$session.id]['kind'] = Get-CloudKind $session.item
+            $State.sessions[$session.id]['origin'] = ([string](Get-Key (Get-Key $session.item 'config') 'origin')) -replace '[^A-Za-z_-]', ''
+        }
     }
     $todo = foreach ($session in $listed) {
         # A session that runs on this machine (Remote Control) is already read from its transcript.

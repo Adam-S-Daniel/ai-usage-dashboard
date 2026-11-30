@@ -286,7 +286,7 @@ Describe 'Update-TimelineCloud' {
             @{ status = 200; body = @{ data = @() } }
         }.GetNewClosure()
         $null = Update-TimelineCloud -State (New-TimelineState) -Fetch $fetch -Now $script:Now -Days 7
-        @($asked | Where-Object { $_ -like '*tags=*cursor=p2' }).Count | Should -Be 1
+        @($asked | Where-Object { $_ -like '*tags=hearth-thread*cursor=p2' }).Count | Should -Be 1
     }
     It 'takes up a session again after a server error, and counts what is left' {
         $fail = { param($Path) if ($Path -like 'v1/code/sessions[?]*') { return @{ status = 200; body = @{ data = @(@{ id = 'cse_x'; last_event_at = '2026-10-04T11:00:00Z' }) } } }; @{ status = 500 } }
@@ -301,6 +301,19 @@ Describe 'Update-TimelineCloud' {
         $fetch = { param($Path) if ($Path -like 'v1/code/sessions[?]*') { return @{ status = 200; body = @{ data = @(@{ id = 'cse_l'; last_event_at = '2026-10-04T11:00:00Z'; title = 'Fix the sample widget' }) } } }; @{ status = 200; body = @{ data = @() } } }
         $null = Update-TimelineCloud -State $st -Fetch $fetch -Now $script:Now -Days 7
         $st.sessions['local'].title | Should -Be 'Fix the sample widget'
+    }
+    It 'asks for coordinators by their tag and labels them as their own kind' {
+        $asked = [Collections.Generic.List[string]]::new()
+        $fetch = {
+            param($Path)
+            $asked.Add($Path)
+            if ($Path -like '*tags=hearth-overview*') { return @{ status = 200; body = @{ data = @(@{ id = 'cse_coord'; last_event_at = '2026-10-04T11:00:00Z'; tags = @('hearth-overview', 'config:hearth-channel-session') }) } } }
+            if ($Path -like 'v1/code/sessions[?]*') { return @{ status = 200; body = @{ data = @() } } }
+            @{ status = 200; body = @{ data = @(@{ created_at = '2026-10-04T10:00:00Z'; payload = @{ type = 'assistant'; requestId = "r$($asked.Count)"; message = @{ model = 'claude-opus-5-5'; usage = @{ output_tokens = 1 } } } }) } }
+        }.GetNewClosure()
+        $st = New-TimelineState
+        $null = Update-TimelineCloud -State $st -Fetch $fetch -Now $script:Now -Days 7
+        $st.sessions['cse_coord'].kind | Should -Be 'Project coordinator'
     }
     It 'stops with a fixed phrase when the login is refused' {
         $message = try { Update-TimelineCloud -State (New-TimelineState) -Fetch { param($Path) $null = $Path; @{ status = 401 } } -Now $script:Now -Days 7 } catch { $_.Exception.Message }

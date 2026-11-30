@@ -2,21 +2,21 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-79/xU7BM4LyvpIYUQOUyNzhZZyKSjI1HlQvSO2GAoZA='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-aOLM0Rz7xZxSNS205w+12KTewrtfUc3OKwE5MS/BjJA='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
 <style>
 :root{
   --paper:#f3eee2;--sheet:#f8f4ea;--ink:#1d1a14;--ink2:#55503f;--faint:#7d7662;--rule:#d9d1bd;--rule2:#ebe5d5;--mark:#c23b22;--zoom:#1747d1;--zoomwash:#1747d114;
-  --c0:#1f5fa8;--c1:#d9581e;--c2:#0f8f72;--c3:#a87a08;--c4:#b23f7c;--c5:#4f7d1e;--c6:#6a4fb0;--c7:#8a8a00;--other:#8b8470;
+  --c0:#1f5fa8;--c1:#d9581e;--c2:#0f8f72;--c3:#a87a08;--c4:#b23f7c;--c5:#4f7d1e;--c6:#6a4fb0;--c7:#8a8a00;--c8:#c2185b;--other:#8b8470;
   --display:Bahnschrift,"DIN Alternate","DIN Condensed","Franklin Gothic Medium","Arial Narrow",sans-serif;
   --text:"Sitka Text",Charter,"Iowan Old Style",Cambria,Georgia,serif;
   --mono:"Cascadia Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
 }
 @media (prefers-color-scheme:dark){:root{
   --paper:#15191b;--sheet:#1b2022;--ink:#ece6d6;--ink2:#b9b3a2;--faint:#948e7c;--rule:#363c3d;--rule2:#262c2e;--mark:#ef6a4c;--zoom:#7fa2ff;--zoomwash:#7fa2ff22;
-  --c0:#4a8bd6;--c1:#d9672f;--c2:#1f9e80;--c3:#b88a14;--c4:#cc5f98;--c5:#6f9a35;--c6:#8f78d0;--c7:#9a9a20;--other:#857f6f;
+  --c0:#4a8bd6;--c1:#d9672f;--c2:#1f9e80;--c3:#b88a14;--c4:#cc5f98;--c5:#6f9a35;--c6:#8f78d0;--c7:#9a9a20;--c8:#e5578c;--other:#857f6f;
 }}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html{-webkit-text-size-adjust:100%}
@@ -119,9 +119,9 @@ const MAX_TEXT = 4e6, MAX_API = 1e7, MAX_PLAIN = 2e7, MAX_ROWS = 60000, MAX_LIST
 // Surfaces in a fixed order with fixed colors: color follows the surface, whatever is on screen.
 const SURFACES = [
   ["thread", "Project threads", 0], ["subagent", "Subagents", 1], ["desktop", "Desktop", 2], ["cli", "CLI", 3],
-  ["headless", "Headless", 4], ["routine", "Routines", 5], ["mobile", "Phone & web", 6], ["cowork", "Cowork", 6], ["duet", "Claude Duet", 7], ["cloud", "Other cloud", 5]];
+  ["headless", "Headless", 4], ["coordinator", "Coordinators", 8], ["routine", "Routines", 5], ["mobile", "Phone & web", 6], ["cowork", "Cowork", 6], ["duet", "Claude Duet", 7], ["cloud", "Other cloud", 5]];
 const SURFACE = new Map(SURFACES.map(([k, label, c]) => [k, { label, color: `var(--c${c})` }]));
-const KINDS = { "Project thread": "thread", "Claude Duet": "duet", Routine: "routine", iPhone: "mobile", Android: "mobile", Web: "mobile", Desktop: "desktop", "Claude Code": "cli" };
+const KINDS = { "Project thread": "thread", "Project coordinator": "coordinator", "Claude Duet": "duet", Routine: "routine", iPhone: "mobile", Android: "mobile", Web: "mobile", Desktop: "desktop", "Claude Code": "cli" };
 // What the week can be sliced by. "surface" counts subagents on their own; "parent" counts them with their session.
 const DIMS = [["surface", "Surface"], ["parent", "Parent surface"], ["project", "Project"], ["repo", "Repo"], ["client", "Driven from"], ["trigger", "Started by"], ["app", "App"], ["where", "Ran on"], ["sched", "Scheduled"], ["model", "Model"], ["effort", "Effort"], ["conf", "Confidence"]];
 // Use the meter shows that no log explains is grouped the same way however the rest is sliced.
@@ -742,7 +742,7 @@ const PR = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([0-9]{1,7})$/;
 function card(r) {
   const s = r.session, g = groupOf(keyOf(r, state.dim));
   const logged = !r.inferred && !r.routine;
-  const surface = r.inferred ? "Inferred" : SURFACE.get(r.parent).label.replace(/s$/, "") + (r.agent ? " · subagent" : "");
+  const surface = r.inferred ? "Inferred" : (r.parent === "coordinator" ? "Project coordinator" : SURFACE.get(r.parent).label.replace(/s$/, "")) + (r.agent ? " · subagent" : "");
   const facts = [surface, logged || r.routine ? modelName(r.model) : "", r.effort ? r.effort + " effort" : "", logged ? `${r.calls} call${r.calls === 1 ? "" : "s"}` : ""].filter(Boolean);
   const meta = [];
   if (r.agent) meta.push(`${r.agent.type || "subagent"} of “${sessionName(s)}”`);
@@ -1057,7 +1057,7 @@ function demo() {
   let seed = 7;
   const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
   const sessions = [["thread", "Sample: redesign the usage page", "sample-dashboard"], ["thread", "Sample: fix a flaky check", "sample-actions"], ["desktop", "Sample: plan the release", "sample-site"], ["cli", "Sample: refactor parser", "sample-cli"], ["headless", "Sample: nightly eval", "sample-evals"]]
-    .map(([surface, title, repo], i) => ({ id: "sample" + i, title, surface, repo, root: i % 2 ? "wsl" : "windows", prs: i ? [] : ["example/sample#1"], project: i < 2 ? ["Sample project A", "Sample project B"][i] : null, scheduled: surface === "headless" }));
+    .map(([surface, title, repo], i) => ({ id: "sample" + i, title, surface, repo, root: i % 2 ? "wsl" : "windows", prs: i ? [] : ["example/sample#1"], project: i < 2 ? ["Sample project A", "Sample project B"][i] : null, scheduled: surface === "headless", entry: ["sdk-cli", "sdk-cli", "claude-desktop", "cli", "sdk-cli"][i] }));
   const rows = [];
   for (let t = now - 9 * 86400; t < now; t += BUCKET) {
     const block = Math.floor(t / (3 * HOUR)), s = block % sessions.length, busy = (block * 7) % 5 < 2;
