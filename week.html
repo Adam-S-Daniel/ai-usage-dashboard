@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Nd/0qnoPaFjMqs1+2EcqX9wSKip2LXvPWRAPXdAEeyM=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ijAkCsqjDJJiaAkl2fZetMGfrKz2/rOUJTvCp/9RcTo=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -363,37 +363,28 @@ function entries(doc) {
 }
 
 // ---------- context fullness ----------
-// A call's prompt (fresh input plus cache writes and reads) is only a fraction once the window is known, and the logs
-// do not say. So the window is inferred: a size the collector was told for the model (longest name prefix wins), else
-// 1M once any call of that work and model has passed 200k, else 200k.
-const WINDOW_SMALL = 200000, WINDOW_LARGE = 1000000, NEAR_FULL = 0.8;
-const peaks = new WeakMap();
-function peakOf(all) {
-  let by = peaks.get(all);
-  if (!by) {
-    by = new Map();
-    for (const e of all) if (e.ctx > 0) { const k = e.lane + "|" + e.model; by.set(k, Math.max(by.get(k) || 0, e.ctx)); }
-    peaks.set(all, by);
+// A call's prompt (fresh input plus cache writes and reads) as a share of the model's window: 1M, except the models
+// named here (longest name prefix wins). A size the collector was given in config.json for a model takes precedence.
+const WINDOW_DEFAULT = 1000000, NEAR_FULL = 0.8;
+const WINDOWS = { "claude-haiku-4-5": 200000 };
+function windowFor(e, told) {
+  for (const table of [told, WINDOWS]) {
+    if (!table) continue;
+    if (Object.hasOwn(table, e.model)) return table[e.model];
+    const near = Object.keys(table).filter((k) => e.model.startsWith(k)).sort((a, b) => b.length - a.length)[0];
+    if (near) return table[near];
   }
-  return by;
-}
-function windowFor(e, all, told) {
-  if (told) {
-    if (Object.hasOwn(told, e.model)) return told[e.model];
-    const near = Object.keys(told).filter((k) => e.model.startsWith(k)).sort((a, b) => b.length - a.length)[0];
-    if (near) return told[near];
-  }
-  return (peakOf(all).get(e.lane + "|" + e.model) || 0) > WINDOW_SMALL ? WINDOW_LARGE : WINDOW_SMALL;
+  return WINDOW_DEFAULT;
 }
 // Per lane in [from, to): the fraction of the window used at the end of each five minutes (the last call's prompt),
 // the largest in that stretch, and how often it fell by half or more (a compaction).
-function fullness(list, all, from, to, told) {
+function fullness(list, from, to, told) {
   const lanes = new Map();
   for (const e of list) {
     if (e.t < from || e.t >= to || !(e.ctx > 0)) continue;
     let l = lanes.get(e.lane);
     if (!l) lanes.set(e.lane, (l = { e, at: new Map(), window: 0 }));
-    const w = windowFor(e, all, told), b = l.at.get(e.t) || { t: e.t, last: 0, peak: 0 };
+    const w = windowFor(e, told), b = l.at.get(e.t) || { t: e.t, last: 0, peak: 0 };
     b.last = Math.max(b.last, e.ctxLast / w); b.peak = Math.max(b.peak, e.ctx / w);
     l.at.set(e.t, b);
     l.window = Math.max(l.window, w);
@@ -1014,7 +1005,7 @@ function zoom(m) {
     for (const [t, v] of l.cells) c += `<rect x="${((t - from) / state.span) * 1000}" y="1" width="${Math.max(2, 1000 / n - 1.5)}" height="16" fill="${groupOf(keyOf(l.e, state.dim)).color}" opacity="${(0.35 + 0.65 * Math.sqrt(v / peak)).toFixed(2)}"/>`;
     return `<svg viewBox="0 0 1000 18" preserveAspectRatio="none" aria-hidden="true">${c}</svg>`;
   };
-  const full = fullness(inSpan, state.all || list, from, to, state.doc?.context_windows);
+  const full = fullness(inSpan, from, to, state.doc?.context_windows);
   // Fullness of the window as a line over the five-minute buckets; the dashed line is where "near full" starts.
   const fill = (f) => {
     if (!f) return "";
@@ -1031,7 +1022,7 @@ function zoom(m) {
   const fullItem = (l, v, extra) => `<button class="ctxrow${v >= NEAR_FULL ? " hot" : ""}" data-lane="${esc(l.e.lane)}" aria-pressed="${state.lane === l.e.lane}"><span class="name">${esc(title(l.e))}</span><span class="num">${share(v)}</span><span class="share"><i style="width:${Math.min(100, v * 100).toFixed(1)}%"></i></span><span class="meta">${v >= NEAR_FULL ? "near full · " : ""}of ${size(l.window)}${l.drops ? ` · compacted ${l.drops}×` : ""}${extra}</span></button>`;
   const fullest = (by, extra) => [...full.values()].sort((a, b) => by(b) - by(a)).slice(0, 5).map((l) => fullItem(l, by(l), extra(l))).join("");
   const contextBlock = full.size ? `<h2>Context fullness <span class="sub">share of the window</span></h2>
-    <p class="sub">Window sizes are inferred, since the logs do not record them: 200k, or 1M once a call in that work has gone past 200k${state.doc?.context_windows && Object.keys(state.doc.context_windows).length ? ", and as set in config.json for the models named there" : ""}. A line that drops by half or more is a compaction.</p>
+    <p class="sub">Share of each model’s context window: 1M, or 200k for claude-haiku-4-5. A line that drops by half or more is a compaction.</p>
     <h3>Fullest at the end of this window</h3><div class="fulls">${fullest((l) => l.now.last, (l) => ` · as of ${esc(fTime(l.now.t))}`)}</div>
     <h3>Peak in this window</h3><div class="fulls">${fullest((l) => l.peak, () => "")}</div>` : "";
   const all = [...lanes.values()], byTotal = (a, b) => b.total - a.total;

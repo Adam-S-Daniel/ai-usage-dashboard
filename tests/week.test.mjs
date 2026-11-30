@@ -680,14 +680,15 @@ const zoomOf = async (d) => {
   return { p, zoom: p.app().slice(p.app().indexOf('id="drill"')) };
 };
 
-test("a session's lane draws its fullness, and the lists flag work past 80% of an inferred 200k window", async () => {
+test("a session's lane draws its fullness, and the lists flag work past 80% of a 1M window", async () => {
   const t = Math.floor((T - 2 * H) / 300) * 300;
-  const { zoom } = await zoomOf(doc({ rows: [ctxRow(t, 90000, 90000), ctxRow(t + 300, 170000, 165000), ctxRow(t + 600, 175000, 170000)] }));
+  const { zoom } = await zoomOf(doc({ rows: [ctxRow(t, 450000, 450000), ctxRow(t + 300, 850000, 825000), ctxRow(t + 600, 875000, 850000)] }));
   assert.match(zoom, /<svg class="fill"/);
   assert.match(zoom, /Context fullness/);
-  assert.match(zoom, /inferred/);
+  assert.doesNotMatch(zoom.slice(zoom.indexOf("Context fullness"), zoom.indexOf("<h2>Work")), /inferred|infers/);
+  assert.match(zoom, /1M, or 200k for claude-haiku-4-5/);
   assert.match(zoom, /class="ctxrow hot"/);
-  assert.match(zoom, /near full · of 200k/);
+  assert.match(zoom, /near full · of 1M/);
   assert.match(zoom, /Fullest at the end of this window/);
   assert.match(zoom, /Peak in this window/);
   assert.match(zoom, /<span class="num">85%<\/span>/);
@@ -695,13 +696,24 @@ test("a session's lane draws its fullness, and the lists flag work past 80% of a
   assert.doesNotMatch(zoom, /compacted/);
 });
 
-test("a call past 200k makes that session's window 1M, and a drop by half is called a compaction", async () => {
+test("a drop by half is called a compaction, and a call past 200k is not a full window", async () => {
   const t = Math.floor((T - 2 * H) / 300) * 300;
   const { zoom } = await zoomOf(doc({ rows: [ctxRow(t, 400000, 400000), ctxRow(t + 300, 600000, 600000), ctxRow(t + 600, 800000, 30000)] }));
   assert.match(zoom, /of 1M · compacted 1×/);
   assert.match(zoom, /<span class="num">80%<\/span>/);
   assert.match(zoom, /<span class="num">3\.0%<\/span>/);
-  assert.doesNotMatch(zoom, /of 200k/);
+  const small = await zoomOf(doc({ rows: [ctxRow(t, 250000, 250000)] }));
+  assert.match(small.zoom, /<span class="num">25%<\/span>/);
+  assert.doesNotMatch(small.zoom, /of 200k/);
+});
+
+test("claude-haiku-4-5 has a 200k window, whatever its dated name, and every other model 1M", async () => {
+  const t = Math.floor((T - 2 * H) / 300) * 300;
+  const { zoom } = await zoomOf(doc({ models: ["claude-haiku-4-5-20251001"], rows: [ctxRow(t, 100000, 100000)] }));
+  assert.match(zoom, /<span class="num">50%<\/span>/);
+  assert.match(zoom, /of 200k/);
+  const { p } = await zoomOf(doc({ models: ["claude-haiku-5-5"], rows: [ctxRow(t, 100000, 100000)] }));
+  assert.deepEqual(plain(p.run("[windowFor({ model: 'claude-haiku-4-5' }), windowFor({ model: 'claude-haiku-5-5' }), windowFor({ model: 'claude-opus-4-8' }), windowFor({ model: 'claude-haiku-4-5-20251001' }, { 'claude-haiku-4-5': 300000 })]")), [200000, 1000000, 1000000, 300000]);
 });
 
 test("a model named in contextWindows takes that size, the longest name prefix first", async () => {
