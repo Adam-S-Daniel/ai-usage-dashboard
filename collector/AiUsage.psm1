@@ -437,14 +437,44 @@ function Read-AdminKey {
 
 function Read-TextIfExists([string]$Path) { if (Test-Path -LiteralPath $Path) { Get-Content -Raw -LiteralPath $Path } }
 
-function Get-ClaudeCredentialCandidates {
-    $list = @(Read-TextIfExists (Join-Path $HOME '.claude/.credentials.json'))
+function Get-WslClaudeCredential {
     if ($IsWindows -and (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
         # Only read from WSL when it is already running, so this never boots it.
         $running = ((wsl.exe --list --running --quiet 2>$null) -join '') -replace "`0", ''
-        if ($running.Trim()) { $list += ((wsl.exe -e sh -c 'cat ~/.claude/.credentials.json 2>/dev/null') -join "`n") }
+        if ($running.Trim()) { (wsl.exe -e sh -c 'cat ~/.claude/.credentials.json 2>/dev/null') -join "`n" }
     }
-    $list
+}
+
+function Get-ClaudeCredentialCandidates {
+    @(Read-TextIfExists (Join-Path $HOME '.claude/.credentials.json'))
+    Get-WslClaudeCredential
+}
+
+# Claude Code renews its own login on the first request after the token expires. With config.json "claudeRenew": true,
+# one small request through Claude Code in WSL does that, so the page does not wait for someone to open it. The
+# collector itself still never uses the refresh token or writes the login file.
+$script:ClaudeRenewCommand = 'cd ~ && timeout 45 claude -p "reply ok" --model haiku --max-turns 1 --tools "" --strict-mcp-config --no-session-persistence < /dev/null'
+
+function Update-ClaudeLogin {
+    param([string]$ConfigDir, $Config, [datetimeoffset]$Now,
+        [scriptblock]$ReadWsl = { Get-WslClaudeCredential },
+        [scriptblock]$ReadAll = { Get-ClaudeCredentialCandidates },
+        [scriptblock]$Renew = { wsl.exe -e bash -lc $script:ClaudeRenewCommand *> $null; $LASTEXITCODE })
+    if ((Get-Prop $Config 'claudeRenew') -ne $true) { return }
+    # Only the WSL login can be renewed here, and only while WSL is already running.
+    if (-not (Select-ClaudeCredential -JsonCandidates @(& $ReadWsl))) { return }
+    $best = Select-ClaudeCredential -JsonCandidates @(& $ReadAll)
+    if (-not $best -or [long]$best.expiresAt -ge $Now.ToUnixTimeMilliseconds()) { return }
+    # At most one try an hour, so a revoked login is not retried on every run.
+    $stamp = Join-Path $ConfigDir 'claude-renew.txt'
+    $last = [long]0
+    if (Test-Path -LiteralPath $stamp) { $null = [long]::TryParse(([string](Get-Content -Raw -LiteralPath $stamp)).Trim(), [ref]$last) }
+    $seconds = $Now.ToUnixTimeSeconds()
+    if ($seconds - $last -lt 3600) { return }
+    Set-Content -LiteralPath $stamp -Value $seconds
+    $code = & $Renew
+    # The output is discarded: only the exit code is logged.
+    if ($code -ne 0) { "$(ConvertTo-IsoUtc $Now) claude login renewal failed (exit $code)" | Add-Content (Join-Path $ConfigDir 'error.log') }
 }
 
 # A read-only GET with the login, for the timeline's cloud sessions. Returns $null when there is no usable login:
@@ -617,6 +647,9 @@ function Invoke-AiUsageCollect {
     $prev = if (Test-Path $statePath) { try { (Get-Content -Raw $statePath | ConvertFrom-Json).sources } catch { $null } }
     $now = [datetimeoffset]::UtcNow
     $days = Get-CollectDays $config
+    # Optional (config.json "claudeRenew"), before the Claude reading so this run already has the new login.
+    try { Update-ClaudeLogin -ConfigDir $ConfigDir -Config $config -Now $now }
+    catch { "$(ConvertTo-IsoUtc $now) claude login renewal failed ($($_.Exception.GetType().Name))" | Add-Content (Join-Path $ConfigDir 'error.log') }
     $fetchers = [ordered]@{
         claude   = { Set-ClaudePace (Get-ClaudeSource $now) (Get-ClaudePaceFrom $config $now) }
         codex    = { Get-CodexSource $now }
@@ -756,4 +789,4 @@ function Invoke-MeterHistory {
     else { "$(ConvertTo-IsoUtc $Now) meter history: push failed; $($pending.Count) row(s) kept for the next try" | Add-Content (Join-Path $ConfigDir 'error.log') }
 }
 
-Export-ModuleMember -Function ConvertTo-*, ConvertFrom-Base64Url, New-UsageKey, Protect-UsageJson, Unprotect-UsageJson, Get-WindowLabel, New-Wif*, Select-PlatformAuth, Get-WifKey, Merge-Source, Get-ErrorText, New-PublishPayload, Get-CollectDays, Get-ClaudePaceFrom, Set-ClaudePace, Select-ClaudeCredential, Get-CodexCredential, Save-AdminKey, Read-AdminKey, Invoke-AiUsageCollect, Get-LoopSource, Push-MeterRows, Invoke-MeterHistory
+Export-ModuleMember -Function ConvertTo-*, ConvertFrom-Base64Url, New-UsageKey, Protect-UsageJson, Unprotect-UsageJson, Get-WindowLabel, New-Wif*, Select-PlatformAuth, Get-WifKey, Merge-Source, Get-ErrorText, New-PublishPayload, Get-CollectDays, Get-ClaudePaceFrom, Set-ClaudePace, Select-ClaudeCredential, Get-CodexCredential, Save-AdminKey, Read-AdminKey, Invoke-AiUsageCollect, Get-LoopSource, Push-MeterRows, Invoke-MeterHistory, Update-ClaudeLogin
