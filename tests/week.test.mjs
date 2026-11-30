@@ -821,3 +821,16 @@ test("a span that crosses midnight says the day at both ends", async () => {
   assert.match(range("2026-10-03T18:00:00Z", "2026-10-04T18:00:00Z"), /^Sat, Oct 3, 2:00\sPM to Sun, Oct 4, 2:00\sPM$/);
   assert.match(range("2026-10-04T14:00:00Z", "2026-10-04T17:00:00Z"), /^10:00\sAM to 1:00\sPM$/);
 });
+
+test("a stack's blocks add up to its total on the model's scale, however many tiny parts it has", async () => {
+  const p = await boot({ file: seal(mixed()) });
+  const place = (values) => plain(p.run("stackBlocks(input, 50, 4.6)", values));
+  const top = (blocks) => blocks.at(-1)[0] + blocks.at(-1)[1];
+  const values = [22, 15, 3.75, 0.2, 0.01, 0.01, 0.01, 0.02], blocks = place(values);
+  assert.ok(Math.abs(top(blocks) - (41 / 50) * 4.6) < 1e-9);
+  blocks.forEach(([, h], i) => assert.ok(Math.abs(h - (values[i] / 50) * 4.6) < 1e-9));
+  // Only a whole stack too low to see is raised, and its parts keep their shares.
+  const low = place([0.003, 0.001]);
+  assert.ok(Math.abs(top(low) - 0.03) < 1e-9 && Math.abs(low[0][1] - 3 * low[1][1]) < 1e-9);
+  assert.deepEqual(place([0, 0]), [[0, 0], [0, 0]]);
+});

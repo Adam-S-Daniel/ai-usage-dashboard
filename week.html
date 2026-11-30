@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-riRPH5d6+OvvNjxOLFcQrQeWrObTkiAjwrekwfQ7shw=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-f1W9oU0Rx3YT6Fah3W4a9RKfR3Y5QBj0NtveTs4XEJc=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -939,7 +939,7 @@ function cubeView(m) {
     : '<button class="fs" data-full="1" aria-label="Full screen"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6M21 9V3h-6M3 15v6h6M21 15v6h-6"/></svg></button>';
   return `<div class="cubebox${state.full ? " full" : ""}">${state.full ? filterBar() : ""}<div class="plot model"><div id="cube" tabindex="0" role="img" aria-label="${esc(names.join(" by "))}, as stacked blocks. The table below has each stack’s total."></div>${fs}<div class="pickout" aria-live="polite">${pickout(cb)}</div></div>
     <div class="legend" role="group" aria-label="${esc(names[2])}: lift one out">${cb.layers.map((l) => `<button data-layer="${esc(l.key)}" aria-pressed="${state.layer === l.key}" class="${state.layer != null && state.layer !== l.key ? "off" : ""}">${sw(l)}${esc(l.label)} · ${pts(l.total)}%</button>`).join("")}</div>
-    <p class="sub">Height is % of the week’s meter. Each stack is a cell of the table below${cb.cut ? `; the largest ${cb.rows.length} by ${cb.cols.length} are built` : ""}.</p></div>`;
+    <p class="sub">Height is % of the week’s meter; the lines on each stack are at the scale’s levels. Each stack is a cell of the table below${cb.cut ? `; the largest ${cb.rows.length} by ${cb.cols.length} are built` : ""}.</p></div>`;
 }
 
 // The week's meter use by the current slice against a second one. Tapping a number filters by both. A third slice
@@ -1199,13 +1199,23 @@ function draw() {
 
 // ---------- the model ----------
 
+// Where each part of a stack stands, as [bottom, height] in the model's units. The parts add up to the stack's total
+// on the scale. Only a whole stack too low to see is raised, never each of its parts, which would pile up.
+const LOW = 0.03;
+function stackBlocks(values, max, hmax) {
+  const total = values.reduce((a, v) => a + v, 0), unit = total > 0 ? Math.max(LOW, (total / max) * hmax) / total : 0;
+  let y = 0;
+  return values.map((v) => { const at = [y, v * unit]; y += v * unit; return at; });
+}
+
 // three.js is the page's only outside code: two files kept in this repository under vendor/, fetched the first time
 // a third slice is chosen and never before. The content security policy allows this page's own origin for that.
 const THREE_URL = "./vendor/three.module.js";
 const cube3d = (() => {
   let T = null, loading = null, failed = null, gl = null, built = null, raf = 0, drag = null, spin = 0, swing = null;
   const view = { az: -0.62, el: 0.6 };
-  const FOOT = 0.64, RISE = 700, LETTER = 0.56;
+  // The scale is read in STEPS equal levels, marked on the ruler and as a LINE-thick band around every stack.
+  const FOOT = 0.64, RISE = 700, LETTER = 0.56, STEPS = 5, LINE = 0.034;
   const calm = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const inked = (v) => { const m = /^var\((--[\w-]+)\)$/.exec(v); return m ? css(m[1]) : v; };
@@ -1291,13 +1301,13 @@ const cube3d = (() => {
       return [l.key, { on: lambert(c), off: lambert(c.clone().lerp(sheet, 0.74)) }];
     }));
     const was = new Map(old ? old.blocks.map((k) => [k.id, k]) : []), blocks = [];
-    for (const t of model.towers) for (const p of t.parts) {
+    for (const t of model.towers) for (const [i, p] of t.parts.entries()) {
       const mesh = new T.Mesh(box, mats.get(p.k).on), id = [model.rows[t.r].key, model.cols[t.c].key, p.k].join("\u0000"), before = was.get(id);
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.add(new T.LineSegments(edges, line));
       mesh.position.set(t.c - (nc - 1) / 2, 0, t.r - (nr - 1) / 2);
       mesh.userData = { r: t.r, c: t.c, k: p.k };
-      blocks.push({ id, mesh, t, k: p.k, v: p.v, y: before ? before.y : 0, h: before ? before.h : 0, from: null, to: null, t0: 0 });
+      blocks.push({ id, mesh, t, i, k: p.k, v: p.v, y: before ? before.y : 0, h: before ? before.h : 0, from: null, to: null, t0: 0 });
       root.add(mesh);
     }
 
@@ -1330,20 +1340,39 @@ const cube3d = (() => {
     ring.rotation.x = -Math.PI / 2; ring.visible = false;
     root.add(pole, ring);
 
+    // One scale at a corner cannot be read across a tilted model, so its levels are drawn on the stacks too: a
+    // stack is read by counting its bands. The ruler's own ticks move with it.
+    const levels = Array.from({ length: STEPS }, (_, i) => ((i + 1) / STEPS) * hmax);
+    const band = keep(new T.MeshBasicMaterial({ color: sheet }));
+    const bands = model.towers.flatMap((t) => levels.map((y) => {
+      const mesh = new T.Mesh(box, band);
+      mesh.scale.set(FOOT + 0.014, LINE, FOOT + 0.014); mesh.position.set(t.c - (nc - 1) / 2, y, t.r - (nr - 1) / 2);
+      mesh.visible = false;
+      root.add(mesh);
+      return { mesh, t, y };
+    }));
+    const ticks = levels.map((y) => {
+      const mesh = new T.Mesh(box, pole.material);
+      mesh.scale.set(0.2, LINE, 0.2); mesh.position.set(pole.position.x, y, pole.position.z);
+      root.add(mesh);
+      return mesh;
+    });
+
     const R = Math.hypot(nc / 2 + 3, nr / 2 + 3);
     sky.groundColor.copy(sheet);
     sun.position.set(-R * 0.75, R * 1.5 + hmax, R * 0.95);
     Object.assign(sun.shadow.camera, { left: -R, right: R, top: R, bottom: -R, near: 0.5, far: 6 * R + hmax });
     sun.shadow.camera.updateProjectionMatrix();
     world.add(root);
-    built = { sig, model, root, trash, blocks, mats, labels, ring, pole, marks: [], nr, nc, hmax, bounds, max: 0, fresh: !old, ink2 };
+    built = { sig, model, root, trash, blocks, mats, labels, ring, pole, marks: [], nr, nc, hmax, bands, ticks, bounds, max: 0, fresh: !old, ink2 };
   }
 
-  // The ruler's figures: half and all of the tallest stack the scale holds.
+  // The ruler's figures, one at every level of the scale.
   function ruler() {
     const b = built;
     for (const s of b.marks) { b.root.remove(s); s.material.map.dispose(); s.material.dispose(); }
-    b.marks = [0.5, 1].map((f) => {
+    b.marks = Array.from({ length: STEPS }, (_, i) => {
+      const f = (i + 1) / STEPS;
       const { map, ratio } = words(pts(b.max * f) + "%", b.ink2), s = new T.Sprite(new T.SpriteMaterial({ map, transparent: true, depthTest: false }));
       s.scale.set(LETTER * ratio, LETTER, 1); s.center.set(1.2, 0.5); s.position.set(b.pole.position.x, f * b.hmax, b.pole.position.z);
       b.root.add(s);
@@ -1356,10 +1385,10 @@ const cube3d = (() => {
   function aim() {
     const b = built, only = state.layer, now = performance.now(), quick = calm();
     const tall = (t) => (only == null ? t.total : (t.parts.find((p) => p.k === only) || { v: 0 }).v);
-    const max = niceMax(Math.max(1e-9, ...b.model.towers.map(tall))), base = new Map();
+    const max = niceMax(Math.max(1e-9, ...b.model.towers.map(tall)));
+    const places = new Map(b.model.towers.map((t) => [t, stackBlocks(t.parts.map((p) => (only == null || p.k === only ? p.v : 0)), max, b.hmax)]));
     for (const k of b.blocks) {
-      const shown = only == null || k.k === only, y = base.get(k.t) || 0, h = shown ? Math.max(0.03, (k.v / max) * b.hmax) : 0;
-      base.set(k.t, y + h);
+      const [y, h] = places.get(k.t)[k.i];
       if (k.to && k.to.y === y && k.to.h === h) continue;
       k.to = { y, h };
       if (quick) { k.y = y; k.h = h; k.from = null; continue; }
@@ -1392,6 +1421,10 @@ const cube3d = (() => {
       k.mesh.visible = k.h > 0.001;
       k.mesh.scale.set(FOOT, Math.max(k.h, 0.001), FOOT); k.mesh.position.y = k.y + k.h / 2;
     }
+    // A stack shows the bands it has passed, as high as it stands now.
+    const tops = new Map();
+    for (const k of built.blocks) if (k.mesh.visible) tops.set(k.t, Math.max(tops.get(k.t) || 0, k.y + k.h));
+    for (const l of built.bands) l.mesh.visible = l.y < (tops.get(l.t) || 0) - LINE;
     if (swing) {
       const p = Math.min(1, (now - swing.t0) / 1300);
       view.az = swing.from + (swing.to - swing.from) * (1 - (1 - p) ** 3);
@@ -1407,7 +1440,7 @@ const cube3d = (() => {
     for (const l of b.labels) { l.g.visible = l.side(az); l.g.rotation.y = l.angle + (Math.cos(l.angle + az) < 0 ? Math.PI : 0); }
     // The ruler stands at the far corner, where no names are.
     const px = (Math.sin(az) < 0 ? -1 : 1) * (b.nc / 2 + 0.35), pz = (Math.cos(az) > 0 ? -1 : 1) * (b.nr / 2 + 0.35);
-    for (const o of [b.pole, ...b.marks]) { o.position.x = px; o.position.z = pz; }
+    for (const o of [b.pole, ...b.ticks, ...b.marks]) { o.position.x = px; o.position.z = pz; }
     const se = Math.sin(view.el), ce = Math.cos(view.el), sa = Math.sin(az), ca = Math.cos(az);
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const [x, y, z, side] of b.bounds) {
