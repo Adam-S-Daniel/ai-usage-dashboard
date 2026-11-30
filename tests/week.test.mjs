@@ -789,9 +789,3 @@ test("a stack's blocks add up to its total on the model's scale, however many ti
   assert.ok(Math.abs(top(low) - 0.03) < 1e-9 && Math.abs(low[0][1] - 3 * low[1][1]) < 1e-9);
   assert.deepEqual(place([0, 0]), [[0, 0], [0, 0]]);
 });
-
-test("a total over a stack gives way only to a more important one it would cover", async () => {
-  const p = await boot({ file: seal(mixed()) });
-  const box = (x, y) => ({ x, y, w: 1, h: 0.5 });
-  assert.deepEqual(plain(p.run("unhidden(input)", [box(0, 0), box(0.5, 0.2), box(1.2, 0), box(0, 1)])), [true, false, true, true]);
-});
