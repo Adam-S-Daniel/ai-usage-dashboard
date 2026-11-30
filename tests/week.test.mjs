@@ -741,6 +741,24 @@ test("a session's lane draws its fullness, and the lists flag work past 80% of a
   assert.doesNotMatch(zoom, /compacted/);
 });
 
+test("a lane's context chart explains itself: a key, a scale from 0 to the window, gridlines and a reading", async () => {
+  const t = Math.floor((T - 2 * H) / 300) * 300;
+  const { p, zoom } = await zoomOf(doc({ rows: [ctxRow(t, 450000, 450000), ctxRow(t + 300, 850000, 825000), ctxRow(t + 600, 875000, 850000)] }));
+  assert.match(zoom, /<p class="key">.*use per five minutes.*context fullness.*80% full/);
+  assert.match(zoom, /<span class="scale" data-top="1M" aria-hidden="true"><b>1M<\/b><b>0<\/b><\/span>/);
+  const chart = zoom.match(/<svg class="fill"[\s\S]*?<\/svg>/)[0];
+  // Full and half across, a floor at empty, the shaded area, and one upright line per clock tick of the bar chart.
+  assert.equal(chart.match(/class="grid"/g).length, 2 + zoom.match(/text-anchor="middle"/g).length);
+  assert.match(chart, /y1="22" y2="22" class="floor"/);
+  assert.match(chart, /<path d="M[^"]+ 22L[^"]+ 22Z" class="area"\/>/);
+  assert.match(zoom, /title="Context 85% of 1M at [\d:]+ [AP]M, peak 88%"/);
+  // The reading nearest a moment, and none where the lane was quiet.
+  assert.deepEqual(plain(p.run("const f = [...state.ctx.values()][0]; [ctxAt(f, input + 400).last, ctxAt(f, input + 760).last, ctxAt(f, input + 2 * HOUR)]", t)), [0.825, 0.85, null]);
+  // The details of a picked lane say where its context stands.
+  p.run("state.lane = [...state.ctx.keys()][0]; render()");
+  assert.match(p.app(), /class="sheet"[\s\S]*Context 85% of 1M at [\d:]+ [AP]M · peak 88%<\/p>/);
+});
+
 test("a drop by half is called a compaction, and a call past 200k is not a full window", async () => {
   const t = Math.floor((T - 2 * H) / 300) * 300;
   const { zoom } = await zoomOf(doc({ rows: [ctxRow(t, 400000, 400000), ctxRow(t + 300, 600000, 600000), ctxRow(t + 600, 800000, 30000)] }));
@@ -774,7 +792,7 @@ test("a model named in contextWindows takes that size, the longest name prefix f
 
 test("a timeline from before context sizes were collected draws no fullness, and bad sizes are refused", async () => {
   const { zoom } = await zoomOf(doc());
-  assert.doesNotMatch(zoom, /Context fullness|class="fill"/);
+  assert.doesNotMatch(zoom, /Context fullness|class="fill"|class="key"|class="scale"/);
   for (const bad of [{ rows: [[...ctxRow(T - 7200, 1, 1).slice(0, 17), "big", 1]] }, { context_windows: { "claude-opus-5-5": "big" } }, { context_windows: [1] }]) {
     const p = await boot({ file: seal(doc(bad)) });
     assert.match(p.app(), /malformed/);
