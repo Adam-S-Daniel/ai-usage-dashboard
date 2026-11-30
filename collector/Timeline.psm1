@@ -127,7 +127,7 @@ function Format-TaskLine([string]$Raw) {
     $line = $line -replace '`', '' -replace '\*\*', '' -replace '(?<!\w)[_*](?=\S)(.+?)(?<=\S)[_*](?!\w)', '$1' -replace 'https://github\.com/[^/\s]+/', ''
     $line = $line.Trim()
     # A line that only introduces the task says nothing about it.
-    if (-not $line -or $line -match '^(The note below|This is a |Hi\b|Hello\b|You (are|continue|will)\b|(Start|Begin) (every|each|the) (PR|pull request)\b|then (a )?(#+ )?TL;?DRb|TL;?DR$)|:$') { return $null }
+    if (-not $line -or $line -match '^(The note below|This is a |Hi\b|Hello\b|You (are|continue|will)\b|(Start|Begin) (every|each|the) (PR|pull request)\b|then (a )?(#+ )?TL;?DR\b|TL;?DR$)|:$') { return $null }
     if ($line.Length -gt 90) {
         # At a word's end, unless that would throw away most of the line.
         $space = $line.LastIndexOf(' ', 89)
