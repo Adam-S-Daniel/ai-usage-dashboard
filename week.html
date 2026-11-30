@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-eaXK+j4j6YjOmo03NvFgIiVGGdHOVPxRTTlP5mFGYlw=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-RmpUSfrdTOxtBuYLfmaXdMsNMwhmc28AwAEnQnxrUtE=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -931,7 +931,7 @@ function cubeView(m) {
     : '<button class="fs" data-full="1" aria-label="Full screen"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6M21 9V3h-6M3 15v6h6M21 15v6h-6"/></svg></button>';
   return `<div class="cubebox${state.full ? " full" : ""}">${state.full ? filterBar() : ""}<div class="plot model"><div id="cube" tabindex="0" role="img" aria-label="${esc(names.join(" by "))}, as stacked blocks. The table below has each stack’s total."></div>${fs}<div class="pickout" aria-live="polite">${pickout(cb)}</div></div>
     <div class="legend" role="group" aria-label="${esc(names[2])}: lift one out">${cb.layers.map((l) => `<button data-layer="${esc(l.key)}" aria-pressed="${state.layer === l.key}" class="${state.layer != null && state.layer !== l.key ? "off" : ""}">${sw(l)}${esc(l.label)} · ${pts(l.total)}%</button>`).join("")}</div>
-    <p class="sub">Height is % of the week’s meter. Each stack is a cell of the table below${cb.cut ? `; the largest ${cb.rows.length} by ${cb.cols.length} are built` : ""}.</p></div>`;
+    <p class="sub">Height is % of the week’s meter. Each stack is a cell of the table below, with its total over it where there is room${cb.cut ? `; the largest ${cb.rows.length} by ${cb.cols.length} are built` : ""}.</p></div>`;
 }
 
 // The week's meter use by the current slice against a second one. Tapping a number filters by both. A third slice
@@ -1179,13 +1179,33 @@ function draw() {
 
 // ---------- the model ----------
 
+// Where each part of a stack stands, as [bottom, height] in the model's units. The parts add up to the stack's total
+// on the scale. Only a whole stack too low to see is raised, never each of its parts, which would pile up.
+const LOW = 0.03;
+function stackBlocks(values, max, hmax) {
+  const total = values.reduce((a, v) => a + v, 0), unit = total > 0 ? Math.max(LOW, (total / max) * hmax) / total : 0;
+  let y = 0;
+  return values.map((v) => { const at = [y, v * unit]; y += v * unit; return at; });
+}
+// Which labels fit: boxes {x, y, w, h} around their middles on the screen, most important first. One that would
+// cover an earlier label is left out.
+function unhidden(boxes) {
+  const kept = [];
+  return boxes.map((b) => {
+    const free = !kept.some((o) => Math.abs(o.x - b.x) < (o.w + b.w) / 2 && Math.abs(o.y - b.y) < (o.h + b.h) / 2);
+    if (free) kept.push(b);
+    return free;
+  });
+}
+
 // three.js is the page's only outside code: two files kept in this repository under vendor/, fetched the first time
 // a third slice is chosen and never before. The content security policy allows this page's own origin for that.
 const THREE_URL = "./vendor/three.module.js";
 const cube3d = (() => {
   let T = null, loading = null, failed = null, gl = null, built = null, raf = 0, drag = null, spin = 0, swing = null;
   const view = { az: -0.62, el: 0.6 };
-  const FOOT = 0.64, RISE = 700, LETTER = 0.56;
+  // LIFT clears the far corner of a stack's top face.
+  const FOOT = 0.64, RISE = 700, LETTER = 0.56, LIFT = 0.3;
   const calm = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const inked = (v) => { const m = /^var\((--[\w-]+)\)$/.exec(v); return m ? css(m[1]) : v; };
@@ -1197,15 +1217,17 @@ const cube3d = (() => {
       .then(() => { if (state.doc) render(); });
   }
 
-  // Words drawn in the page's own display face, to lie on the table or stand by the ruler.
-  function words(str, color) {
+  // Words drawn in the page's own display face, to lie on the table or stand over a stack.
+  function words(str, color, halo) {
     const c = document.createElement("canvas"), g = c.getContext("2d"), px = 44;
     const set = () => { g.font = `700 ${px}px ${css("--display")}`; if ("letterSpacing" in g) g.letterSpacing = "2px"; };
     set();
     // A tight box: the letters fill most of the label's height, so they read at phone size.
     c.width = Math.ceil(g.measureText(str).width) + 10; c.height = Math.ceil(px * 1.15);
     set();
-    g.fillStyle = color; g.textBaseline = "middle"; g.fillText(str, 5, c.height / 2 + 2);
+    g.textBaseline = "middle";
+    if (halo) { g.strokeStyle = halo; g.lineWidth = 8; g.lineJoin = "round"; g.strokeText(str, 5, c.height / 2 + 2); }
+    g.fillStyle = color; g.fillText(str, 5, c.height / 2 + 2);
     const map = new T.CanvasTexture(c);
     map.colorSpace = T.SRGBColorSpace; map.anisotropy = 8;
     return { map, ratio: c.width / c.height };
@@ -1244,13 +1266,13 @@ const cube3d = (() => {
     if (typeof matchMedia === "function") matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (state.doc) render(); });
   }
 
-  // The plinth and its grid, a block for every part of every stack, the names along two edges, and a ruler.
+  // The plinth and its grid, a block for every part of every stack, and the names along two edges.
   function build(model, sig) {
     const old = built, { world, sun, sky } = gl;
-    if (old) { world.remove(old.root); for (const x of old.trash) x.dispose(); }
+    if (old) { world.remove(old.root); for (const x of old.trash) x.dispose(); old.totals.forEach(drop); }
     const trash = [], keep = (x) => (trash.push(x), x);
     const nr = model.rows.length, nc = model.cols.length, hmax = Math.max(2.4, Math.min(4.6, 0.62 * Math.max(nr, nc)));
-    const ink = css("--ink"), ink2 = css("--ink2"), sheet = new T.Color(css("--sheet")), root = new T.Group();
+    const ink = css("--ink"), sheet = new T.Color(css("--sheet")), root = new T.Group();
     const lambert = (color) => keep(new T.MeshLambertMaterial({ color }));
     const box = keep(new T.BoxGeometry(1, 1, 1)), edges = keep(new T.EdgesGeometry(box));
     const line = keep(new T.LineBasicMaterial({ color: ink, transparent: true, opacity: 0.45 }));
@@ -1271,22 +1293,22 @@ const cube3d = (() => {
       return [l.key, { on: lambert(c), off: lambert(c.clone().lerp(sheet, 0.74)) }];
     }));
     const was = new Map(old ? old.blocks.map((k) => [k.id, k]) : []), blocks = [];
-    for (const t of model.towers) for (const p of t.parts) {
+    for (const t of model.towers) for (const [i, p] of t.parts.entries()) {
       const mesh = new T.Mesh(box, mats.get(p.k).on), id = [model.rows[t.r].key, model.cols[t.c].key, p.k].join("\u0000"), before = was.get(id);
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.add(new T.LineSegments(edges, line));
       mesh.position.set(t.c - (nc - 1) / 2, 0, t.r - (nr - 1) / 2);
       mesh.userData = { r: t.r, c: t.c, k: p.k };
-      blocks.push({ id, mesh, t, k: p.k, v: p.v, y: before ? before.y : 0, h: before ? before.h : 0, from: null, to: null, t0: 0 });
+      blocks.push({ id, mesh, t, i, k: p.k, v: p.v, y: before ? before.y : 0, h: before ? before.h : 0, from: null, to: null, t0: 0 });
       root.add(mesh);
     }
 
     // Names lie flat beside the plinth and run outward from it. Each edge has its twin on the far side; the pair
     // nearer the eye is shown, turned to read left to right.
-    // The outline that must stay in view: the plinth, the top of the tallest stack, and the far ends of the names shown.
+    // The outline that must stay in view: the plinth, the tallest stack with its total, and the far ends of the names shown.
     // A phone's names are cut shorter, so the model can be drawn larger; the readout and the table carry them whole.
     const labels = [], bounds = [], cut = phone() ? 15 : 18;
-    for (const a of [-1, 1]) for (const c of [-1, 1]) bounds.push([a * (nc / 2 + 0.5), -0.14, c * (nr / 2 + 0.5), null], [a * (nc / 2 + 0.5), hmax + 0.35, c * (nr / 2 + 0.5), null]);
+    for (const a of [-1, 1]) for (const c of [-1, 1]) bounds.push([a * (nc / 2 + 0.5), -0.14, c * (nr / 2 + 0.5), null], [a * (nc / 2 + 0.5), hmax + 0.9, c * (nr / 2 + 0.5), null]);
     const flat = (str, x, z, angle, side) => {
       const { map, ratio } = words(short(str, cut).toUpperCase(), ink), len = LETTER * ratio, g = new T.Group();
       bounds.push([x + Math.cos(angle) * (len + 0.1), -0.14, z - Math.sin(angle) * (len + 0.1), side]);
@@ -1304,11 +1326,9 @@ const cube3d = (() => {
       flat(r.label, -nc / 2 - 0.6, j - (nr - 1) / 2, Math.PI, (az) => Math.sin(az) >= 0);
     });
 
-    const pole = new T.Mesh(box, keep(new T.MeshBasicMaterial({ color: ink2 })));
-    pole.scale.set(0.03, hmax, 0.03); pole.position.set(-nc / 2 - 0.35, hmax / 2, -nr / 2 - 0.35);
     const ring = new T.Mesh(keep(new T.PlaneGeometry(FOOT + 0.24, FOOT + 0.24)), keep(new T.MeshBasicMaterial({ color: css("--mark") })));
     ring.rotation.x = -Math.PI / 2; ring.visible = false;
-    root.add(pole, ring);
+    root.add(ring);
 
     const R = Math.hypot(nc / 2 + 3, nr / 2 + 3);
     sky.groundColor.copy(sheet);
@@ -1316,19 +1336,28 @@ const cube3d = (() => {
     Object.assign(sun.shadow.camera, { left: -R, right: R, top: R, bottom: -R, near: 0.5, far: 6 * R + hmax });
     sun.shadow.camera.updateProjectionMatrix();
     world.add(root);
-    built = { sig, model, root, trash, blocks, mats, labels, ring, pole, marks: [], nr, nc, hmax, bounds, max: 0, fresh: !old, ink2 };
+    const totals = model.towers.map((t) => ({ t, text: "", sprite: null, ratio: 0, v: 0 }));
+    built = { sig, model, root, trash, blocks, mats, labels, ring, totals, nr, nc, hmax, bounds, fresh: !old };
   }
 
-  // The ruler's figures: half and all of the tallest stack the scale holds.
-  function ruler() {
-    const b = built;
-    for (const s of b.marks) { b.root.remove(s); s.material.map.dispose(); s.material.dispose(); }
-    b.marks = [0.5, 1].map((f) => {
-      const { map, ratio } = words(pts(b.max * f) + "%", b.ink2), s = new T.Sprite(new T.SpriteMaterial({ map, transparent: true, depthTest: false }));
-      s.scale.set(LETTER * ratio, LETTER, 1); s.center.set(1.2, 0.5); s.position.set(b.pole.position.x, f * b.hmax, b.pole.position.z);
-      b.root.add(s);
-      return s;
-    });
+  function drop(f) {
+    if (!f.sprite) return;
+    f.sprite.removeFromParent(); f.sprite.material.map.dispose(); f.sprite.material.dispose(); f.sprite = null;
+  }
+
+  // Each stack's total, the table's own figure, written over it. One scale mark at a corner cannot be read across a
+  // tilted model: a stack nearer the eye is drawn lower, and its top face makes it look taller than it is.
+  function figure(f, v) {
+    const text = v > 0 ? pts(v) + "%" : "";
+    f.v = v;
+    if (text === f.text) return;
+    drop(f); f.text = text;
+    if (!text) return;
+    const { map, ratio } = words(text, css("--ink"), css("--sheet"));
+    f.ratio = ratio;
+    f.sprite = new T.Sprite(new T.SpriteMaterial({ map, transparent: true, depthTest: false }));
+    f.sprite.scale.set(LETTER * ratio, LETTER, 1); f.sprite.center.set(0.5, -LIFT / LETTER);
+    built.root.add(f.sprite);
   }
 
   // Where every block should be: stacked in its slice's order, or the one lifted-out group alone on the plinth,
@@ -1336,10 +1365,10 @@ const cube3d = (() => {
   function aim() {
     const b = built, only = state.layer, now = performance.now(), quick = calm();
     const tall = (t) => (only == null ? t.total : (t.parts.find((p) => p.k === only) || { v: 0 }).v);
-    const max = niceMax(Math.max(1e-9, ...b.model.towers.map(tall))), base = new Map();
+    const max = niceMax(Math.max(1e-9, ...b.model.towers.map(tall)));
+    const places = new Map(b.model.towers.map((t) => [t, stackBlocks(t.parts.map((p) => (only == null || p.k === only ? p.v : 0)), max, b.hmax)]));
     for (const k of b.blocks) {
-      const shown = only == null || k.k === only, y = base.get(k.t) || 0, h = shown ? Math.max(0.03, (k.v / max) * b.hmax) : 0;
-      base.set(k.t, y + h);
+      const [y, h] = places.get(k.t)[k.i];
       if (k.to && k.to.y === y && k.to.h === h) continue;
       k.to = { y, h };
       if (quick) { k.y = y; k.h = h; k.from = null; continue; }
@@ -1347,7 +1376,7 @@ const cube3d = (() => {
     }
     if (b.fresh && !quick) swing = { from: view.az - 0.5, to: view.az, t0: now };
     b.fresh = false;
-    if (max !== b.max) { b.max = max; ruler(); }
+    for (const f of b.totals) figure(f, tall(f.t));
     mark();
   }
 
@@ -1385,9 +1414,6 @@ const cube3d = (() => {
     const { renderer, scene, camera, world, w, h } = gl, b = built, az = view.az;
     world.rotation.y = az;
     for (const l of b.labels) { l.g.visible = l.side(az); l.g.rotation.y = l.angle + (Math.cos(l.angle + az) < 0 ? Math.PI : 0); }
-    // The ruler stands at the far corner, where no names are.
-    const px = (Math.sin(az) < 0 ? -1 : 1) * (b.nc / 2 + 0.35), pz = (Math.cos(az) > 0 ? -1 : 1) * (b.nr / 2 + 0.35);
-    for (const o of [b.pole, ...b.marks]) { o.position.x = px; o.position.z = pz; }
     const se = Math.sin(view.el), ce = Math.cos(view.el), sa = Math.sin(az), ca = Math.cos(az);
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const [x, y, z, side] of b.bounds) {
@@ -1395,8 +1421,17 @@ const cube3d = (() => {
       const sx = x * ca + z * sa, sy = y * ce - (z * ca - x * sa) * se;
       x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy);
     }
-    // The ruler's figures stand to its left, whichever way the model faces.
-    x0 = Math.min(x0, px * ca + pz * sa - 2.6);
+    // The totals ride on their stacks. Where two would overlap, the tapped one and then the larger one stays.
+    const tops = new Map();
+    for (const k of b.blocks) if (k.mesh.visible) tops.set(k.t, Math.max(tops.get(k.t) || 0, k.y + k.h));
+    const tapped = (t) => !!state.tower && b.model.rows[t.r].key === state.tower.r && b.model.cols[t.c].key === state.tower.c;
+    const shown = b.totals.filter((f) => f.sprite).sort((a, c) => tapped(c.t) - tapped(a.t) || c.v - a.v);
+    const fits = unhidden(shown.map((f) => {
+      const x = f.t.c - (b.nc - 1) / 2, z = f.t.r - (b.nr - 1) / 2, y = tops.get(f.t) || 0;
+      f.sprite.position.set(x, y, z);
+      return { x: x * ca + z * sa, y: y * ce - (z * ca - x * sa) * se + LIFT + LETTER / 2, w: LETTER * f.ratio, h: LETTER * 0.8 };
+    }));
+    shown.forEach((f, i) => { f.sprite.visible = fits[i] && tops.has(f.t); });
     // The names change sides as the model turns, and the frame follows them smoothly.
     const want = [Math.min((w - 20) / (x1 - x0), (h - 20) / (y1 - y0)), (x0 + x1) / 2, (y0 + y1) / 2];
     b.lens = b.lens && !calm() ? b.lens.map((v, i) => v + (want[i] - v) * 0.16) : want;
