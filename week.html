@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-pU7mmgyKJ4b2C0Xr1RUFCXLNwjsMLVekpb+aGDDpvZ4='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-DbTphVgcRKd0kpjv8AgUGtKcjZOELfXWhWR+zTdd+4E=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -57,6 +57,7 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible,summary:focus-visi
 .filters{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .filters button{background:var(--zoomwash);border-color:var(--zoom);text-transform:none;letter-spacing:0;font:14px var(--text);border-radius:18px;min-height:44px}
 .crosshead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.crosshead span{white-space:nowrap}
 select{font:600 14px var(--display);text-transform:uppercase;letter-spacing:.06em;color:var(--ink);background:var(--sheet);border:1px solid var(--rule);border-radius:10px;min-height:44px;padding:0 10px}
 .cross{overflow-x:auto;border:1px solid var(--rule);border-radius:12px;background:var(--sheet)}
 .cross table{border-collapse:collapse;width:100%;font-size:13px}
@@ -65,6 +66,15 @@ select{font:600 14px var(--display);text-transform:uppercase;letter-spacing:.06e
 .cross th:first-child{position:sticky;left:0;background:var(--sheet);text-align:left;max-width:150px;overflow:hidden;text-overflow:ellipsis;font-weight:400;padding:6px 8px}
 .cross td button{border:0;min-width:52px;min-height:44px;font:13px var(--mono);letter-spacing:0;padding:0;width:100%;justify-content:flex-end}
 .cross td.sum{font:600 13px var(--mono)}
+/* The table with a third slice: a model of stacked blocks, drawn by three.js on a canvas that outlives each redraw. */
+.model{padding:0;margin-bottom:8px}
+#cube{height:clamp(300px,80vw,520px);color:var(--ink2);font-size:14px;outline-offset:-3px;border-radius:12px 12px 0 0}
+#cube:not(:has(canvas)){display:grid;place-items:center;padding:0 16px;text-align:center}
+#cube canvas{display:block;width:100%;height:100%;cursor:grab;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.pickout{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:58px;padding:6px 8px 6px 12px;border-top:1px solid var(--rule2);font-size:14px;line-height:1.35}
+.pickout b{font-weight:600;overflow-wrap:anywhere}
+.pickout .num{font:600 15px var(--mono);color:var(--ink)}
+.pickout button{flex:0 0 auto;background:var(--zoomwash);border-color:var(--zoom)}
 .sums{display:flex;gap:16px;flex-wrap:wrap;margin:10px 0 0;font:13px var(--display);text-transform:uppercase;letter-spacing:.07em;color:var(--ink2)}
 .sums b{font:600 18px var(--mono);color:var(--ink);text-transform:none;letter-spacing:0}
 .sub{color:var(--ink2);font-size:13px;margin:6px 0}
@@ -485,7 +495,7 @@ function busiest(list, week, span) {
 const RATES = [["hour", "Hour"], ["day", "Day"], ["both", "Both"]];
 const rateOf = (v) => (RATES.some(([k]) => k === v) ? v : "hour");
 function savedRate() { try { return rateOf(localStorage.getItem("rateBy")); } catch { return "hour"; } }
-const state = { doc: null, all: null, split: null, week: -1, span: 3 * HOUR, from: null, bucket: null, lane: null, dim: "surface", filters: {}, cross: "where", err: null, hours: null, groups: [], rateBy: savedRate(), refresh: null };
+const state = { doc: null, all: null, split: null, week: -1, span: 3 * HOUR, from: null, bucket: null, lane: null, dim: "surface", filters: {}, cross: "where", depth: null, layer: null, tower: null, cube: null, err: null, hours: null, groups: [], rateBy: savedRate(), refresh: null };
 
 const title = (e) => {
   if (e.routine) return e.routine.name;
@@ -746,25 +756,87 @@ function filterBar() {
     `<button data-drop="${esc(dim)}">${esc(dimName(dim))}: ${esc(labelIn(dim, key, state.all))} ✕</button>`).join("")}<button data-drop="">Clear</button></div>`;
 }
 
-// The week's meter use by the current slice against a second one. Tapping a number filters by both.
-function crossTab(m) {
-  if (state.cross === state.dim) state.cross = state.dim === "where" ? "project" : "where";
-  const parts = meterParts(m), cells = new Map(), rows = new Map(), cols = new Map();
+// One slice against another: every cell, and each row's and column's total, largest first.
+function crossed(parts, downDim, acrossDim) {
+  const cells = new Map(), rows = new Map(), cols = new Map();
   for (const e of parts) {
-    const r = keyOf(e, state.dim), c = keyOf(e, state.cross), k = r + "\u0000" + c;
+    const r = keyOf(e, downDim), c = keyOf(e, acrossDim), k = r + "\u0000" + c;
     cells.set(k, (cells.get(k) || 0) + e.points);
     rows.set(r, (rows.get(r) || 0) + e.points);
     cols.set(c, (cols.get(c) || 0) + e.points);
   }
   const order = (map) => [...map].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([k]) => k);
-  const down = order(rows).slice(0, 12), across = order(cols).slice(0, 10);
+  return { cells, rows, cols, down: order(rows), across: order(cols) };
+}
+const named_ = (list, k) => list.find((g) => g.key === k) || { key: k, label: k, color: "var(--other)" };
+
+// The table with a third slice: each cell becomes a stack, one block per group of the third slice. The stacks of a
+// row and column add up to the table's cell. A phone has room for fewer stacks; past eight groups the rest are one.
+const REST = "~rest", MAX_LAYERS = 8;
+function cube(m, maxDown = 12, maxAcross = 10) {
+  const parts = meterParts(m), x = crossed(parts, state.dim, state.cross);
+  const down = x.down.slice(0, maxDown), across = x.across.slice(0, maxAcross);
+  const at = new Map(), sum = new Map();
+  for (const e of parts) {
+    const r = down.indexOf(keyOf(e, state.dim)), c = across.indexOf(keyOf(e, state.cross));
+    if (r < 0 || c < 0 || !(e.points > 0)) continue;
+    const k = keyOf(e, state.depth), id = r + "\u0000" + c;
+    let t = at.get(id);
+    if (!t) at.set(id, (t = { r, c, total: 0, by: new Map() }));
+    t.by.set(k, (t.by.get(k) || 0) + e.points); t.total += e.points;
+    sum.set(k, (sum.get(k) || 0) + e.points);
+  }
+  // Layers keep their slice's own order and colors, so a block is the color its group has everywhere else.
+  const known = groups(state.depth, state.all).filter((g) => sum.get(g.key) > 0);
+  const kept = new Set([...known].sort((a, b) => sum.get(b.key) - sum.get(a.key)).slice(0, MAX_LAYERS).map((g) => g.key));
+  const layers = known.filter((g) => kept.has(g.key)).map((g) => ({ ...g, total: sum.get(g.key) }));
+  const rest = known.filter((g) => !kept.has(g.key)).reduce((a, g) => a + sum.get(g.key), 0);
+  if (rest > 0) layers.push({ key: REST, label: `${known.length - kept.size} smaller`, color: "var(--other)", total: rest });
+  const towers = [...at.values()].map((t) => {
+    const stack = layers.map((l) => ({ k: l.key, v: l.key === REST ? [...t.by].reduce((a, [k, v]) => a + (kept.has(k) ? 0 : v), 0) : t.by.get(l.key) || 0 })).filter((p) => p.v > 0);
+    return { r: t.r, c: t.c, total: t.total, parts: stack };
+  });
   const rowGroups = groups(state.dim, state.all), colGroups = groups(state.cross, state.all);
-  const name = (list, k) => list.find((g) => g.key === k) || { key: k, label: k, color: "var(--other)" };
-  const top = Math.max(1e-9, ...cells.values());
+  return { rows: down.map((k) => ({ key: k, label: named_(rowGroups, k).label })), cols: across.map((k) => ({ key: k, label: named_(colGroups, k).label })),
+    layers, towers, cut: x.down.length > down.length || x.across.length > across.length };
+}
+
+// What a tapped block says, under the model.
+function pickout(cb) {
+  const t = state.tower && cb.towers.find((x) => cb.rows[x.r].key === state.tower.r && cb.cols[x.c].key === state.tower.c);
+  if (!t) return '<span class="sub">Drag to turn. Tap a block to read it.</span>';
+  const part = t.parts.find((p) => p.k === state.tower.k), layer = part && cb.layers.find((l) => l.key === part.k);
+  const row = cb.rows[t.r], col = cb.cols[t.c];
+  return `<span><b>${esc(row.label)}</b> × <b>${esc(col.label)}</b>${layer ? ` × <b>${sw(layer)}${esc(layer.label)}</b>` : ""}<br><span class="num">${pts(part ? part.v : t.total)}%</span>${part && t.parts.length > 1 ? ` <span class="sub">of a ${pts(t.total)}% stack</span>` : ""}</span>
+    <button data-cell="${esc(row.key)}" data-col="${esc(col.key)}"${layer && layer.key !== REST ? ` data-deep="${esc(layer.key)}"` : ""}>Show only this</button>`;
+}
+
+// The model's place on the page, and the third slice's groups under it: tapping one lifts it out of the stacks.
+function cubeView(m) {
+  const cb = cube(m, phone() ? 8 : 12, phone() ? 6 : 10);
+  state.cube = cb;
+  if (state.layer != null && !cb.layers.some((l) => l.key === state.layer)) state.layer = null;
+  const names = [dimName(state.dim), dimName(state.cross), dimName(state.depth)];
+  return `<div class="plot model"><div id="cube" tabindex="0" role="img" aria-label="${esc(names.join(" by "))}, as stacked blocks. The table below has each stack’s total."></div><div class="pickout" aria-live="polite">${pickout(cb)}</div></div>
+    <div class="legend" role="group" aria-label="${esc(names[2])}: lift one out">${cb.layers.map((l) => `<button data-layer="${esc(l.key)}" aria-pressed="${state.layer === l.key}" class="${state.layer != null && state.layer !== l.key ? "off" : ""}">${sw(l)}${esc(l.label)} · ${pts(l.total)}%</button>`).join("")}</div>
+    <p class="sub">Height is % of the week’s meter. Each stack is a cell of the table below${cb.cut ? `; the largest ${cb.rows.length} by ${cb.cols.length} are built` : ""}.</p>`;
+}
+
+// The week's meter use by the current slice against a second one. Tapping a number filters by both. A third slice
+// turns the table into a model above it.
+function crossTab(m) {
+  if (state.cross === state.dim) state.cross = state.dim === "where" ? "project" : "where";
+  if (state.depth === state.dim || state.depth === state.cross) state.depth = null;
+  const { cells, rows, down: allDown, across: allAcross } = crossed(meterParts(m), state.dim, state.cross);
+  const down = allDown.slice(0, 12), across = allAcross.slice(0, 10);
+  const rowGroups = groups(state.dim, state.all), colGroups = groups(state.cross, state.all);
+  const name = named_, top = Math.max(1e-9, ...cells.values());
   const picker = `<select data-cross aria-label="Cross with">${DIMS.filter(([k]) => k !== state.dim).map(([k, n]) => `<option value="${k}"${k === state.cross ? " selected" : ""}>${n}</option>`).join("")}</select>`;
-  const head = `<h2 class="crosshead">${esc(dimName(state.dim))} × ${picker}</h2>`;
-  if (!down.length) return head + '<p class="sub">Nothing recorded.</p>';
-  return head + `<div class="cross"><table><tr><th></th><th>Total</th>${across.map((c) => `<th>${esc(name(colGroups, c).label)}</th>`).join("")}</tr>${down.map((r) => `<tr><th>${sw(name(rowGroups, r))}${esc(name(rowGroups, r).label)}</th><td class="sum">${pts(rows.get(r))}</td>${across.map((c) => {
+  const third = `<select data-depth aria-label="Third slice"><option value="">${state.depth ? "Flat" : "Add a third"}</option>${DIMS.filter(([k]) => k !== state.dim && k !== state.cross).map(([k, n]) => `<option value="${k}"${k === state.depth ? " selected" : ""}>${n}</option>`).join("")}</select>`;
+  const head = `<h2 class="crosshead">${esc(dimName(state.dim))} <span>× ${picker}</span> <span>× ${third}</span></h2>`;
+  if (!down.length) { state.cube = null; return head + '<p class="sub">Nothing recorded.</p>'; }
+  if (!state.depth) state.cube = null;
+  return head + (state.depth ? cubeView(m) : "") + `<div class="cross"><table><tr><th></th><th>Total</th>${across.map((c) => `<th>${esc(name(colGroups, c).label)}</th>`).join("")}</tr>${down.map((r) => `<tr><th>${sw(name(rowGroups, r))}${esc(name(rowGroups, r).label)}</th><td class="sum">${pts(rows.get(r))}</td>${across.map((c) => {
     const v = cells.get(r + "\u0000" + c);
     return v > 0 ? `<td style="background:color-mix(in srgb, var(--zoom) ${Math.round(6 + 34 * (v / top))}%, transparent)"><button data-cell="${esc(r)}" data-col="${esc(c)}">${pts(v)}</button></td>` : "<td></td>";
   }).join("")}</tr>`).join("")}</table></div>`;
@@ -920,12 +992,13 @@ function render() {
   const scrolled = [...document.querySelectorAll(".strip")].map((el) => el.scrollLeft);
   const open = $(".sheet"), kept = open && open.scrollTop;
   draw();
+  cube3d.sync(state.doc && state.depth ? state.cube : null);
   const again_ = $(".sheet");
   if (again_ && kept) again_.scrollTop = kept;
   [...document.querySelectorAll(".strip")].forEach((el, i) => { el.scrollLeft = scrolled[i] || 0; });
   const slicer = $(".slicer");
   if (slicer && slicer.offsetHeight && document.documentElement) document.documentElement.style.setProperty("--slicer", slicer.offsetHeight + "px");
-  if (data && /^(lane|span|move|top|dim|only|step|cross)$/.test(data[0])) {
+  if (data && /^(lane|span|move|top|dim|only|step|cross|depth|layer)$/.test(data[0])) {
     const again = [...document.querySelectorAll(`[data-${data[0]}]`)].find((el) => el.dataset[data[0]] === data[1]);
     if (again && again.focus) again.focus({ preventScroll: true });
   }
@@ -967,6 +1040,280 @@ function draw() {
       <p class="sub"><span class="conf high">high</span> mostly measured weights · <span class="conf medium">medium</span> partly assumed, or priced from a routine’s cost · <span class="conf low">low</span> mostly assumed, or inferred from the meter</p>
       <p class="sub">“Inferred” is meter rise that no log within six hours can cover. Dashed line: even pace. Dotted line: Fable. “Driven from” is the client a person’s prompt came from; turns nothing human started read “No person”. Codex and claude.ai chats leave no log, so they are not shown.</p></details>` + sheet(m);
 }
+
+// ---------- the model ----------
+
+// three.js is the page's only outside code: two files kept in this repository under vendor/, fetched the first time
+// a third slice is chosen and never before. The content security policy allows this page's own origin for that.
+const THREE_URL = "./vendor/three.module.js";
+const cube3d = (() => {
+  let T = null, loading = null, failed = null, gl = null, built = null, raf = 0, drag = null, spin = 0, swing = null;
+  const view = { az: -0.62, el: 0.6 };
+  const FOOT = 0.64, RISE = 700, LETTER = 0.4;
+  const calm = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const inked = (v) => { const m = /^var\((--[\w-]+)\)$/.exec(v); return m ? css(m[1]) : v; };
+  const frame = () => { if (!raf) raf = requestAnimationFrame(tick); };
+  const fail = (host, why, e) => { failed = why; console.warn("The 3D view failed:", e); host.textContent = why; };
+
+  function load() {
+    loading ||= import(THREE_URL).then((mod) => { T = mod; }, (e) => { failed = "The 3D view could not load. The table below still works."; console.warn("three.js did not load:", e); })
+      .then(() => { if (state.doc) render(); });
+  }
+
+  // Words drawn in the page's own display face, to lie on the table or stand by the ruler.
+  function words(str, color) {
+    const c = document.createElement("canvas"), g = c.getContext("2d"), px = 44;
+    const set = () => { g.font = `600 ${px}px ${css("--display")}`; if ("letterSpacing" in g) g.letterSpacing = "2px"; };
+    set();
+    c.width = Math.ceil(g.measureText(str).width) + 10; c.height = Math.ceil(px * 1.4);
+    set();
+    g.fillStyle = color; g.textBaseline = "middle"; g.fillText(str, 5, c.height / 2 + 2);
+    const map = new T.CanvasTexture(c);
+    map.colorSpace = T.SRGBColorSpace; map.anisotropy = 8;
+    return { map, ratio: c.width / c.height };
+  }
+
+  function start() {
+    const canvas = document.createElement("canvas");
+    const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 3));
+    renderer.shadowMap.enabled = true;
+    const scene = new T.Scene(), camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 400), world = new T.Group();
+    const sky = new T.HemisphereLight(0xffffff, 0xffffff, 1.75), sun = new T.DirectionalLight(0xffffff, 1.8);
+    sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03; sun.shadow.radius = 3;
+    scene.add(world, sky, sun, sun.target);
+    gl = { canvas, renderer, scene, camera, world, sky, sun, ray: new T.Raycaster(), w: 0, h: 0 };
+    // A sideways drag turns the model and keeps a little of its speed; an up-and-down one scrolls the page as ever.
+    canvas.addEventListener("pointerdown", (e) => { drag = { id: e.pointerId, x: e.clientX, y: e.clientY, far: 0, turning: false, at: 0 }; spin = 0; swing = null; });
+    canvas.addEventListener("pointermove", (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      drag.x = e.clientX; drag.y = e.clientY; drag.far += Math.abs(dx) + Math.abs(dy);
+      if (!drag.turning && drag.far > 8) { drag.turning = true; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = "grabbing"; }
+      if (!drag.turning) return;
+      view.az += dx * 0.009; spin = dx * 0.006; drag.at = e.timeStamp;
+      if (e.pointerType === "mouse") view.el = Math.max(0.3, Math.min(1.2, view.el + dy * 0.005));
+      frame();
+    });
+    canvas.addEventListener("pointerup", (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      if (!drag.turning) pick(e.clientX, e.clientY);
+      else if (e.timeStamp - drag.at > 90 || calm()) spin = 0;
+      drag = null; canvas.style.cursor = ""; frame();
+    });
+    canvas.addEventListener("pointercancel", () => { drag = null; spin = 0; canvas.style.cursor = ""; });
+    canvas.addEventListener("webglcontextrestored", frame);
+    if (typeof matchMedia === "function") matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (state.doc) render(); });
+  }
+
+  // The plinth and its grid, a block for every part of every stack, the names along two edges, and a ruler.
+  function build(model, sig) {
+    const old = built, { world, sun, sky } = gl;
+    if (old) { world.remove(old.root); for (const x of old.trash) x.dispose(); }
+    const trash = [], keep = (x) => (trash.push(x), x);
+    const nr = model.rows.length, nc = model.cols.length, hmax = Math.max(2.4, Math.min(4.6, 0.62 * Math.max(nr, nc)));
+    const ink = css("--ink"), ink2 = css("--ink2"), sheet = new T.Color(css("--sheet")), root = new T.Group();
+    const lambert = (color) => keep(new T.MeshLambertMaterial({ color }));
+    const box = keep(new T.BoxGeometry(1, 1, 1)), edges = keep(new T.EdgesGeometry(box));
+    const line = keep(new T.LineBasicMaterial({ color: ink, transparent: true, opacity: 0.45 }));
+    const slab = new T.Mesh(box, lambert(css("--paper")));
+    slab.scale.set(nc + 0.7, 0.14, nr + 0.7); slab.position.y = -0.07; slab.receiveShadow = true;
+    slab.add(new T.LineSegments(edges, line));
+    const lines = [];
+    for (let i = 0; i <= nc; i++) lines.push(i - nc / 2, 0.004, -nr / 2, i - nc / 2, 0.004, nr / 2);
+    for (let j = 0; j <= nr; j++) lines.push(-nc / 2, 0.004, j - nr / 2, nc / 2, 0.004, j - nr / 2);
+    const grid = keep(new T.BufferGeometry());
+    grid.setAttribute("position", new T.Float32BufferAttribute(lines, 3));
+    root.add(slab, new T.LineSegments(grid, keep(new T.LineBasicMaterial({ color: css("--rule") }))));
+
+    // A stack that is not the tapped one fades toward the paper. An inferred group is paler than a logged one.
+    const mats = new Map(model.layers.map((l) => {
+      const c = new T.Color(inked(l.color));
+      if (l.hatch) c.lerp(sheet, 0.45);
+      return [l.key, { on: lambert(c), off: lambert(c.clone().lerp(sheet, 0.74)) }];
+    }));
+    const was = new Map(old ? old.blocks.map((k) => [k.id, k]) : []), blocks = [];
+    for (const t of model.towers) for (const p of t.parts) {
+      const mesh = new T.Mesh(box, mats.get(p.k).on), id = [model.rows[t.r].key, model.cols[t.c].key, p.k].join("\u0000"), before = was.get(id);
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.add(new T.LineSegments(edges, line));
+      mesh.position.set(t.c - (nc - 1) / 2, 0, t.r - (nr - 1) / 2);
+      mesh.userData = { r: t.r, c: t.c, k: p.k };
+      blocks.push({ id, mesh, t, k: p.k, v: p.v, y: before ? before.y : 0, h: before ? before.h : 0, from: null, to: null, t0: 0 });
+      root.add(mesh);
+    }
+
+    // Names lie flat beside the plinth and run outward from it. Each edge has its twin on the far side; the pair
+    // nearer the eye is shown, turned to read left to right.
+    // The outline that must stay in view: the plinth, the top of the tallest stack, and the far ends of the names shown.
+    const labels = [], bounds = [];
+    for (const a of [-1, 1]) for (const c of [-1, 1]) bounds.push([a * (nc / 2 + 0.5), -0.14, c * (nr / 2 + 0.5), null], [a * (nc / 2 + 0.5), hmax + 0.35, c * (nr / 2 + 0.5), null]);
+    const flat = (str, x, z, angle, side) => {
+      const { map, ratio } = words(short(str, 18).toUpperCase(), ink2), len = LETTER * ratio, g = new T.Group();
+      bounds.push([x + Math.cos(angle) * (len + 0.1), -0.14, z - Math.sin(angle) * (len + 0.1), side]);
+      const mesh = new T.Mesh(keep(new T.PlaneGeometry(len, LETTER)), keep(new T.MeshBasicMaterial({ map: keep(map), transparent: true, depthWrite: false })));
+      mesh.rotation.x = -Math.PI / 2;
+      g.add(mesh); g.position.set(x + Math.cos(angle) * len / 2, -0.13, z - Math.sin(angle) * len / 2);
+      labels.push({ g, angle, side }); root.add(g);
+    };
+    model.cols.forEach((c, i) => {
+      flat(c.label, i - (nc - 1) / 2, nr / 2 + 0.6, -Math.PI / 2, (az) => Math.cos(az) > 0);
+      flat(c.label, i - (nc - 1) / 2, -nr / 2 - 0.6, Math.PI / 2, (az) => Math.cos(az) <= 0);
+    });
+    model.rows.forEach((r, j) => {
+      flat(r.label, nc / 2 + 0.6, j - (nr - 1) / 2, 0, (az) => Math.sin(az) < 0);
+      flat(r.label, -nc / 2 - 0.6, j - (nr - 1) / 2, Math.PI, (az) => Math.sin(az) >= 0);
+    });
+
+    const pole = new T.Mesh(box, keep(new T.MeshBasicMaterial({ color: ink2 })));
+    pole.scale.set(0.03, hmax, 0.03); pole.position.set(-nc / 2 - 0.35, hmax / 2, -nr / 2 - 0.35);
+    const ring = new T.Mesh(keep(new T.PlaneGeometry(FOOT + 0.24, FOOT + 0.24)), keep(new T.MeshBasicMaterial({ color: css("--mark") })));
+    ring.rotation.x = -Math.PI / 2; ring.visible = false;
+    root.add(pole, ring);
+
+    const R = Math.hypot(nc / 2 + 3, nr / 2 + 3);
+    sky.groundColor.copy(sheet);
+    sun.position.set(-R * 0.75, R * 1.5 + hmax, R * 0.95);
+    Object.assign(sun.shadow.camera, { left: -R, right: R, top: R, bottom: -R, near: 0.5, far: 6 * R + hmax });
+    sun.shadow.camera.updateProjectionMatrix();
+    world.add(root);
+    built = { sig, model, root, trash, blocks, mats, labels, ring, pole, marks: [], nr, nc, hmax, bounds, max: 0, fresh: !old, ink2 };
+  }
+
+  // The ruler's figures: half and all of the tallest stack the scale holds.
+  function ruler() {
+    const b = built;
+    for (const s of b.marks) { b.root.remove(s); s.material.map.dispose(); s.material.dispose(); }
+    b.marks = [0.5, 1].map((f) => {
+      const { map, ratio } = words(pts(b.max * f) + "%", b.ink2), s = new T.Sprite(new T.SpriteMaterial({ map, transparent: true, depthTest: false }));
+      s.scale.set(0.4 * ratio, 0.4, 1); s.center.set(1.2, 0.5); s.position.set(b.pole.position.x, f * b.hmax, b.pole.position.z);
+      b.root.add(s);
+      return s;
+    });
+  }
+
+  // Where every block should be: stacked in its slice's order, or the one lifted-out group alone on the plinth,
+  // measured against the tallest stack then.
+  function aim() {
+    const b = built, only = state.layer, now = performance.now(), quick = calm();
+    const tall = (t) => (only == null ? t.total : (t.parts.find((p) => p.k === only) || { v: 0 }).v);
+    const max = niceMax(Math.max(1e-9, ...b.model.towers.map(tall))), base = new Map();
+    for (const k of b.blocks) {
+      const shown = only == null || k.k === only, y = base.get(k.t) || 0, h = shown ? Math.max(0.03, (k.v / max) * b.hmax) : 0;
+      base.set(k.t, y + h);
+      if (k.to && k.to.y === y && k.to.h === h) continue;
+      k.to = { y, h };
+      if (quick) { k.y = y; k.h = h; k.from = null; continue; }
+      k.from = { y: k.y, h: k.h }; k.t0 = now + (b.fresh ? (k.t.r + k.t.c) * 45 : 0);
+    }
+    if (b.fresh && !quick) swing = { from: view.az - 0.5, to: view.az, t0: now };
+    b.fresh = false;
+    if (max !== b.max) { b.max = max; ruler(); }
+    mark();
+  }
+
+  function mark() {
+    const b = built, s = state.tower, m = b.model;
+    const t = s && m.towers.find((x) => m.rows[x.r].key === s.r && m.cols[x.c].key === s.c);
+    for (const k of b.blocks) k.mesh.material = b.mats.get(k.k)[!t || k.t === t ? "on" : "off"];
+    b.ring.visible = !!t;
+    if (t) b.ring.position.set(t.c - (b.nc - 1) / 2, 0.008, t.r - (b.nr - 1) / 2);
+  }
+
+  function tick(now) {
+    raf = 0;
+    if (!gl || !built) return;
+    let busy = false;
+    for (const k of built.blocks) {
+      if (k.from) {
+        const p = Math.min(1, Math.max(0, (now - k.t0) / RISE)), e = 1 - (1 - p) ** 3;
+        k.y = k.from.y + (k.to.y - k.from.y) * e; k.h = k.from.h + (k.to.h - k.from.h) * e;
+        if (p >= 1) k.from = null; else busy = true;
+      }
+      k.mesh.visible = k.h > 0.001;
+      k.mesh.scale.set(FOOT, Math.max(k.h, 0.001), FOOT); k.mesh.position.y = k.y + k.h / 2;
+    }
+    if (swing) {
+      const p = Math.min(1, (now - swing.t0) / 1300);
+      view.az = swing.from + (swing.to - swing.from) * (1 - (1 - p) ** 3);
+      if (p >= 1) swing = null; else busy = true;
+    } else if (!drag && Math.abs(spin) > 0.0004) { view.az += spin; spin *= 0.94; busy = true; }
+    if (paint() || busy) frame();
+  }
+
+  // Drawn without perspective, like a drafted model, at the largest scale that keeps it whole from every side.
+  function paint() {
+    const { renderer, scene, camera, world, w, h } = gl, b = built, az = view.az;
+    world.rotation.y = az;
+    for (const l of b.labels) { l.g.visible = l.side(az); l.g.rotation.y = l.angle + (Math.cos(l.angle + az) < 0 ? Math.PI : 0); }
+    // The ruler stands at the far corner, where no names are.
+    const px = (Math.sin(az) < 0 ? -1 : 1) * (b.nc / 2 + 0.35), pz = (Math.cos(az) > 0 ? -1 : 1) * (b.nr / 2 + 0.35);
+    for (const o of [b.pole, ...b.marks]) { o.position.x = px; o.position.z = pz; }
+    const se = Math.sin(view.el), ce = Math.cos(view.el), sa = Math.sin(az), ca = Math.cos(az);
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const [x, y, z, side] of b.bounds) {
+      if (side && !side(az)) continue;
+      const sx = x * ca + z * sa, sy = y * ce - (z * ca - x * sa) * se;
+      x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy);
+    }
+    // The ruler's figures stand to its left, whichever way the model faces.
+    x0 = Math.min(x0, px * ca + pz * sa - 2);
+    // The names change sides as the model turns, and the frame follows them smoothly.
+    const want = [Math.min((w - 20) / (x1 - x0), (h - 20) / (y1 - y0)), (x0 + x1) / 2, (y0 + y1) / 2];
+    b.lens = b.lens && !calm() ? b.lens.map((v, i) => v + (want[i] - v) * 0.16) : want;
+    const [s, mx, my] = b.lens, settling = want.some((v, i) => Math.abs(v - b.lens[i]) > 0.002 * Math.abs(v) + 0.002);
+    if (!settling) b.lens = want;
+    Object.assign(camera, { left: mx - w / (2 * s), right: mx + w / (2 * s), top: my + h / (2 * s), bottom: my - h / (2 * s) });
+    camera.position.set(0, 80 * se, 80 * ce); camera.lookAt(0, 0, 0); camera.updateProjectionMatrix();
+    renderer.render(scene, camera);
+    return settling;
+  }
+
+  // The block under a tap, or the stack whose square of the plinth was tapped when its blocks are too low to hit.
+  function pick(clientX, clientY) {
+    const b = built, m = b.model, box = gl.canvas.getBoundingClientRect();
+    gl.ray.setFromCamera(new T.Vector2(((clientX - box.left) / box.width) * 2 - 1, 1 - ((clientY - box.top) / box.height) * 2), gl.camera);
+    const hit = gl.ray.intersectObjects(b.blocks.filter((k) => k.mesh.visible).map((k) => k.mesh), false)[0];
+    let found = hit ? hit.object.userData : null;
+    if (!found) {
+      const at = gl.ray.ray.intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), 0), new T.Vector3());
+      if (at) {
+        gl.world.worldToLocal(at);
+        const c = Math.round(at.x + (b.nc - 1) / 2), r = Math.round(at.z + (b.nr - 1) / 2);
+        if (m.towers.some((t) => t.r === r && t.c === c)) found = { r, c, k: state.layer };
+      }
+    }
+    state.tower = found ? { r: m.rows[found.r].key, c: m.cols[found.c].key, k: found.k } : null;
+    const out = $(".pickout");
+    if (out) out.innerHTML = pickout(m);
+    mark(); frame();
+  }
+
+  return {
+    // Called after every redraw: the canvas moves into the new page, and is rebuilt only when what it shows changed.
+    sync(model) {
+      const host = model && $("#cube");
+      if (!host) return;
+      if (failed) { host.textContent = failed; return; }
+      if (!T) { host.textContent = "Building the model…"; load(); return; }
+      try {
+        if (!gl) start();
+        if (gl.canvas.parentNode !== host) { host.textContent = ""; host.appendChild(gl.canvas); }
+        const w = host.clientWidth || 320, h = host.clientHeight || 330;
+        if (w !== gl.w || h !== gl.h) { gl.w = w; gl.h = h; gl.renderer.setSize(w, h, false); }
+        const sig = JSON.stringify([model.rows, model.cols, model.layers, model.towers, css("--sheet")]);
+        if (!built || built.sig !== sig) build(model, sig);
+        aim();
+        cancelAnimationFrame(raf); raf = 0;
+        tick(performance.now());
+      } catch (e) { fail(host, "This browser could not draw the 3D view. The table below still works.", e); }
+    },
+    turn(by) { if (built && !failed) { swing = null; spin += by * 0.07; frame(); } },
+    // Choosing a third slice again retries a load that failed.
+    again() { if (failed && !T) { failed = null; loading = null; } },
+  };
+})();
 
 // ---------- events ----------
 
@@ -1014,7 +1361,7 @@ document.addEventListener("pointermove", (e) => {
 });
 document.addEventListener("click", (e) => {
   if (!state.doc) return;
-  const el = e.target.closest && e.target.closest("[data-rise], svg.pick, rect.slot, button[data-span], button[data-move], button[data-clear], button[data-lane], button[data-top], button[data-dim], button[data-only], button[data-all], button[data-step], button[data-drop], button[data-cell], button[data-rate], summary");
+  const el = e.target.closest && e.target.closest("[data-rise], svg.pick, rect.slot, button[data-span], button[data-move], button[data-clear], button[data-lane], button[data-top], button[data-dim], button[data-only], button[data-all], button[data-step], button[data-drop], button[data-cell], button[data-layer], button[data-rate], summary");
   if (!el) return;
   if (el.matches("summary")) { state.about = !el.parentElement.open; return; }
   if (el.dataset && el.dataset.rise != null) {
@@ -1025,10 +1372,14 @@ document.addEventListener("click", (e) => {
     state.rateBy = rateOf(el.dataset.rate);
     try { localStorage.setItem("rateBy", state.rateBy); } catch { /* the choice lasts this visit */ }
   }
-  else if (el.dataset.dim) { state.dim = el.dataset.dim; state.lane = null; }
+  else if (el.dataset.dim) { state.dim = el.dataset.dim; state.lane = null; state.tower = null; }
+  else if (el.dataset.layer != null) { state.layer = state.layer === el.dataset.layer ? null : el.dataset.layer; state.tower = null; }
   else if (el.dataset.only != null) toggle(state.dim, el.dataset.only);
   else if (el.dataset.drop != null) { if (el.dataset.drop) delete state.filters[el.dataset.drop]; else state.filters = {}; }
-  else if (el.dataset.cell != null) { state.filters[state.dim] = el.dataset.cell; state.filters[state.cross] = el.dataset.col; state.lane = null; }
+  else if (el.dataset.cell != null) { state.filters[state.dim] = el.dataset.cell; state.filters[state.cross] = el.dataset.col; state.lane = null;
+    // A block of the model also names its group in the third slice.
+    if (el.dataset.deep != null && state.depth) state.filters[state.depth] = el.dataset.deep;
+  }
   else if (el.matches("rect.slot")) { state.bucket = +el.dataset.t; state.lane = null; }
   else if (el.dataset.lane) state.lane = state.lane === el.dataset.lane ? null : el.dataset.lane;
   else if (el.dataset.all) state.open = true;
@@ -1041,13 +1392,23 @@ document.addEventListener("click", (e) => {
 });
 document.addEventListener("change", (e) => {
   const el = e.target;
-  if (!state.doc || !el || !el.dataset || el.dataset.cross == null || !DIMS.some(([k]) => k === el.value)) return;
-  state.cross = el.value;
+  if (!state.doc || !el || !el.dataset) return;
+  const known = DIMS.some(([k]) => k === el.value);
+  if (el.dataset.cross != null && known) state.cross = el.value;
+  // The third slice's first choice is none: the flat table.
+  else if (el.dataset.depth != null && (known || el.value === "")) { state.depth = el.value || null; state.layer = null; cube3d.again(); }
+  else return;
+  state.tower = null;
   render();
 });
 // Left and right step the picked five minutes (the whole zoom with Shift); Escape closes the details.
 document.addEventListener("keydown", (e) => {
   if (!state.doc || e.ctrlKey || e.metaKey || e.altKey) return;
+  // On the model, the arrows turn it.
+  if (e.target && e.target.id === "cube") {
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") { cube3d.turn(e.key === "ArrowLeft" ? -0.2 : 0.2); e.preventDefault(); }
+    return;
+  }
   if ((e.key === "Enter" || e.key === " ") && e.target && e.target.dataset && e.target.dataset.rise != null) { e.preventDefault(); e.target.dispatchEvent(new MouseEvent("click", { bubbles: true })); return; }
   if (e.key === "Escape") { state.bucket = null; state.lane = null; state.open = false; }
   else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {

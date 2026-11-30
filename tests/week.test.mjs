@@ -27,11 +27,11 @@ const doc = (over = {}) => ({
 });
 
 async function boot({ hash = "#" + A + "." + KEY, saved = {}, file, status = 200, truncated } = {}) {
-  const els = {}, fetched = [], store = new Map(Object.entries(saved)), listeners = {};
+  const els = {}, fetched = [], warned = [], store = new Map(Object.entries(saved)), listeners = {};
   const el = () => ({ textContent: "", innerHTML: "", disabled: false, style: {}, clientWidth: 900, addEventListener(t, f) { this["on" + t] = f; } });
   const ctx = {
     document: { querySelector: (s) => (els[s] ||= el()), querySelectorAll: () => [], addEventListener(t, f) { listeners[t] = f; }, hidden: false },
-    addEventListener() {}, setInterval() {}, setTimeout, clearTimeout, console, Date: FakeDate, Intl, atob, TextDecoder, Response, DecompressionStream,
+    addEventListener() {}, setInterval() {}, setTimeout, clearTimeout, console: { ...console, warn: (...a) => warned.push(a) }, Date: FakeDate, Intl, atob, TextDecoder, Response, DecompressionStream,
     crypto: globalThis.crypto, URL, location: { hash },
     localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) },
     fetch: async (url) => {
@@ -47,7 +47,7 @@ async function boot({ hash = "#" + A + "." + KEY, saved = {}, file, status = 200
   for (let i = 0; i < 20000 && !text(); i++) await new Promise((r) => setImmediate(r));
   // Test data goes into the page as a value, never as source text.
   const run = (code, input) => { ctx.input = input; return vm.runInContext(code, ctx); };
-  return { ctx, els, fetched, store, listeners, app: text, run };
+  return { ctx, els, fetched, warned, store, listeners, app: text, run };
 }
 // Objects made inside the page have another realm's prototypes; a JSON round trip makes them comparable.
 const plain = (v) => JSON.parse(JSON.stringify(v));
@@ -67,8 +67,10 @@ function seal(d, key = KEY, parts = [d]) {
 
 test("the page's script is the one its content security policy allows", () => {
   const csp = html.match(/http-equiv="Content-Security-Policy" content="([^"]*)"/)[1];
-  assert.ok(csp.includes(`script-src 'sha256-${crypto.createHash("sha256").update(script, "utf8").digest("base64")}'`));
+  // Beside its own script, the page may run only files from its own origin: the three.js kept under vendor/.
+  assert.ok(csp.includes(`script-src 'sha256-${crypto.createHash("sha256").update(script, "utf8").digest("base64")}' 'self';`));
   assert.ok(csp.startsWith("default-src 'none'"));
+  assert.doesNotMatch(csp, /unsafe-eval|script-src[^;]*(https?:|\*|unsafe-inline)/);
   assert.ok(html.indexOf("Content-Security-Policy") < html.indexOf("<script"));
 });
 
@@ -300,6 +302,132 @@ test("a filter stays when the slice changes, and the two-way table reads one sli
   assert.equal(p.run("state.cross"), "model");
   click(p, { cell: "WSL", col: "opus-5-5" });
   assert.deepEqual(plain(p.run("state.filters")), { where: "WSL", model: "opus-5-5" });
+});
+
+const pick = (p, dataset, value) => p.listeners.change({ target: { dataset, value } });
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+
+test("a third slice turns each cell of the table into a stack whose blocks add up to it", async () => {
+  const p = await boot({ file: seal(mixed()) });
+  click(p, { dim: "project" });
+  assert.match(p.app(), /<select data-depth aria-label="Third slice"><option value="">Add a third<\/option>/);
+  assert.doesNotMatch(p.app(), /id="cube"/);
+  assert.equal(p.run("state.cube"), null);
+  // Neither slice already in the table is offered as the third.
+  const offered = () => p.app().match(/<select data-depth[\s\S]*?<\/select>/)[0];
+  assert.doesNotMatch(offered(), /value="(project|where)"/);
+  pick(p, { depth: "" }, "surface");
+  assert.equal(p.run("state.depth"), "surface");
+  assert.match(p.app(), /id="cube"/);
+  assert.match(offered(), /<option value="">Flat<\/option>/);
+  assert.match(p.app(), /class="cross"/);
+  const cb = plain(p.run("state.cube"));
+  assert.deepEqual(cb.rows.map((r) => r.label), ["Project A", "Not logged", "Project B", "No project"]);
+  assert.deepEqual(cb.layers.map((l) => l.label), ["Project threads", "Subagents", "Headless", "Not logged"]);
+  // Project A on WSL is a thread with its subagent on top, in the surface slice's own order and colors.
+  const stack = cb.towers.find((t) => cb.rows[t.r].key === "Project A" && cb.cols[t.c].key === "WSL");
+  assert.deepEqual(stack.parts.map((x) => x.k), ["thread", "subagent"]);
+  assert.equal(cb.layers[0].color, "var(--c0)");
+  const cells = plain(p.run("[...crossed(meterParts(state.model), state.dim, state.cross).cells]"));
+  assert.equal(cb.towers.length, cells.length);
+  for (const t of cb.towers) {
+    const cell = cells.find(([k]) => k === cb.rows[t.r].key + "\u0000" + cb.cols[t.c].key)[1];
+    assert.ok(Math.abs(t.total - cell) < 1e-9 && Math.abs(t.parts.reduce((a, x) => a + x.v, 0) - cell) < 1e-9);
+  }
+  for (const l of cb.layers) assert.match(p.app(), new RegExp(`data-layer="${l.key}" aria-pressed="false"`));
+});
+
+test("three.js is asked for only once a third slice is chosen, and the table stays when it does not come", async () => {
+  const p = await boot({ file: seal(mixed()) });
+  click(p, { dim: "project" });
+  pick(p, { cross: "" }, "model");
+  assert.equal(p.run("THREE_URL"), "./vendor/three.module.js");
+  // This harness refuses every import(), and the page reports each refusal once: that is how a request is seen here.
+  await settle();
+  assert.deepEqual(p.warned, []);
+  pick(p, { depth: "" }, "surface");
+  assert.equal(p.els["#cube"].textContent, "Building the model…");
+  await settle();
+  assert.equal(p.warned.length, 1);
+  assert.equal(p.warned[0][0], "three.js did not load:");
+  assert.equal(p.els["#cube"].textContent, "The 3D view could not load. The table below still works.");
+  assert.match(p.app(), /class="cross"/);
+  click(p, { dim: "repo" });
+  await settle();
+  assert.equal(p.warned.length, 1);
+  // Choosing a third slice again tries once more.
+  pick(p, { depth: "" }, "effort");
+  await settle();
+  assert.equal(p.warned.length, 2);
+  pick(p, { depth: "" }, "");
+  assert.equal(p.run("state.depth"), null);
+  assert.doesNotMatch(p.app(), /id="cube"/);
+});
+
+test("a block of the model filters by all three slices, and one group can be lifted out of the stacks", async () => {
+  const p = await boot({ file: seal(mixed()) });
+  click(p, { dim: "project" });
+  pick(p, { depth: "" }, "surface");
+  // What a tap on the thread block of Project A on WSL leaves behind.
+  p.run("state.tower = input", { r: "Project A", c: "WSL", k: "thread" });
+  const said = p.run("pickout(state.cube)");
+  assert.match(said, /<b>Project A<\/b> × <b>WSL<\/b> × <b>.*Project threads<\/b>/);
+  assert.match(said, /of a [\d.]+% stack/);
+  assert.match(said, /data-cell="Project A" data-col="WSL" data-deep="thread"/);
+  click(p, { layer: "subagent" });
+  assert.equal(p.run("state.layer"), "subagent");
+  assert.equal(p.run("state.tower"), null);
+  assert.match(p.app(), /data-layer="subagent" aria-pressed="true"/);
+  assert.match(p.app(), /data-layer="thread" aria-pressed="false" class="off"/);
+  click(p, { layer: "subagent" });
+  assert.equal(p.run("state.layer"), null);
+  click(p, { cell: "Project A", col: "WSL", deep: "thread" });
+  assert.deepEqual(plain(p.run("state.filters")), { project: "Project A", where: "WSL", surface: "thread" });
+  // A slice cannot be crossed with itself: slicing by the third one returns the table to two.
+  click(p, { drop: "" });
+  click(p, { dim: "surface" });
+  assert.equal(p.run("state.depth"), null);
+  // An unknown slice is refused.
+  pick(p, { depth: "" }, "constructor");
+  assert.equal(p.run("state.depth"), null);
+});
+
+test("past eight groups in the third slice the smallest are stacked as one, and a phone's model holds fewer stacks", async () => {
+  // The meter rises 60 points over 59.4 logged: every row is covered, and the rest is one more stack with no log.
+  const d = doc({ meter: [[T - 2 * H, 10, 1, RESET], [T - H, 70, 1, RESET]], models: Array.from({ length: 11 }, (_, i) => "claude-model-" + String.fromCharCode(97 + i)) });
+  d.sessions = Array.from({ length: 9 }, (_, i) => ({ id: "s" + i, title: "Work " + i, surface: "thread", repo: "repo-" + i, root: "wsl", prs: [], project: "Project " + i }));
+  d.rows = [];
+  d.sessions.forEach((_, s) => d.models.forEach((_, m) => { const r = row(T - 2 * H + 300, 0.02 * (m + 1) * (s + 1)); r[1] = s; r[3] = m; d.rows.push(r); }));
+  const p = await boot({ file: seal(d) });
+  click(p, { dim: "project" });
+  pick(p, { depth: "" }, "model");
+  const cb = plain(p.run("state.cube"));
+  assert.equal(cb.layers.length, 9);
+  assert.deepEqual(cb.layers[8].key, "~rest");
+  assert.equal(cb.layers[8].label, "4 smaller");
+  assert.equal(cb.towers.length, 10);
+  const whole = cb.towers.reduce((a, t) => a + t.total, 0);
+  assert.ok(Math.abs(cb.layers.reduce((a, l) => a + l.total, 0) - whole) < 1e-9);
+  for (const t of cb.towers) assert.ok(Math.abs(t.parts.reduce((a, x) => a + x.v, 0) - t.total) < 1e-9);
+  // The rest is not one group, so its block filters by row and column only.
+  p.run("state.tower = input", { r: cb.rows[0].key, c: cb.cols[0].key, k: "~rest" });
+  assert.doesNotMatch(p.run("pickout(state.cube)"), /data-deep/);
+  assert.equal(cb.cut, false);
+  const small = plain(p.run("cube(state.model, 8, 6)"));
+  assert.equal(small.rows.length, 8);
+  assert.equal(small.cut, true);
+});
+
+test("the three.js files are the ones three@0.187.0 published, and load nothing else", () => {
+  const read = (name) => fs.readFileSync(new URL("../vendor/" + name, import.meta.url));
+  const sha = (name) => crypto.createHash("sha256").update(read(name)).digest("hex");
+  assert.equal(sha("three.module.js"), "104f56145899722094556490d787aae0617cc2fc3382f31df02d724ea1aee341");
+  assert.equal(sha("three.core.js"), "613e370f76638fdef83926642bf256dc9615684922de1ce1f63a8583e5d78578");
+  for (const name of ["three.module.js", "three.core.js"]) {
+    const text = read(name).toString("utf8");
+    assert.deepEqual([...new Set([...text.matchAll(/^(?:import|export)\b[^;]*?\bfrom\s*['"]([^'"]+)['"]/gm)].map((m) => m[1]))], name === "three.module.js" ? ["./three.core.js"] : []);
+    assert.doesNotMatch(text, /\bimport\s*\(/);
+  }
 });
 
 test("Duet's channels are marked as Duet's among the projects", async () => {
