@@ -347,6 +347,7 @@ test("Both draws the hours over a box for each day and says the day with a tappe
   const p = await boot({ file: seal(doc()), saved: { rateBy: "both" } });
   assert.match(p.app(), /% per hour, day</);
   assert.match(p.app(), /class="daybox"/);
+  assert.equal(p.app().match(/class="right"/g).length, 4, "three figures and a caption on the right-hand axis");
   const out = { textContent: "" };
   const svg = { dataset: { by: "both" }, matches: (q) => q === "svg.pick", getBoundingClientRect: () => ({ left: 0, width: 900 }), parentElement: { querySelector: () => out } };
   p.listeners.click({ clientX: 450, target: { closest: () => svg } });
