@@ -238,6 +238,13 @@ test("the logs' own labels read in words", async () => {
     ["Project chat", "The system", "something_new", "Not recorded"]);
 });
 
+test("a coordinator is its own surface, apart from project threads", async () => {
+  const d = mixed();
+  d.sessions[1].kind = "Project coordinator";
+  const p = await boot({ file: seal(d) });
+  assert.deepEqual(plain(p.run("[...new Set(state.all.filter((e) => !e.inferred).map((e) => keyOf(e, 'parent')))].sort()")), ["coordinator", "headless", "thread"]);
+});
+
 test("rate comes before the climb, the zoom is its own marked section, and the old figures are gone", async () => {
   const p = await boot({ file: seal(doc()) });
   const html_ = p.app();
