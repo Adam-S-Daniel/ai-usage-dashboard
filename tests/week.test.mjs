@@ -611,6 +611,27 @@ test("confidence follows the share of assumed weights", async () => {
   assert.deepEqual(plain(p.run("[rowConfidence(1, 0.1), rowConfidence(1, 0.5), rowConfidence(1, 0.9), rowConfidence(null, null)]")), ["high", "medium", "low", "low"]);
 });
 
+test("a merged card says how much of its estimate rests on assumed weights, and its label follows that", async () => {
+  const p = await boot({ file: seal(doc({ rows: [row(T - 2 * H + 300, 3, { assumed: 0.9 }), row(T - 2 * H + 600, 1, { assumed: 0.1 })] })) });
+  p.run("state.open = true; state.from = input; render()", T - 2 * H);
+  assert.match(p.app(), /70% of this estimate rests on assumed weights/);
+  assert.match(p.app(), /class="conf medium" title="Confidence in the percent of week\. 70% of [^"]*">medium confidence</);
+  assert.deepEqual(plain(p.run("[assumedText(0), assumedText(0.0006), assumedText(0.749)]")), ["0%", "<1%", "74%"]);
+  assert.deepEqual(plain(p.run("[why({ inferred: true }), why({ routine: {}, weighted: true }), why({ weighted: false })]")),
+    ["Inferred from the meter, not logged", "Estimated from the routine’s dollar cost", "No weight for this model"]);
+});
+
+test("a zoom window never runs past the hour the data runs to", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const end = Math.ceil((NOW / 1000 - 60) / H) * H;
+  for (const move of ["show(input, 24 * HOUR)", "show(input, 3 * HOUR); show(state.from + state.span, state.span)"]) {
+    p.run(move, end - H);
+    assert.equal(p.run("state.from + state.span"), end, move);
+  }
+  p.run("state.bucket = state.from + state.span - BUCKET; stepBucket(1)");
+  assert.equal(p.run("state.from + state.span - state.bucket"), 300);
+});
+
 test("the week starts a week before the meter's reset, and times are US Eastern", async () => {
   const p = await boot({ file: seal(doc()) });
   assert.deepEqual(plain(p.run("weeks(state.doc)")), [{ start: RESET - 7 * 86400, end: RESET }]);

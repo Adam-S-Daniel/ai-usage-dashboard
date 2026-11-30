@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-BOPwcf4dLODnAeHqFi+g8NE8W65/HoVcJDX3fvnp9P8=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-XavDfFKJtnuhZH7+sY3guuFweVtYtKd5IBXjGjJCqgg=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -351,7 +351,7 @@ function entries(doc) {
     const parent = surfaceOf(s);
     return { t: r[0], surface: a ? "subagent" : parent, parent, session: s, agent: a, lane: `${r[1]}/${r[2]}`,
       model: doc.models[r[3]], effort: doc.efforts[r[4]], calls: r[5], input: r[6], write: r[7] + r[8], read: r[9], output: r[10],
-      points: r[11] ?? 0, weighted: r[11] != null, confidence: rowConfidence(r[11], r[12] ?? 1), tools: r[13], skills: r[14] || [], client: r[15] || "", trigger: r[16] || "", ctx: r[17] || 0, ctxLast: r[18] || 0 };
+      points: r[11] ?? 0, weighted: r[11] != null, confidence: rowConfidence(r[11], r[12] ?? 1), assumed: r[11] == null ? null : r[12] ?? 1, tools: r[13], skills: r[14] || [], client: r[15] || "", trigger: r[16] || "", ctx: r[17] || 0, ctxLast: r[18] || 0 };
   });
   doc.routines.forEach(([start, end, name, model, usd], i) => {
     const first = floorTo(start, BUCKET), n = Math.min(288, Math.max(1, Math.ceil((end - first) / BUCKET)));
@@ -547,10 +547,11 @@ function merge(list, from, to) {
     if (e.t < from || e.t >= to) continue;
     const key = `${e.lane}|${e.model ?? ""}|${e.effort ?? ""}`;
     let m = by.get(key);
-    if (!m) by.set(key, (m = { ...e, calls: 0, input: 0, write: 0, read: 0, output: 0, points: 0, tools: Object.create(null), skills: [], worst: [], first: e.t, last: e.t }));
+    if (!m) by.set(key, (m = { ...e, calls: 0, input: 0, write: 0, read: 0, output: 0, points: 0, tools: Object.create(null), skills: [], worst: [], shares: [], first: e.t, last: e.t }));
     for (const k of ["calls", "input", "write", "read", "output"]) m[k] += e[k] || 0;
     m.points += e.points; m.last = e.t;
     m.worst.push([e.confidence, e.points]);
+    if (e.assumed != null) m.shares.push([e.assumed, e.points]);
     for (const [name, n] of e.tools) m.tools[name] = (m.tools[name] || 0) + n;
     for (const k of e.skills) if (!m.skills.includes(k)) m.skills.push(k);
   }
@@ -559,7 +560,10 @@ function merge(list, from, to) {
     // Points-weighted, so one small low-confidence call does not mark a whole session low.
     const total = m.worst.reduce((a, [, p]) => a + p, 0);
     const mean = total > 0 ? m.worst.reduce((a, [c, p]) => a + rank[c] * p, 0) / total : rank[m.confidence];
-    return { ...m, confidence: name[Math.round(mean)] };
+    // Logged use has a share resting on assumed weights: the merged label follows that share, the number the card shows.
+    const known = m.shares.reduce((a, [, p]) => a + p, 0);
+    const assumed = known > 0 ? m.shares.reduce((a, [s, p]) => a + s * p, 0) / known : null;
+    return { ...m, assumed, confidence: assumed == null ? name[Math.round(mean)] : rowConfidence(known, assumed) };
   }).sort((a, b) => b.points - a.points);
 }
 
@@ -1096,6 +1100,17 @@ function maybe(m, from, to) {
   return `<h2>May also have been running</h2>${items.map((i) => `<div class="card"><h3>${esc(i.what)}</h3><div class="nums"><span class="meta">${esc(i.why)}${i.skills.length ? " · " + esc(i.skills.join(", ")) : ""}</span><span class="conf ${i.likely === "likely" ? "medium" : "low"}">${i.likely}</span></div></div>`).join("")}`;
 }
 
+// Rounded down, so a share under one of rowConfidence's limits never reads as having reached it.
+const assumedText = (v) => (v > 0 && v < 0.01 ? "<1%" : Math.floor(v * 100) + "%");
+
+// Why a card has its confidence: it is about the percent of week, not the token counts.
+function why(r) {
+  if (r.inferred) return "Inferred from the meter, not logged";
+  if (!r.weighted) return r.routine ? "No cost was logged for this routine" : "No weight for this model";
+  if (r.routine) return "Estimated from the routine’s dollar cost";
+  return `${assumedText(r.assumed)} of this estimate rests on assumed weights`;
+}
+
 const PR = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([0-9]{1,7})$/;
 function card(r) {
   const s = r.session, g = groupOf(keyOf(r, state.dim));
@@ -1116,7 +1131,8 @@ function card(r) {
   const prs = links.slice(0, 5).join(" ") + (links.length > 5 ? ` +${links.length - 5}` : "");
   return `<div class="card"><h3>${sw(g)}${esc(title(r))}</h3><span class="meta">${esc(facts.join(" · "))}</span>${meta.filter(Boolean).map((v) => `<span class="meta">${esc(v)}</span>`).join("")}
     ${logged ? `<span class="meta">${tok(r.input)} in · ${tok(r.write)} write · ${tok(r.read)} read · ${tok(r.output)} out</span>` : ""}${tools ? `<span class="meta">${tools}</span>` : ""}${prs ? `<span class="meta">${prs}</span>` : ""}
-    <div class="nums"><span>${r.weighted ? "≈" + pts(r.points) + "%" : "no weight"}</span><span class="conf ${r.confidence}">${r.confidence}</span></div></div>`;
+    <span class="meta">${esc(why(r))}</span>
+    <div class="nums"><span>${r.weighted ? "≈" + pts(r.points) + "% of week" : "no weight"}</span><span class="conf ${r.confidence}" title="Confidence in the percent of week. ${esc(why(r))}.">${r.confidence} confidence</span></div></div>`;
 }
 
 // Redrawing replaces the elements, so the one that had the keyboard's focus is found again by its data, and strips
@@ -1158,7 +1174,7 @@ function draw() {
   const m = weekModel(doc, state.all, all[state.week], state.split);
   state.model = m;
   state.groups = groups(state.dim, state.all);
-  if (state.from == null || state.from < m.week.start || state.from >= m.week.end) state.from = busiest(m.list, m.week, state.span);
+  if (state.from == null || state.from < m.week.start || state.from >= m.week.end) state.from = clampFrom(busiest(m.list, m.week, state.span), state.span, m.week);
   showRange();
   $("#prev").disabled = state.week === 0;
   $("#next").disabled = state.week === all.length - 1;
@@ -1173,7 +1189,7 @@ function draw() {
     weekCharts(m) + `<h2>Totals <span class="sub">week, % of meter</span></h2>${totals(meterParts(m))}` + crossTab(m) + topList(m) + zoom(m) +
     `<details${state.about ? " open" : ""}><summary data-about="1">About these numbers</summary>
       <p class="sub">The red line is the account meter. Tokens, models, effort and titles come from session logs. Percent of week is estimated with weights measured on one account (${esc(doc.weights || "?")}), then scaled to fit the meter: ×${m.scale.toFixed(2)} this week, applied to every logged figure.</p>
-      <p class="sub"><span class="conf high">high</span> mostly measured weights · <span class="conf medium">medium</span> partly assumed, or priced from a routine’s cost · <span class="conf low">low</span> mostly assumed, or inferred from the meter</p>
+      <p class="sub">Confidence is about the percent of week, not the token counts. <span class="conf high">high</span> under 25% of the estimate rests on assumed weights · <span class="conf medium">medium</span> 25% to under 75%, or priced from a routine’s cost · <span class="conf low">low</span> 75% or more, no weight, or inferred from the meter</p>
       <p class="sub">“Inferred” is meter rise that no log within six hours can cover. Dashed line: even pace. Dotted line: Fable. “Driven from” is the client a person’s prompt came from; turns nothing human started read “No person”. Codex and claude.ai chats leave no log, so they are not shown.</p></details>` + sheet(m);
 }
 
@@ -1507,16 +1523,20 @@ function readout(svg, s) {
   out.textContent = `${when}  ${day ? `(day ${pts(day.total)}%)  ` : ""}${slotText(s)}${reading ? `  (meter ${reading[1]}%)` : ""}`;
 }
 
+// A zoom window ends no later than the hour the data runs to, so it never covers time that has not happened.
+function clampFrom(from, span, week) {
+  const latest = Math.min(week.end, Math.ceil(Date.parse(state.doc.generated_at) / 1000 / HOUR) * HOUR);
+  return Math.max(week.start, Math.min(latest - span, from));
+}
 function show(from, span) {
-  const week = state.hours.week;
   state.span = span;
-  state.from = Math.max(week.start, Math.min(week.end - span, from));
+  state.from = clampFrom(from, span, state.hours.week);
   state.bucket = null; state.lane = null; state.open = false;
 }
 function stepBucket(d) {
   const t = state.bucket == null ? state.from : state.bucket + d * BUCKET;
   if (t < state.from || t >= state.from + state.span) show(state.from + d * state.span, state.span);
-  state.bucket = t;
+  state.bucket = Math.max(state.from, Math.min(state.from + state.span - BUCKET, t));
 }
 const toZoom = () => { const z = $("#drill"); if (z && z.scrollIntoView) z.scrollIntoView({ behavior: "smooth" }); };
 // Pointing at or tapping a week chart marks the hour or day on both and says what was in it. It changes nothing else.
