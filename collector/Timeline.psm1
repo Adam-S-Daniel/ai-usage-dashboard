@@ -1152,6 +1152,8 @@ function Invoke-AiUsageTimeline {
         }
         catch {
             $cloudRoot.ok = $false
+            # Whatever was not read is still unread: the run is not complete (a rebuild must not swap in rows missing it).
+            $complete = $false
             $what = if ($_.Exception.Message -like 'timeline: *') { $_.Exception.Message } else { "timeline: cloud sessions ($($_.Exception.GetType().Name))" }
             Write-Warning $what
         }

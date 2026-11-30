@@ -267,6 +267,25 @@ Describe 'Rebuilding rows with prompt sizes' {
         $doc.rows[0][17] | Should -Be 150060
         (Read-TimelineState (Join-Path $dir 'timeline-state.json')).Contains('rows_prev') | Should -Be $false
     }
+    It 'keeps the old rows when the cloud refuses the login partway, and swaps once it answers' {
+        $dir = New-Dir; $projects = Join-Path $dir 'projects'; $file = Join-Path $projects 'p/session-aaaa.jsonl'
+        $old = New-OldState $file
+        $oldKey = "$($script:Now.ToUnixTimeSeconds() - 7200)|session-aaaa||claude-opus-5-5|high"
+        foreach ($k in @($old.rows.Keys)) { $old.rows.Remove($k) }
+        $old.rows[$oldKey] = @{ n = 7; k = @(1, 2, 3, 4, 5); tools = @{}; skills = @() }
+        Save-TimelineState $old (Join-Path $dir 'timeline-state.json')
+        $config = [pscustomobject]@{ timeline = [pscustomobject]@{} }
+        $roots = @(@{ name = 'windows'; path = $projects; ok = $true })
+        $refused = { param($path) @{ status = 401; body = $null } }
+        Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $script:Now -Roots $roots -NoPublish -CloudFetch $refused 3>$null
+        $doc = Get-Content -Raw (Join-Path $dir 'timeline.json') | ConvertFrom-Json
+        $doc.complete | Should -Be $false
+        $doc.rows[0][5] | Should -Be 7
+        (Read-TimelineState (Join-Path $dir 'timeline-state.json')).Contains('rows_prev') | Should -Be $true
+        $empty = { param($path) @{ status = 200; body = @{ data = @(); next_cursor = $null } } }
+        Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $script:Now -Roots $roots -NoPublish -CloudFetch $empty
+        (Read-TimelineState (Join-Path $dir 'timeline-state.json')).Contains('rows_prev') | Should -Be $false
+    }
     It 'keeps the sessions the old rows still use while the rebuild is partway' {
         $st = New-OldState (Join-Path (New-Dir) 'session-aaaa.jsonl')
         foreach ($k in @($st.rows.Keys)) { $st.rows.Remove($k) }
