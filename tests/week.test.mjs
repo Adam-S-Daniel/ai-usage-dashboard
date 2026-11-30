@@ -356,6 +356,24 @@ test("Both draws the hours over a box for each day and says the day with a tappe
   assert.match(bad.app(), /% per hour</);
 });
 
+test("a tap on Refresh says it is working, then that it checked, then goes back", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const later = [];
+  p.ctx.setTimeout = (f) => later.push(f);
+  const button = p.els["#refresh"], range = p.els["#range"], usual = range.textContent;
+  const done = button.onclick();
+  assert.equal(button.className, "busy");
+  assert.equal(button.disabled, true);
+  assert.equal(range.textContent, "Refreshing…");
+  await done;
+  assert.equal(button.className, "done");
+  assert.equal(button.disabled, false);
+  assert.match(range.textContent, /^✓ Checked · updated /);
+  later.at(-1)();
+  assert.equal(button.className, "");
+  assert.equal(range.textContent, usual);
+});
+
 test("rate comes before the climb, the zoom is its own marked section, and the old figures are gone", async () => {
   const p = await boot({ file: seal(doc()) });
   const html_ = p.app();
