@@ -286,7 +286,7 @@ Describe 'Update-TimelineCloud' {
             @{ status = 200; body = @{ data = @() } }
         }.GetNewClosure()
         $null = Update-TimelineCloud -State (New-TimelineState) -Fetch $fetch -Now $script:Now -Days 7
-        @($asked | Where-Object { $_ -like '*tags=*cursor=p2' }).Count | Should -Be 1
+        @($asked | Where-Object { $_ -like '*tags=hearth-thread*cursor=p2' }).Count | Should -Be 1
     }
     It 'takes up a session again after a server error, and counts what is left' {
         $fail = { param($Path) if ($Path -like 'v1/code/sessions[?]*') { return @{ status = 200; body = @{ data = @(@{ id = 'cse_x'; last_event_at = '2026-10-04T11:00:00Z' }) } } }; @{ status = 500 } }
