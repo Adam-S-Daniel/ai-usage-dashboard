@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-DbTphVgcRKd0kpjv8AgUGtKcjZOELfXWhWR+zTdd+4E=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-K8xAFZWgYBCRxhVrVeBYGwBUvmVAB1RvSffOxrBXnSE=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -56,6 +56,11 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible,summary:focus-visi
 .legend button.off{opacity:.4}
 .filters{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .filters button{background:var(--zoomwash);border-color:var(--zoom);text-transform:none;letter-spacing:0;font:14px var(--text);border-radius:18px;min-height:44px}
+.filters button[data-undo]{background:var(--sheet);border-color:var(--ink);font-weight:600}
+/* In the sticky bar the filters keep to one line that scrolls sideways, Undo and Show all first. */
+.slicer .filters{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:8px -12px 0;padding:0 12px}
+.slicer .filters::-webkit-scrollbar{display:none}
+.slicer .filters button{flex:0 0 auto;white-space:nowrap}
 .crosshead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .crosshead span{white-space:nowrap}
 select{font:600 14px var(--display);text-transform:uppercase;letter-spacing:.06em;color:var(--ink);background:var(--sheet);border:1px solid var(--rule);border-radius:10px;min-height:44px;padding:0 10px}
@@ -67,7 +72,14 @@ select{font:600 14px var(--display);text-transform:uppercase;letter-spacing:.06e
 .cross td button{border:0;min-width:52px;min-height:44px;font:13px var(--mono);letter-spacing:0;padding:0;width:100%;justify-content:flex-end}
 .cross td.sum{font:600 13px var(--mono)}
 /* The table with a third slice: a model of stacked blocks, drawn by three.js on a canvas that outlives each redraw. */
-.model{padding:0;margin-bottom:8px}
+.model{padding:0;margin-bottom:8px;position:relative}
+.model .fs{position:absolute;top:8px;right:8px;z-index:1;width:44px;padding:0;background:var(--sheet)}
+/* Full screen: the model, its readout and its groups fill the window, over the page. */
+.cubebox.full{position:fixed;inset:0;z-index:30;background:var(--paper);display:flex;flex-direction:column;gap:6px;padding:calc(env(safe-area-inset-top) + 8px) 12px calc(env(safe-area-inset-bottom) + 8px);overflow:auto;overscroll-behavior:contain}
+.cubebox.full .model{flex:1 0 auto;display:flex;flex-direction:column;margin:0}
+.cubebox.full #cube{flex:1 1 auto;height:auto;min-height:260px}
+.cubebox.full .filters,.cubebox.full .legend{margin-top:0}
+html.fullmodel{overflow:hidden}
 #cube{height:clamp(300px,80vw,520px);color:var(--ink2);font-size:14px;outline-offset:-3px;border-radius:12px 12px 0 0}
 #cube:not(:has(canvas)){display:grid;place-items:center;padding:0 16px;text-align:center}
 #cube canvas{display:block;width:100%;height:100%;cursor:grab;touch-action:pan-y;user-select:none;-webkit-user-select:none}
@@ -495,7 +507,7 @@ function busiest(list, week, span) {
 const RATES = [["hour", "Hour"], ["day", "Day"], ["both", "Both"]];
 const rateOf = (v) => (RATES.some(([k]) => k === v) ? v : "hour");
 function savedRate() { try { return rateOf(localStorage.getItem("rateBy")); } catch { return "hour"; } }
-const state = { doc: null, all: null, split: null, week: -1, span: 3 * HOUR, from: null, bucket: null, lane: null, dim: "surface", filters: {}, cross: "where", depth: null, layer: null, tower: null, cube: null, err: null, hours: null, groups: [], rateBy: savedRate(), refresh: null };
+const state = { doc: null, all: null, split: null, week: -1, span: 3 * HOUR, from: null, bucket: null, lane: null, dim: "surface", filters: {}, cross: "where", depth: null, layer: null, tower: null, cube: null, err: null, hours: null, groups: [], rateBy: savedRate(), refresh: null, full: false };
 
 const title = (e) => {
   if (e.routine) return e.routine.name;
@@ -536,6 +548,28 @@ function toggle(dim, key) {
   if (state.filters[dim] === key) delete state.filters[dim];
   else state.filters[dim] = key;
   state.lane = null;
+}
+// Each change of the filters, or of the group lifted out of the model, is a step in the browser's history, so Back
+// and the Undo chip take it back. The first step has no state of its own: nothing filtered.
+const canHistory = () => typeof history === "object" && history !== null && typeof history.pushState === "function";
+const steps = () => (canHistory() && history.state && history.state.steps > 0 ? history.state.steps : 0);
+function remember() {
+  if (canHistory()) history.pushState({ filters: { ...state.filters }, layer: state.layer, steps: steps() + 1 }, "");
+}
+// A state from history is checked like any other input: only known slices, and strings for groups.
+function restore(saved) {
+  const s = saved && typeof saved === "object" ? saved : {};
+  const f = s.filters && typeof s.filters === "object" ? s.filters : {};
+  state.filters = Object.fromEntries(Object.entries(f).filter(([k, v]) => DIMS.some(([d]) => d === k) && typeof v === "string"));
+  state.layer = typeof s.layer === "string" ? s.layer : null;
+  state.lane = null; state.tower = null;
+}
+// Full screen fills the window with the model by itself, and asks the browser for the whole screen where it can.
+function setFull(on) {
+  state.full = on;
+  const d = document;
+  if (on && d.fullscreenEnabled && !d.fullscreenElement && d.documentElement.requestFullscreen) d.documentElement.requestFullscreen().catch((e) => console.warn("Full screen was refused; the model fills the window instead:", e));
+  else if (!on && d.fullscreenElement && d.exitFullscreen) d.exitFullscreen().catch((e) => console.warn("Leaving full screen failed:", e));
 }
 const width = () => Math.max(320, Math.min(1100, ($("#app").clientWidth || 416) - 2));
 const phone = () => ($("#app").clientWidth || 416) < 760;
@@ -750,10 +784,12 @@ function weekCharts(m) {
 const meterParts = (m) => shownOnly(m.climb.map((c) => ({ ...(c.src || c), points: c.points })));
 const dimName = (dim) => DIMS.find(([k]) => k === dim)[1];
 const labelIn = (dim, key, all) => (groups(dim, all).find((g) => g.key === key) || { label: key }).label;
+const UNDO = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5L4 10l5 5"/><path d="M4 10h10a6 6 0 0 1 0 12h-3"/></svg>';
 function filterBar() {
-  if (!filtered()) return "";
-  return `<div class="filters" role="group" aria-label="Filters">${Object.entries(state.filters).map(([dim, key]) =>
-    `<button data-drop="${esc(dim)}">${esc(dimName(dim))}: ${esc(labelIn(dim, key, state.all))} ✕</button>`).join("")}<button data-drop="">Clear</button></div>`;
+  const back = steps() > 0;
+  if (!filtered() && !back) return "";
+  return `<div class="filters" role="group" aria-label="Filters">${back ? `<button data-undo="1" aria-label="Undo the last filter">${UNDO}Undo</button>` : ""}${filtered() ? '<button data-drop="">Show all</button>' : ""}${Object.entries(state.filters).map(([dim, key]) =>
+    `<button data-drop="${esc(dim)}">${esc(dimName(dim))}: ${esc(labelIn(dim, key, state.all))} ✕</button>`).join("")}</div>`;
 }
 
 // One slice against another: every cell, and each row's and column's total, largest first.
@@ -817,9 +853,12 @@ function cubeView(m) {
   state.cube = cb;
   if (state.layer != null && !cb.layers.some((l) => l.key === state.layer)) state.layer = null;
   const names = [dimName(state.dim), dimName(state.cross), dimName(state.depth)];
-  return `<div class="plot model"><div id="cube" tabindex="0" role="img" aria-label="${esc(names.join(" by "))}, as stacked blocks. The table below has each stack’s total."></div><div class="pickout" aria-live="polite">${pickout(cb)}</div></div>
+  const fs = state.full
+    ? '<button class="fs" data-full="0" aria-label="Leave full screen"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v6H3M15 3v6h6M9 21v-6H3M15 21v-6h6"/></svg></button>'
+    : '<button class="fs" data-full="1" aria-label="Full screen"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6M21 9V3h-6M3 15v6h6M21 15v6h-6"/></svg></button>';
+  return `<div class="cubebox${state.full ? " full" : ""}">${state.full ? filterBar() : ""}<div class="plot model"><div id="cube" tabindex="0" role="img" aria-label="${esc(names.join(" by "))}, as stacked blocks. The table below has each stack’s total."></div>${fs}<div class="pickout" aria-live="polite">${pickout(cb)}</div></div>
     <div class="legend" role="group" aria-label="${esc(names[2])}: lift one out">${cb.layers.map((l) => `<button data-layer="${esc(l.key)}" aria-pressed="${state.layer === l.key}" class="${state.layer != null && state.layer !== l.key ? "off" : ""}">${sw(l)}${esc(l.label)} · ${pts(l.total)}%</button>`).join("")}</div>
-    <p class="sub">Height is % of the week’s meter. Each stack is a cell of the table below${cb.cut ? `; the largest ${cb.rows.length} by ${cb.cols.length} are built` : ""}.</p>`;
+    <p class="sub">Height is % of the week’s meter. Each stack is a cell of the table below${cb.cut ? `; the largest ${cb.rows.length} by ${cb.cols.length} are built` : ""}.</p></div>`;
 }
 
 // The week's meter use by the current slice against a second one. Tapping a number filters by both. A third slice
@@ -992,13 +1031,15 @@ function render() {
   const scrolled = [...document.querySelectorAll(".strip")].map((el) => el.scrollLeft);
   const open = $(".sheet"), kept = open && open.scrollTop;
   draw();
+  if (state.full && !(state.doc && state.depth && state.cube)) { setFull(false); draw(); }
+  if (document.documentElement) document.documentElement.classList.toggle("fullmodel", state.full);
   cube3d.sync(state.doc && state.depth ? state.cube : null);
   const again_ = $(".sheet");
   if (again_ && kept) again_.scrollTop = kept;
   [...document.querySelectorAll(".strip")].forEach((el, i) => { el.scrollLeft = scrolled[i] || 0; });
   const slicer = $(".slicer");
   if (slicer && slicer.offsetHeight && document.documentElement) document.documentElement.style.setProperty("--slicer", slicer.offsetHeight + "px");
-  if (data && /^(lane|span|move|top|dim|only|step|cross|depth|layer)$/.test(data[0])) {
+  if (data && /^(lane|span|move|top|dim|only|step|cross|depth|layer|full|undo|drop)$/.test(data[0])) {
     const again = [...document.querySelectorAll(`[data-${data[0]}]`)].find((el) => el.dataset[data[0]] === data[1]);
     if (again && again.focus) again.focus({ preventScroll: true });
   }
@@ -1028,8 +1069,8 @@ function draw() {
   $("#next").disabled = state.week === all.length - 1;
   const missing = doc.roots.filter((r) => !r.ok).map((r) => r.name);
   const present = new Set(m.list.map((e) => keyOf(e, state.dim)));
-  app.innerHTML = `<div class="slicer"><div class="strip" role="group" aria-label="Slice by">${DIMS.map(([k, n]) => `<button data-dim="${k}" aria-pressed="${state.dim === k}">${n}</button>`).join("")}</div></div>
-    <div class="legend" role="group" aria-label="Show only">${state.groups.filter((g) => present.has(g.key)).map((g) => `<button data-only="${esc(g.key)}" aria-pressed="${picked_() === g.key}" class="${picked_() != null && picked_() !== g.key ? "off" : ""}">${sw(g)}${esc(g.label)}</button>`).join("")}</div>${filterBar()}` +
+  app.innerHTML = `<div class="slicer"><div class="strip" role="group" aria-label="Slice by">${DIMS.map(([k, n]) => `<button data-dim="${k}" aria-pressed="${state.dim === k}">${n}</button>`).join("")}</div>${state.full ? "" : filterBar()}</div>
+    <div class="legend" role="group" aria-label="Show only">${state.groups.filter((g) => present.has(g.key)).map((g) => `<button data-only="${esc(g.key)}" aria-pressed="${picked_() === g.key}" class="${picked_() != null && picked_() !== g.key ? "off" : ""}">${sw(g)}${esc(g.label)}</button>`).join("")}</div>` +
     (state.err ? `<p class="warn">▲ Refresh failed: ${esc(state.err)}</p>` : "") +
     (missing.length ? `<p class="warn">▲ Not read last run: ${esc(missing.join(", "))}</p>` : "") +
     (doc.complete === false && !missing.length ? `<p class="sub">${doc.pending_cloud > 0 ? `Still reading ${Math.round(doc.pending_cloud)} cloud sessions.` : "Still reading older logs."}</p>` : "") +
@@ -1361,24 +1402,28 @@ document.addEventListener("pointermove", (e) => {
 });
 document.addEventListener("click", (e) => {
   if (!state.doc) return;
-  const el = e.target.closest && e.target.closest("[data-rise], svg.pick, rect.slot, button[data-span], button[data-move], button[data-clear], button[data-lane], button[data-top], button[data-dim], button[data-only], button[data-all], button[data-step], button[data-drop], button[data-cell], button[data-layer], button[data-rate], summary");
+  const el = e.target.closest && e.target.closest("[data-rise], svg.pick, rect.slot, button[data-span], button[data-move], button[data-clear], button[data-lane], button[data-top], button[data-dim], button[data-only], button[data-all], button[data-step], button[data-drop], button[data-cell], button[data-layer], button[data-rate], button[data-undo], button[data-full], summary");
   if (!el) return;
   if (el.matches("summary")) { state.about = !el.parentElement.open; return; }
   if (el.dataset && el.dataset.rise != null) {
     show(floorTo(state.rises[+el.dataset.rise].from, HOUR), 3 * HOUR); render(); toZoom(); return;
   }
   if (el.matches("svg.pick")) { point(el, e.clientX); return; }
+  // Back restores the filters through popstate, which redraws.
+  if (el.dataset.undo != null) { if (canHistory() && steps() > 0) history.back(); return; }
   if (el.dataset.rate) {
     state.rateBy = rateOf(el.dataset.rate);
     try { localStorage.setItem("rateBy", state.rateBy); } catch { /* the choice lasts this visit */ }
   }
   else if (el.dataset.dim) { state.dim = el.dataset.dim; state.lane = null; state.tower = null; }
-  else if (el.dataset.layer != null) { state.layer = state.layer === el.dataset.layer ? null : el.dataset.layer; state.tower = null; }
-  else if (el.dataset.only != null) toggle(state.dim, el.dataset.only);
-  else if (el.dataset.drop != null) { if (el.dataset.drop) delete state.filters[el.dataset.drop]; else state.filters = {}; }
+  else if (el.dataset.full != null) setFull(el.dataset.full === "1");
+  else if (el.dataset.layer != null) { state.layer = state.layer === el.dataset.layer ? null : el.dataset.layer; state.tower = null; remember(); }
+  else if (el.dataset.only != null) { toggle(state.dim, el.dataset.only); remember(); }
+  else if (el.dataset.drop != null) { if (el.dataset.drop) delete state.filters[el.dataset.drop]; else state.filters = {}; remember(); }
   else if (el.dataset.cell != null) { state.filters[state.dim] = el.dataset.cell; state.filters[state.cross] = el.dataset.col; state.lane = null;
     // A block of the model also names its group in the third slice.
     if (el.dataset.deep != null && state.depth) state.filters[state.depth] = el.dataset.deep;
+    remember();
   }
   else if (el.matches("rect.slot")) { state.bucket = +el.dataset.t; state.lane = null; }
   else if (el.dataset.lane) state.lane = state.lane === el.dataset.lane ? null : el.dataset.lane;
@@ -1404,6 +1449,7 @@ document.addEventListener("change", (e) => {
 // Left and right step the picked five minutes (the whole zoom with Shift); Escape closes the details.
 document.addEventListener("keydown", (e) => {
   if (!state.doc || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === "Escape" && state.full) { setFull(false); render(); e.preventDefault(); return; }
   // On the model, the arrows turn it.
   if (e.target && e.target.id === "cube") {
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") { cube3d.turn(e.key === "ArrowLeft" ? -0.2 : 0.2); e.preventDefault(); }
@@ -1615,6 +1661,11 @@ $("#refresh").addEventListener("click", refresh);
 // iOS shows a button's pressed look only where something listens for touches.
 document.addEventListener("touchstart", () => {}, { passive: true });
 addEventListener("hashchange", load);
+addEventListener("popstate", (e) => { restore(e.state); if (state.doc) render(); });
+// Leaving the browser's full screen (Escape, or its own control) leaves the model's too.
+document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && state.full) { state.full = false; render(); } });
+// A reload keeps the filters it had, and Back still takes them off.
+if (canHistory() && history.state) restore(history.state);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
 setInterval(() => { if (!document.hidden) load(); }, 600000);
 load();
