@@ -80,7 +80,8 @@ test("an encrypted, gzipped timeline is drawn with its work, model, effort and c
   assert.match(p.app(), /opus-5-5/);
   assert.match(p.app(), /high effort/);
   assert.match(p.app(), /class="conf high"/);
-  assert.match(p.app(), /https:\/\/github\.com\/example\/sample-repo\/pull\/4/);
+  const links = [...p.app().matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+  assert.ok(links.some((h) => h === "https://github.com/example/sample-repo/pull/4"));
   assert.equal(p.store.size, 0, "this page never saves a link");
 });
 
