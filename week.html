@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-7swmLho4oVZMYcMg5V7XGfVJ1jRfJUKcaIL3F4lZeT8='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-LTQdkBepN1oqd6CsWFflpODiiAHLX9Qgo01maz3dzUY='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -632,6 +632,8 @@ function riseList() {
 
 // The week's two charts: rate first, then the climb. They only show; the zoom section has its own time controls.
 function weekCharts(m) {
+  // The overlay has a second axis on the right. Both charts make room for it, so their days stay in line.
+  const R = state.rateBy === "both" ? 32 : 8;
   const W = width(), { week } = m, x = (t) => L + ((t - week.start) / WEEK) * (W - L - R);
   const cross = (h) => `<line class="cross" x1="-10" x2="-10" y1="0" y2="${h}" stroke="var(--ink)" stroke-width="1" opacity=".55" visibility="hidden" pointer-events="none"/>`;
 
@@ -651,13 +653,15 @@ function weekCharts(m) {
       if (d.total > 0) r += `<text class="total" x="${Math.max(L + 12, Math.min(W - R - 12, x(d.t) + wide / 2))}" y="${ry(d.total) - 4}" text-anchor="middle">${pts(d.total)}</text>`;
     }
   } else {
-    // Over the hours, each day is a box on a scale of its own: its height compares days, its figure says how much.
+    // Over the hours, each day is a box measured on the right-hand axis, whose gridlines are the left one's.
     let figures = "";
     if (state.rateBy === "both") {
       const most = niceMax(Math.max(0.5, ...perDay.map((d) => d.total)));
+      for (const f of [0, 0.5, 1]) r += `<text class="right" x="${W - R + 4}" y="${ry(max * f) + 4}">${+(most * f).toFixed(2)}</text>`;
+      r += `<text x="${L - 4}" y="-4" text-anchor="end">hour</text><text class="right" x="${W - 2}" y="-4" text-anchor="end">day</text>`;
       for (const d of perDay) {
         if (!(d.total > 0)) continue;
-        const wide = x(d.end) - x(d.t), top = RH - (d.total / most) * (RH - 10);
+        const wide = x(d.end) - x(d.t), top = ry((d.total / most) * max);
         r += `<rect class="daybox" x="${(x(d.t) + 1).toFixed(2)}" y="${top.toFixed(2)}" width="${Math.max(1.4, wide - 2).toFixed(2)}" height="${(RH - top).toFixed(2)}"/>`;
         figures += `<text class="total" x="${Math.max(L + 14, Math.min(W - R - 14, x(d.t) + wide / 2))}" y="${top - 4}" text-anchor="middle">${pts(d.total)}%</text>`;
       }
