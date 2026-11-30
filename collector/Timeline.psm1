@@ -131,6 +131,28 @@ function Test-ScheduledPrompt($Entry) {
     [bool]@($texts | Where-Object { $_ -and $_ -match '^\s*<scheduled-task[\s>]' }).Count
 }
 
+# A prompt, as a mark in the session's time line: which client sent it (only a person's prompt has one) and what kind
+# of thing started the turn. Both are the log's own labels; no prompt text is read. Calls take the latest mark before
+# them. Keyed by time, so reading an entry twice changes nothing.
+function Add-PromptMark($Session, $Entry) {
+    if ((Get-Key $Entry 'type') -ne 'user' -or (Get-Key $Entry 'isMeta') -or (Get-Key $Entry 'toolUseResult') -or (Get-Key $Entry 'isSidechain')) { return }
+    $origin = [string](Get-Key (Get-Key $Entry 'origin') 'kind')
+    $turn = [string](Get-Key $Entry 'turnOrigin')
+    $platform = [string](Get-Key $Entry 'clientPlatform')
+    if (-not ($origin -or $turn -or $platform -or (Get-Key $Entry 'promptSource'))) { return }
+    $at = ConvertTo-Epoch (Get-Key $Entry 'timestamp')
+    if ($null -eq $at) { return }
+    $trigger = if ($turn) { $turn } else { $origin }
+    $client = ''
+    if ($trigger -eq 'human' -or (-not $trigger -and $platform)) {
+        $entrypoint = [string](Get-Key $Entry 'entrypoint')
+        $client = if ($platform) { $platform } elseif ($entrypoint -eq 'cli') { 'terminal' } elseif ($entrypoint -like 'claude-desktop*') { 'desktop-local' } else { '' }
+    }
+    if (-not $Session.Contains('marks')) { $Session['marks'] = @{} }
+    if ($Session.marks.Count -ge 2000) { return }
+    $Session.marks["$at"] = @(($client -replace '[^A-Za-z_-]', ''), ($trigger -replace '[^A-Za-z_-]', ''))
+}
+
 function Add-RowTokens($State, [string]$RowKey, [long[]]$Tokens, [int]$Calls) {
     if (-not $State.rows.Contains($RowKey)) { $State.rows[$RowKey] = @{ n = 0; k = @(0, 0, 0, 0, 0); tools = @{}; skills = @() } }
     $r = $State.rows[$RowKey]
@@ -199,7 +221,7 @@ function Update-FromTranscript {
     $f = $State.files[$Path]
     if (-not $f) {
         $State.next_file++
-        $f = @{ id = "$($State.next_file)"; off = 0; first = $false; at = 0; facts = 1 }
+        $f = @{ id = "$($State.next_file)"; off = 0; first = $false; at = 0; facts = 2 }
         $State.files[$Path] = $f
     }
     $f.at = [datetimeoffset]::new([IO.File]::GetLastWriteTimeUtc($Path)).ToUnixTimeSeconds()
@@ -232,8 +254,9 @@ function Update-FromTranscript {
         $meta = $line.Contains('"type":"custom-title"') -or $line.Contains('"type":"ai-title"') -or
             $line.Contains('"type":"agent-name"') -or $line.Contains('"type":"pr-link"') -or $line.Contains('"type":"bridge-session"')
         $prompt = -not $f.first -and ($line.Contains('"type":"user"') -or $line.Contains('"type":"queue-operation"'))
+        $mark = -not $agentId -and $line.Contains('"type":"user"') -and ($line.Contains('"promptSource"') -or $line.Contains('"turnOrigin"') -or $line.Contains('"clientPlatform"'))
         $snapshot = -not $agentId -and $line.Contains('"prompt_snapshot"') -and $line.Contains('Project: ')
-        if (-not ($assistant -or $meta -or $prompt -or $snapshot)) { continue }
+        if (-not ($assistant -or $meta -or $prompt -or $snapshot -or $mark)) { continue }
         try { $e = $line | ConvertFrom-Json -AsHashtable -Depth 100 }
         catch { Write-Verbose 'skipped an unreadable transcript line'; continue }
         $sid = [string](Get-Key $e 'sessionId')
@@ -264,6 +287,7 @@ function Add-TranscriptEntry {
             if ($s.prs -notcontains $pr -and @($s.prs).Count -lt 12) { $s.prs = @($s.prs) + $pr }
         }
         { $_ -in 'user', 'queue-operation' } {
+            if (-not $AgentId) { Add-PromptMark $s $e }
             $has = (Get-Key $e 'content') ?? (Get-Key (Get-Key $e 'message') 'content')
             if (-not $Source.first -and -not $AgentId -and $has -and -not (Get-Key $e 'isMeta')) {
                 $Source.first = $true
@@ -390,15 +414,24 @@ function Update-FromCloudSession {
 }
 
 function Update-FromCloudFacts($State, [string]$Id, $Record, [scriptblock]$Fetch) {
-    $r = & $Fetch "v1/code/sessions/$Id/teleport-events?limit=1000&from_first_event=true"
-    if ($r.status -eq 400) { $r = & $Fetch "v1/code/sessions/$Id/teleport-events?limit=1000" }
-    if ($r.status -eq 200 -and $State.sessions.Contains($Id)) {
+    $cursor = $null
+    for ($page = 0; $page -lt 20; $page++) {
+        $path = "v1/code/sessions/$Id/teleport-events?limit=1000"
+        $r = & $Fetch ($path + $(if ($cursor) { "&cursor=$([uri]::EscapeDataString($cursor))" } else { '&from_first_event=true' }))
+        if ($r.status -eq 400 -and -not $cursor) { $r = & $Fetch $path }
+        if ($r.status -ne 200 -or -not $State.sessions.Contains($Id)) { break }
+        $s = $State.sessions[$Id]
         foreach ($row in @(Get-Key $r.body 'data')) {
-            $project = Get-ProjectName (Get-Key $row 'payload')
-            if ($project) { $State.sessions[$Id]['project'] = $project; break }
+            $e = Get-Key $row 'payload'
+            if ($null -eq $e) { continue }
+            if (-not (Get-Key $e 'timestamp')) { $e['timestamp'] = Get-Key $row 'created_at' }
+            Add-PromptMark $s $e
+            if (-not (Get-Key $s 'project')) { $project = Get-ProjectName $e; if ($project) { $s['project'] = $project } }
         }
+        $cursor = [string](Get-Key $r.body 'next_cursor')
+        if (-not $cursor) { break }
     }
-    if ($r.status -in 200, 403, 404) { $Record['facts'] = 1 }
+    if ($r.status -in 200, 403, 404) { $Record['facts'] = 2 }
     $r.status
 }
 
@@ -429,7 +462,7 @@ function Update-TimelineCloud {
     $asked = 0
     foreach ($session in $listed) {
         $record = $State.cloud[$session.id]
-        if (-not $record -or (Get-Key $record 'facts') -or -not $record.at) { continue }
+        if (-not $record -or [int](Get-Key $record 'facts') -ge 2 -or -not $record.at) { continue }
         if ($asked -ge 60 -or $watch.Elapsed.TotalSeconds -ge $BudgetSeconds / 2) { break }
         if ((Update-FromCloudFacts $State $session.id $record $Fetch) -in 401, 429) { break }
         $asked++
@@ -450,11 +483,12 @@ function Update-TimelineCloud {
         if ($status -in 401, 429) { throw "timeline: cloud session log failed (HTTP $status)" }
         # Read to the end, or refused for good (a session bound to another device, say): not asked for again until it
         # moves. A server error or a log with pages left is taken up again next run.
-        if ($status -in 200, 403, 404) { $record.at = $session.at; $record['facts'] = 1 }
+        if ($status -in 200, 403, 404) { $record.at = $session.at; $record['facts'] = 2 }
         $done++
         if ($State.sessions.Contains($session.id)) {
             $s = $State.sessions[$session.id]
             $s['kind'] = Get-CloudKind $item
+            $s['origin'] = ([string](Get-Key (Get-Key $item 'config') 'origin')) -replace '[^A-Za-z_-]', ''
             Set-SessionTitle $s (Get-Key $item 'title') 4
             foreach ($o in @(Get-Key (Get-Key $item 'config') 'outcomes')) {
                 $repo = [string](Get-Key (Get-Key $o 'git_info') 'repo')
@@ -475,22 +509,24 @@ function Update-FromTranscriptFacts($State, [string]$Path) {
     foreach ($line in [IO.File]::ReadLines($Path)) {
         $prompt = -not $first -and ($line.Contains('"type":"user"') -or $line.Contains('"type":"queue-operation"'))
         $snapshot = $line.Contains('"prompt_snapshot"') -and $line.Contains('Project: ')
-        if (-not ($prompt -or $snapshot)) { continue }
+        $mark = $line.Contains('"type":"user"') -and ($line.Contains('"promptSource"') -or $line.Contains('"turnOrigin"') -or $line.Contains('"clientPlatform"'))
+        if (-not ($prompt -or $snapshot -or $mark)) { continue }
         try { $e = $line | ConvertFrom-Json -AsHashtable -Depth 100 }
         catch { Write-Verbose 'skipped an unreadable transcript line'; continue }
         $sid = [string](Get-Key $e 'sessionId')
         if (-not $sid -or -not $State.sessions.Contains($sid)) { continue }
         $s = $State.sessions[$sid]
+        Add-PromptMark $s $e
         if ($snapshot) {
             $project = Get-ProjectName $e
-            if ($project) { $s['project'] = $project; break }
+            if ($project) { $s['project'] = $project }
         }
-        elseif (((Get-Key $e 'content') ?? (Get-Key (Get-Key $e 'message') 'content')) -and -not (Get-Key $e 'isMeta')) {
+        elseif (-not $first -and ((Get-Key $e 'content') ?? (Get-Key (Get-Key $e 'message') 'content')) -and -not (Get-Key $e 'isMeta')) {
             $first = $true
             if (Test-ScheduledPrompt $e) { $s['scheduled'] = $true }
         }
     }
-    $f['facts'] = 1
+    $f['facts'] = 2
 }
 
 # Transcripts changed since $Cut, as {path; length; written}. Walking a WSL tree over \\wsl.localhost takes tens of
@@ -541,7 +577,7 @@ function Update-TimelineTranscripts {
         try { Update-FromTranscript -State $State -Path $t.path -Root $t.root }
         catch { $complete = $false; Write-Warning "timeline: one transcript could not be read ($($_.Exception.GetType().Name))" }
     }
-    foreach ($path in @($State.files.Keys | Where-Object { -not (Get-Key $State.files[$_] 'facts') -and $_ -notmatch '[\\/]subagents[\\/]' })) {
+    foreach ($path in @($State.files.Keys | Where-Object { [int](Get-Key $State.files[$_] 'facts') -lt 2 -and $_ -notmatch '[\\/]subagents[\\/]' })) {
         if ($watch.Elapsed.TotalSeconds -ge $BudgetSeconds) { return $false }
         # A stopped WSL distro leaves its files for a later run.
         if (-not (Test-Path -LiteralPath $path)) { continue }
@@ -720,6 +756,7 @@ function ConvertTo-TimelineDocument {
     $models = [Collections.Generic.List[string]]::new()
     $efforts = [Collections.Generic.List[string]]::new()
     $rows = [Collections.Generic.List[object]]::new()
+    $marks = @{}
     foreach ($key in @($State.rows.Keys | Sort-Object)) {
         $p = $key.Split('|')
         $t = [long]$p[0]
@@ -733,6 +770,7 @@ function ConvertTo-TimelineDocument {
                     key = Get-ShortHash $sid; id = $sid.Substring([Math]::Max(0, $sid.Length - 8)); title = $s.title; from_task = [bool]($s.title -and $s.title_rank -eq 0)
                     surface = Get-SessionSurface $s; kind = (Get-Key $s 'kind')
                     project = (Get-Key $s 'project'); scheduled = [bool](Get-Key $s 'scheduled')
+                    entry = (Get-Key $s 'entrypoint'); origin = (Get-Key $s 'origin')
                     repo = $s.repo; branch = (Get-Key $s 'branch'); root = $s.root; remote = [bool]$s.remote; prs = @($s.prs)
                 })
         }
@@ -754,8 +792,19 @@ function ConvertTo-TimelineDocument {
         # The five most used tools; MCP names keep only the server's tool part.
         $tools = @($r.tools.GetEnumerator() | Sort-Object -Property @{ e = { $_.Value }; Descending = $true }, @{ e = { $_.Key } } |
                 Select-Object -First 5 | ForEach-Object { , @(($_.Key -replace '^mcp__.*__', ''), [int]$_.Value) })
+        if (-not $marks.Contains($sid)) {
+            $m = Get-Key $State.sessions[$sid] 'marks'
+            $marks[$sid] = @(if ($m) { $m.Keys | ForEach-Object { , @([long]$_, $m[$_][0], $m[$_][1]) } | Sort-Object { $_[0] } })
+        }
+        # The latest prompt before the bucket ends; the client is the latest person's.
+        $client = ''; $trigger = ''
+        foreach ($mk in $marks[$sid]) {
+            if ($mk[0] -ge $t + 300) { break }
+            if ($mk[1] -or $mk[2] -eq 'human') { $client = $mk[1] }
+            $trigger = $mk[2]
+        }
         $rows.Add(@($t, $sessionIndex[$sid], $ai, $models.IndexOf($p[3]), $efforts.IndexOf($p[4]), [int]$r.n,
-                $tokens[0], $tokens[1], $tokens[2], $tokens[3], $tokens[4], $points.points, $points.assumed, $tools, @(Get-Key $r 'skills' | Where-Object { $_ })))
+                $tokens[0], $tokens[1], $tokens[2], $tokens[3], $tokens[4], $points.points, $points.assumed, $tools, @(Get-Key $r 'skills' | Where-Object { $_ }), $client, $trigger))
     }
     # Meter: a reading is kept when it differs from a neighbor, and at least every half hour, so gaps stay visible.
     $times = @($State.meter.Keys | ForEach-Object { [long]$_ } | Where-Object { $_ -ge $from } | Sort-Object)

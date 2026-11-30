@@ -190,7 +190,11 @@ const mixed = () => {
   ];
   d.agents = [{ id: "a", type: "Explore", desc: "Look around" }];
   const at = (s, points, agent = -1) => { const r = row(T - 2 * H + 300, points, { agent }); r[1] = s; return r; };
+  d.sessions[0].entry = "sdk-cli";
+  d.sessions[2].entry = "sdk-cli";
   d.rows = [at(0, 2), at(1, 1), at(2, 0.5), at(0, 0.25, 0)];
+  for (const [i, client, trigger] of [[0, "ios", "human"], [2, "", "scheduled"], [3, "ios", "human"]]) d.rows[i].push([], client, trigger);
+  for (const r of d.rows) if (r.length === 14 + 3) r.splice(14, r.length - 14, r[r.length - 3], r[r.length - 2], r[r.length - 1]);
   return d;
 };
 
@@ -199,7 +203,10 @@ test("project threads count as project threads wherever they ran, and where they
   const by = (dim) => plain(p.run("(() => { const o = {}; for (const e of state.all) if (!e.inferred) { const k = keyOf(e, input); o[k] = (o[k] || 0) + e.points; } return o; })()", dim));
   assert.deepEqual(by("parent"), { thread: 3.25, headless: 0.5 });
   assert.deepEqual(by("surface"), { thread: 3, headless: 0.5, subagent: 0.25 });
-  assert.deepEqual(by("where"), { Laptop: 2.75, Cloud: 1 });
+  assert.deepEqual(by("where"), { WSL: 2.25, Cloud: 1, Windows: 0.5 });
+  assert.deepEqual(by("client"), { "iPhone app": 2.25, "No person": 0.5, "Not recorded": 1 });
+  assert.deepEqual(by("trigger"), { "A person": 2.25, "A schedule": 0.5, "Not recorded": 1 });
+  assert.deepEqual(by("app"), { "Remote Control": 2.25, "Cloud container": 1, "Headless": 0.5 });
   assert.deepEqual(by("project"), { "Project A": 2.25, "Project B": 1, "No project": 0.5 });
   assert.deepEqual(by("repo"), { alpha: 2.25, beta: 1, gamma: 0.5 });
   assert.deepEqual(by("sched"), { "On demand": 3.25, Scheduled: 0.5 });
@@ -215,6 +222,14 @@ test("choosing a slice regroups the page, and choosing a group shows only it", a
   assert.doesNotMatch(p.app(), /Nightly run|Laptop thread/);
   click(p, { only: "Project B" });
   assert.match(p.app(), /Laptop thread/);
+});
+
+test("week totals and the headline are parts of the meter's rise, also under a filter", async () => {
+  const p = await boot({ file: seal(mixed()) });
+  const total = () => p.run("meterParts(state.model).reduce((t, e) => t + e.points, 0)");
+  assert.equal(total().toFixed(9), "5.000000000");
+  click(p, { only: "thread" });
+  assert.ok(total() < 5 && total() > 0);
 });
 
 test("rate comes before the climb, the zoom is its own marked section, and the old figures are gone", async () => {

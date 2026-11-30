@@ -184,8 +184,26 @@ Describe 'Project and schedule' {
         $st.files[$file].Remove('facts')
         $null = Update-TimelineTranscripts -State $st -Roots @(@{ name = 'windows'; path = $dir; ok = $true }) -Now $script:Now -Days 7
         $st.sessions['session-aaaa'].project | Should -Be 'Sample project'
-        $st.files[$file].facts | Should -Be 1
+        $st.files[$file].facts | Should -Be 2
         (@($st.rows.Values | ForEach-Object { $_.n }) | Measure-Object -Sum).Sum | Should -Be 1
+    }
+}
+
+Describe 'Prompt marks' {
+    It 'gives each call the client of the latest person prompt and the trigger of the latest turn' {
+        $dir = New-Dir; $file = Join-Path $dir 'session-aaaa.jsonl'
+        $prompt = { param($time, $turn, $platform)
+            $e = @{ type = 'user'; sessionId = 'session-aaaa'; timestamp = $time; entrypoint = 'claude-desktop'; promptSource = 'sdk'; turnOrigin = $turn; message = @{ content = 'SECRET-PROMPT' } }
+            if ($platform) { $e.clientPlatform = $platform }
+            ConvertTo-Line $e }
+        Write-Lines $file (& $prompt '2026-10-04T09:00:00Z' 'human' 'ios'), (New-Call -Time '2026-10-04T09:01:00Z' -Request 'a'),
+            (& $prompt '2026-10-04T09:30:00Z' 'scheduled' $null), (New-Call -Time '2026-10-04T09:31:00Z' -Request 'b'),
+            (& $prompt '2026-10-04T10:00:00Z' 'human' $null), (New-Call -Time '2026-10-04T10:01:00Z' -Request 'c')
+        $st = New-TimelineState
+        Update-FromTranscript -State $st -Path $file -Root 'windows'
+        $doc = ConvertTo-TimelineDocument -State $st -Weights (Get-TimelineWeights) -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now $script:Now
+        (@($doc.rows | ForEach-Object { "$($_[15])/$($_[16])" }) -join ' ') | Should -Be 'ios/human ios/scheduled desktop-local/human'
+        ($st | ConvertTo-Json -Depth 10).Contains('SECRET') | Should -Be $false
     }
 }
 
