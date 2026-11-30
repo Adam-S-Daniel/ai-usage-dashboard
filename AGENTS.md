@@ -63,8 +63,12 @@ Workflows name actions by release tag; [`.github/workflows/actions.lock`](.githu
 
 | Job | Salient paths |
 |---|---|
-| `node-test` | `index.html`, `week.html`, `tests/**`, `collector/AiUsage.psm1` and `collector/Timeline.psm1` (encryption interoperability), `.github/workflows/ci.yml`, `.github/workflows/actions.lock` |
+| `node-test` | `index.html`, `week.html`, `vendor/**` (the tests check its hashes), `tests/**`, `collector/AiUsage.psm1` and `collector/Timeline.psm1` (encryption interoperability), `.github/workflows/ci.yml`, `.github/workflows/actions.lock` |
 | `pester` | `collector/AiUsage.psm1`, `collector/Timeline.psm1`, `collector/timeline-weights.json`, `collector/tests/**`, `tests/fixtures/**` (the real loop status fixture), `.github/workflows/*`, `.github/actions/*` (lockfile verification covers every workflow and local action) |
+
+### Vendored three.js
+
+`vendor/three.module.js` and `vendor/three.core.js` are the two build files of the npm package `three`, byte for byte (`.gitattributes` turns off line-ending conversion there). `week.html` imports them only when a third slice is added to its table, and its content security policy allows `'self'` scripts for that alone. Dependabot does not see them. To update: take the newest release at least 7 days old, copy `build/three.module.js`, `build/three.core.js` and `LICENSE` from `npm pack three@<version>`, and change the version and both SHA-256 values in the test "the three.js files are the ones three@... published" in `tests/week.test.mjs`, then look at the model in a browser (`week.html#demo`), since no test draws it.
 
 ### The installed checkout is live
 

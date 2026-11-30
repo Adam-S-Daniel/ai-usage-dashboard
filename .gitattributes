@@ -8,3 +8,5 @@ index.html text eol=lf
 # managed by _agent-guidance: synced tooling is vendored, not this repo's code (see ADR 0048)
 .claude/hooks/** linguist-vendored
 week.html text eol=lf
+# three.js is kept byte for byte as published, so its hashes hold on every checkout
+vendor/** -text linguist-vendored
