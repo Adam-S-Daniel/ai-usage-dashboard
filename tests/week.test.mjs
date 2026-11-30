@@ -280,6 +280,28 @@ test("logged figures are scaled to what the meter holds, with the coefficient sh
   assert.doesNotMatch(q.app(), /Scaled <b>/);
 });
 
+test("a filter stays when the slice changes, and the two-way table reads one slice against another", async () => {
+  const p = await boot({ file: seal(mixed()) });
+  click(p, { dim: "project" });
+  const table = () => p.app().slice(p.app().indexOf('class="cross"'), p.app().indexOf("</table>"));
+  // Projects down, where they ran across.
+  assert.match(table(), /WSL[\s\S]*Cloud[\s\S]*Windows/);
+  assert.match(table(), /data-cell="Project A" data-col="WSL"/);
+  assert.doesNotMatch(table(), /data-cell="Project A" data-col="Cloud"/);
+  click(p, { only: "Project A" });
+  click(p, { dim: "where" });
+  assert.deepEqual(plain(p.run("state.filters")), { project: "Project A" });
+  assert.deepEqual(plain(p.run("[...new Set(shownOnly(meterParts(state.model)).map((e) => keyOf(e, 'where')))]")), ["WSL"]);
+  assert.match(p.app(), /data-drop="project">Project: Project A/);
+  assert.doesNotMatch(p.app(), /Nightly run/);
+  click(p, { drop: "" });
+  assert.deepEqual(plain(p.run("state.filters")), {});
+  p.listeners.change({ target: { dataset: { cross: "" }, value: "model" } });
+  assert.equal(p.run("state.cross"), "model");
+  click(p, { cell: "WSL", col: "opus-5-5" });
+  assert.deepEqual(plain(p.run("state.filters")), { where: "WSL", model: "opus-5-5" });
+});
+
 test("rate comes before the climb, the zoom is its own marked section, and the old figures are gone", async () => {
   const p = await boot({ file: seal(doc()) });
   const html_ = p.app();
