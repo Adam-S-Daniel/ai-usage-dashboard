@@ -569,6 +569,16 @@ test("a tap on Refresh says it is working, then that it checked, then goes back"
   assert.equal(range.textContent, usual);
 });
 
+test("the zoom names its date and Eastern, and its gridlines fall on round Eastern hours", async () => {
+  const p = await boot({ file: seal(doc()) });
+  p.run("state.span = 12 * HOUR; state.from = null; render(); state.from = state.hours.week.start; render()");
+  const zoom = p.app().slice(p.app().indexOf('id="drill"'));
+  assert.match(zoom, /<h2>Zoom · \w{3}, \w{3} \d+.* to .* ET<\/h2>/);
+  const hours = [...zoom.slice(0, zoom.indexOf("</svg></div>")).matchAll(/text-anchor="middle">(\d+)\s([AP]M)</g)].map(([, h, half]) => (Number(h) % 12) + (half === "PM" ? 12 : 0));
+  assert.ok(hours.length >= 3, "labels were read");
+  assert.deepEqual(hours.filter((h) => h % 2 !== 0), []);
+});
+
 test("rate comes before the climb, the zoom is its own marked section, and the old figures are gone", async () => {
   const p = await boot({ file: seal(doc()) });
   const html_ = p.app();

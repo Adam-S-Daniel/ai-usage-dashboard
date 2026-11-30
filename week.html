@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-K8xAFZWgYBCRxhVrVeBYGwBUvmVAB1RvSffOxrBXnSE=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-BIV3QTfOO18obOfxn/7gruQd5GvuO9l7bIGnl/xd/Cs=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -912,7 +912,9 @@ function zoom(m) {
   for (const f of [0, 0.5, 1]) g += `<line x1="${L}" x2="${W - R}" y1="${y(max * f)}" y2="${y(max * f)}" stroke="var(--rule2)"/><text x="${L - 4}" y="${y(max * f) + 4}" text-anchor="end">${+(max * f).toFixed(3)}</text>`;
   const thin = W < 520 ? 2 : 1;
   const tick = thin * (state.span <= 3 * HOUR ? HOUR / 2 : state.span <= 6 * HOUR ? HOUR : state.span <= 12 * HOUR ? 2 * HOUR : 4 * HOUR);
-  for (let t = Math.ceil(from / tick) * tick; t < to; t += tick) g += `<line x1="${x(t)}" x2="${x(t)}" y1="0" y2="${H}" stroke="var(--rule)"/><text x="${x(t)}" y="${H + 16}" text-anchor="middle">${esc(fTime(t).replace(":00", ""))}</text>`;
+  // Gridlines fall on round Eastern clock times (12, 4, 8 and so on), not on round UTC ones.
+  const round = (t) => tick <= HOUR || +fHour(t) % (tick / HOUR) === 0, pace = Math.min(tick, HOUR);
+  for (let t = Math.ceil(from / pace) * pace; t < to; t += pace) if (round(t)) g += `<line x1="${x(t)}" x2="${x(t)}" y1="0" y2="${H}" stroke="var(--rule)"/><text x="${x(t)}" y="${H + 16}" text-anchor="middle">${esc(fTime(t).replace(":00", ""))}</text>`;
   g += bars(slots, x, y, bw);
   const picked = state.bucket != null && state.bucket >= from && state.bucket < to ? state.bucket : null;
   slots.forEach((s) => { g += `<rect class="slot" data-t="${s.t}" x="${x(s.t)}" y="-8" width="${(W - L - R) / n}" height="${H + 8}" fill="transparent"/>`; });
@@ -948,7 +950,7 @@ function zoom(m) {
   }
 
   return `<section class="zoom" id="drill">
-    <div class="zoomhead"><h2>Zoom · ${esc(fStamp(from).replace(/, \w{3} \d+/, ""))} to ${esc(fTime(to))}</h2>
+    <div class="zoomhead"><h2>Zoom · ${esc(fStamp(from))} to ${esc(fTime(to))} ET</h2>
       <div class="tools"><button data-move="-1" aria-label="Earlier"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4L7 12l8 8"/></svg></button>${[1, 3, 6, 12, 24].map((h) => `<button data-span="${h}" aria-pressed="${state.span === h * HOUR}">${h}h</button>`).join("")}<button data-move="1" aria-label="Later"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4l8 8-8 8"/></svg></button></div></div>
     <div class="plot"><svg viewBox="0 -8 ${W} ${H + 30}" height="${H + 30}" role="img" aria-label="Usage per five minutes">${g}</svg></div>
     <h2>Totals <span class="sub">zoom</span></h2>${totals(inSpan)}
