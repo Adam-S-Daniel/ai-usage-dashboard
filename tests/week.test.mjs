@@ -671,3 +671,63 @@ test("a timeline split and encrypted by the PowerShell collector opens in the pa
   const p = await boot({ file: files });
   assert.match(p.app(), /Sample work/);
 });
+
+// A row with the two context sizes the collector adds last: the largest prompt in the bucket and the last one.
+const ctxRow = (t, ctx, last, extra = {}) => [...row(t, 1, extra), [], "", "", ctx, last];
+const zoomOf = async (d) => {
+  const p = await boot({ file: seal(d) });
+  p.run("state.span = 3 * HOUR; state.bucket = null; state.from = input; render()", Math.floor((T - 3 * H) / 300) * 300);
+  return { p, zoom: p.app().slice(p.app().indexOf('id="drill"')) };
+};
+
+test("a session's lane draws its fullness, and the lists flag work past 80% of an inferred 200k window", async () => {
+  const t = Math.floor((T - 2 * H) / 300) * 300;
+  const { zoom } = await zoomOf(doc({ rows: [ctxRow(t, 90000, 90000), ctxRow(t + 300, 170000, 165000), ctxRow(t + 600, 175000, 170000)] }));
+  assert.match(zoom, /<svg class="fill"/);
+  assert.match(zoom, /Context fullness/);
+  assert.match(zoom, /inferred/);
+  assert.match(zoom, /class="ctxrow hot"/);
+  assert.match(zoom, /near full · of 200k/);
+  assert.match(zoom, /Fullest at the end of this window/);
+  assert.match(zoom, /Peak in this window/);
+  assert.match(zoom, /<span class="num">85%<\/span>/);
+  assert.match(zoom, /<span class="num">88%<\/span>/);
+  assert.doesNotMatch(zoom, /compacted/);
+});
+
+test("a call past 200k makes that session's window 1M, and a drop by half is called a compaction", async () => {
+  const t = Math.floor((T - 2 * H) / 300) * 300;
+  const { zoom } = await zoomOf(doc({ rows: [ctxRow(t, 400000, 400000), ctxRow(t + 300, 600000, 600000), ctxRow(t + 600, 800000, 30000)] }));
+  assert.match(zoom, /of 1M · compacted 1×/);
+  assert.match(zoom, /<span class="num">80%<\/span>/);
+  assert.match(zoom, /<span class="num">3\.0%<\/span>/);
+  assert.doesNotMatch(zoom, /of 200k/);
+});
+
+test("a model named in contextWindows takes that size, the longest name prefix first", async () => {
+  const t = Math.floor((T - 2 * H) / 300) * 300;
+  const rows = [ctxRow(t, 100000, 100000)];
+  const named = await zoomOf(doc({ rows, context_windows: { "claude-opus": 500000, "claude-opus-5": 250000 } }));
+  assert.match(named.zoom, /<span class="num">40%<\/span>/);
+  assert.match(named.zoom, /of 250k/);
+  const exact = await zoomOf(doc({ rows, context_windows: { "claude-opus-5-5": 400000, "claude-opus-5": 250000 } }));
+  assert.match(exact.zoom, /<span class="num">25%<\/span>/);
+  assert.match(exact.zoom, /of 400k/);
+});
+
+test("a timeline from before context sizes were collected draws no fullness, and bad sizes are refused", async () => {
+  const { zoom } = await zoomOf(doc());
+  assert.doesNotMatch(zoom, /Context fullness|class="fill"/);
+  for (const bad of [{ rows: [[...ctxRow(T - 7200, 1, 1).slice(0, 17), "big", 1]] }, { context_windows: { "claude-opus-5-5": "big" } }, { context_windows: [1] }]) {
+    const p = await boot({ file: seal(doc(bad)) });
+    assert.match(p.app(), /malformed/);
+  }
+});
+
+test("each day's context windows are joined into one table", async () => {
+  const t = Math.floor((T - 2 * H) / 300) * 300;
+  const a = doc({ rows: [ctxRow(t, 100000, 100000)], context_windows: { "claude-opus-5-5": 400000 } });
+  const b = doc({ rows: [ctxRow(t + 86400, 100000, 100000)] });
+  const p = await boot({ file: seal(a, KEY, [a, b]) });
+  assert.deepEqual(plain(p.run("state.doc.context_windows")), { "claude-opus-5-5": 400000 });
+});

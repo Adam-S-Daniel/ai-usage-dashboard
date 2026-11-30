@@ -177,12 +177,21 @@ function Add-PromptMark($Session, $Entry) {
     $Session.marks["$at"] = @(($client -replace '[^A-Za-z_-]', ''), ($trigger -replace '[^A-Za-z_-]', ''))
 }
 
-function Add-RowTokens($State, [string]$RowKey, [long[]]$Tokens, [int]$Calls) {
+# $Ctx is one call's prompt size (see Get-PromptSize) at $At; the row keeps the largest (cx) and the latest (cl, at ct).
+function Add-RowTokens($State, [string]$RowKey, [long[]]$Tokens, [int]$Calls, [long]$Ctx = 0, [long]$At = 0) {
     if (-not $State.rows.Contains($RowKey)) { $State.rows[$RowKey] = @{ n = 0; k = @(0, 0, 0, 0, 0); tools = @{}; skills = @() } }
     $r = $State.rows[$RowKey]
     $r.n += $Calls
     $r.k = @(0..4 | ForEach-Object { [long]$r.k[$_] + $Tokens[$_] })
+    # Rows saved before context tracking have no cx, cl or ct.
+    if ($Ctx -gt 0) {
+        if ($Ctx -gt [long](Get-Key $r 'cx')) { $r.cx = $Ctx }
+        if ($null -eq (Get-Key $r 'ct') -or $At -ge [long](Get-Key $r 'ct')) { $r.cl = $Ctx; $r.ct = $At }
+    }
 }
+
+# What one call sent: fresh input plus both cache writes plus cache reads, from Get-UsageTokens (output is not in it).
+function Get-PromptSize([long[]]$Tokens) { $Tokens[0] + $Tokens[1] + $Tokens[2] + $Tokens[3] }
 
 # input, 5-minute cache write, 1-hour cache write, cache read, output
 function Get-UsageTokens($Usage) {
@@ -212,7 +221,7 @@ function Add-AssistantEntry($State, $Entry, [string]$FileId, [string]$SessionId,
         $bucket = $at - ($at % $script:BucketSeconds)
         $effort = [string](Get-Key $Entry 'effort')
         $rowKey = "$bucket|$SessionId|$AgentId|$model|$effort"
-        Add-RowTokens $State $rowKey $tokens 1
+        Add-RowTokens $State $rowKey $tokens 1 (Get-PromptSize $tokens) $at
         $seen = @{ f = $FileId; k = $rowKey; o = $tokens[4] }
         $State.seen[$id] = $seen
         # Advisor calls ride inside the request's usage with their own model.
@@ -803,7 +812,7 @@ function Get-SessionSurface($Session) {
 
 # Rows keep their numbers unrounded; the page rounds for display.
 function ConvertTo-TimelineDocument {
-    param($State, $Weights, $Cloud, [object[]]$Roots, [bool]$Complete, [datetimeoffset]$Now, [int]$Days = 21)
+    param($State, $Weights, $Cloud, [object[]]$Roots, [bool]$Complete, [datetimeoffset]$Now, [int]$Days = 21, $ContextWindows = @{})
     # From midnight UTC, so the oldest daily file stays as it is until it leaves.
     $from = $Now.ToUnixTimeSeconds() - $Days * 86400
     $from -= $from % 86400
@@ -860,7 +869,8 @@ function ConvertTo-TimelineDocument {
             $trigger = $mk[2]
         }
         $rows.Add(@($t, $sessionIndex[$sid], $ai, $models.IndexOf($p[3]), $efforts.IndexOf($p[4]), [int]$r.n,
-                $tokens[0], $tokens[1], $tokens[2], $tokens[3], $tokens[4], $points.points, $points.assumed, $tools, @(Get-Key $r 'skills' | Where-Object { $_ }), $client, $trigger))
+                $tokens[0], $tokens[1], $tokens[2], $tokens[3], $tokens[4], $points.points, $points.assumed, $tools, @(Get-Key $r 'skills' | Where-Object { $_ }), $client, $trigger,
+                [long](Get-Key $r 'cx'), [long](Get-Key $r 'cl')))
     }
     # Meter: a reading is kept when it differs from a neighbor, and at least every half hour, so gaps stay visible.
     $times = @($State.meter.Keys | ForEach-Object { [long]$_ } | Where-Object { $_ -ge $from } | Sort-Object)
@@ -882,6 +892,7 @@ function ConvertTo-TimelineDocument {
         weights = $Weights.id; usd_per_point = $Weights.usd_per_point; complete = $Complete
         roots = @($Roots | ForEach-Object { [ordered]@{ name = $_.name; ok = [bool]$_.ok } })
         meter = @($meter); sessions = @($sessions); agents = @($agents); models = @($models); efforts = @($efforts); rows = @($rows)
+        context_windows = $ContextWindows
         cloud = @($Cloud.sessions | Where-Object { $_.times.Max -ge $from } |
                 ForEach-Object { , @($_.surface, @($_.times | Where-Object { $_ -ge $from }), @($_.skills | Select-Object -First 5), $_.id) })
         routines = @($Cloud.routines | Where-Object { $_.end -ge $from -and -not ($_.id -and $sessionIndex.Contains($_.id)) } | ForEach-Object { , @($_.start, $_.end, $_.name, $_.model, $_.usd) })
@@ -1022,6 +1033,7 @@ function Split-TimelineDocument($Doc) {
             schema = 1; generated_at = [datetimeoffset]::FromUnixTimeSeconds($d.at).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ')
             usd_per_point = $Doc.usd_per_point; weights = $Doc.weights; roots = @()
             meter = @($d.meter); sessions = @($d.sessions); agents = @($d.agents); models = @($d.models); efforts = @($d.efforts); rows = @($d.rows)
+            context_windows = (Get-Key $Doc 'context_windows')
             cloud = @(& $stable $d.cloud); routines = @(& $stable $d.routines)
         }
     }
@@ -1071,6 +1083,20 @@ function Send-Timeline {
     $true
 }
 
+# config.json "timeline" "contextWindows": {"<model name>": <tokens>}, for a model whose window is not what the page infers
+# (200k, or 1M once a session's call passes 200k). Entries that are not a plain model name and a size are dropped.
+function Get-ContextWindows($Settings) {
+    $out = [ordered]@{}
+    $given = Get-Key $Settings 'contextWindows'
+    if ($given -isnot [System.Collections.IDictionary] -and $given -isnot [pscustomobject]) { return $out }
+    $pairs = if ($given -is [System.Collections.IDictionary]) { $given.GetEnumerator() | ForEach-Object { @{ k = $_.Key; v = $_.Value } } } else { $given.PSObject.Properties | ForEach-Object { @{ k = $_.Name; v = $_.Value } } }
+    foreach ($p in @($pairs | Sort-Object { $_.k } | Select-Object -First 20)) {
+        $n = 0L
+        if ([string]$p.k -match '^[A-Za-z0-9._-]{1,80}$' -and [long]::TryParse([string]$p.v, [ref]$n) -and $n -ge 1000 -and $n -le 100000000) { $out[[string]$p.k] = $n }
+    }
+    $out
+}
+
 # config.json "timeline": {"publishEveryMinutes": 30, "days": 21, "budgetSeconds": 45, "cloud": true}. Absent: nothing happens.
 function Invoke-AiUsageTimeline {
     [CmdletBinding()]
@@ -1116,7 +1142,7 @@ function Invoke-AiUsageTimeline {
     Remove-OldTimelineData $state $Now
     # Saved before publishing, so a failed publish never loses what was read.
     Save-TimelineState $state $statePath
-    $doc = ConvertTo-TimelineDocument -State $state -Weights (Get-TimelineWeights) -Cloud $cloud -Roots $Roots -Complete $complete -Now $Now -Days $days
+    $doc = ConvertTo-TimelineDocument -State $state -Weights (Get-TimelineWeights) -Cloud $cloud -Roots $Roots -Complete $complete -Now $Now -Days $days -ContextWindows (Get-ContextWindows $settings)
     $json = $doc | ConvertTo-Json -Depth 12 -Compress
     Set-Content -LiteralPath (Join-Path $ConfigDir 'timeline.json') -Value $json -Encoding utf8
     if ($NoPublish) { return }
@@ -1131,4 +1157,4 @@ function Invoke-AiUsageTimeline {
 
 Export-ModuleMember -Function Invoke-AiUsageTimeline, New-TimelineState, Read-TimelineState, Save-TimelineState, Update-FromTranscript,
     Update-TimelineTranscripts, Remove-OldTimelineData, Update-TimelineMeter, Get-CloudActivity, Get-CallPoints, Get-TimelineWeights,
-    ConvertTo-TimelineDocument, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots
+    ConvertTo-TimelineDocument, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows

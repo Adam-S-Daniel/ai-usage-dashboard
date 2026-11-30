@@ -10,13 +10,13 @@ BeforeAll {
     function ConvertTo-Line($Object) { ($Object | ConvertTo-Json -Depth 12 -Compress) }
     function New-Call {
         param($Request = 'req_1', $Session = 'session-aaaa', $Time = '2026-10-04T10:01:00Z', $Output = 100, $Tool,
-            $Model = 'claude-opus-5-5', $Entrypoint = 'claude-desktop', $Uuid = [guid]::NewGuid().ToString())
+            $Model = 'claude-opus-5-5', $Entrypoint = 'claude-desktop', $Uuid = [guid]::NewGuid().ToString(), $Read = 1000)
         $content = if ($Tool) { @(@{ type = 'tool_use'; name = $Tool; input = @{ command = 'SECRET-COMMAND' } }) } else { @(@{ type = 'text'; text = 'SECRET-REPLY' }) }
         ConvertTo-Line ([ordered]@{
                 type = 'assistant'; sessionId = $Session; timestamp = $Time; requestId = $Request; uuid = $Uuid
                 entrypoint = $Entrypoint; effort = 'high'; cwd = 'C:\src\example\sample-repo\.claude\worktrees\one'
                 message = [ordered]@{ model = $Model; content = $content; usage = [ordered]@{
-                        input_tokens = 10; cache_read_input_tokens = 1000; output_tokens = $Output
+                        input_tokens = 10; cache_read_input_tokens = $Read; output_tokens = $Output
                         cache_creation = @{ ephemeral_5m_input_tokens = 20; ephemeral_1h_input_tokens = 30 } } }
             })
     }
@@ -104,6 +104,72 @@ Describe 'Update-FromTranscript' {
         $st = New-TimelineState
         Update-FromTranscript -State $st -Path $file -Root 'windows'
         Get-SessionSurface $st.sessions['session-aaaa'] | Should -Be 'cli'
+    }
+}
+
+Describe 'Context size' {
+    It 'keeps the largest and the latest prompt size per row, by time and not by reading order' {
+        $dir = New-Dir; $file = Join-Path $dir 'session-aaaa.jsonl'
+        # Prompt size is input + both cache writes + cache reads: 10 + 20 + 30 + read.
+        Write-Lines $file (New-Call -Request 'r1' -Time '2026-10-04T10:01:00Z' -Read 1000), (New-Call -Request 'r3' -Time '2026-10-04T10:03:00Z' -Read 500), (New-Call -Request 'r2' -Time '2026-10-04T10:02:00Z' -Read 9000)
+        $st = New-TimelineState
+        Update-FromTranscript -State $st -Path $file -Root 'windows'
+        $r = Get-OnlyRow $st
+        $r.n | Should -Be 3
+        $r.cx | Should -Be 9060
+        $r.cl | Should -Be 560
+    }
+    It 'does not change when the same request grows its output or is copied by a fork' {
+        $dir = New-Dir; $file = Join-Path $dir 'session-aaaa.jsonl'
+        Write-Lines $file (New-Call -Output 40 -Read 2000), (New-Call -Output 90 -Read 2000 -Tool 'Bash')
+        $st = New-TimelineState
+        Update-FromTranscript -State $st -Path $file -Root 'windows'
+        $other = Join-Path $dir 'session-bbbb.jsonl'
+        Write-Lines $other (New-Call -Output 90 -Read 2000 -Session 'session-bbbb')
+        Update-FromTranscript -State $st -Path $other -Root 'windows'
+        $st.rows.Count | Should -Be 1
+        $r = Get-OnlyRow $st
+        ($r.cx, $r.cl) -join ',' | Should -Be '2060,2060'
+        $r.k[4] | Should -Be 90
+    }
+    It 'keeps a different pair for each five-minute bucket, and adds a call to a row saved without them' {
+        $st = New-TimelineState
+        $st.rows['1|s||m|e'] = @{ n = 1; k = @(1, 0, 0, 0, 1); tools = @{}; skills = @() }
+        $dir = New-Dir; $file = Join-Path $dir 'session-aaaa.jsonl'
+        Write-Lines $file (New-Call -Request 'a' -Time '2026-10-04T10:01:00Z' -Read 100), (New-Call -Request 'b' -Time '2026-10-04T10:07:00Z' -Read 300)
+        Update-FromTranscript -State $st -Path $file -Root 'windows'
+        $new = @($st.rows.Keys | Where-Object { $_ -ne '1|s||m|e' } | Sort-Object)
+        $new.Count | Should -Be 2
+        $st.rows[$new[0]].cx | Should -Be 160
+        $st.rows[$new[1]].cx | Should -Be 360
+        $st.rows['1|s||m|e'].Contains('cx') | Should -Be $false
+        InModuleScope Timeline -Parameters @{ st = $st } { param($st) Add-RowTokens $st '1|s||m|e' ([long[]]@(0, 0, 0, 0, 0)) 1 500 99 }
+        $st.rows['1|s||m|e'].cl | Should -Be 500
+    }
+    It 'puts both numbers last in each document row, zero for a row without them, and survives the state file' {
+        $dir = New-Dir; $file = Join-Path $dir 'session-aaaa.jsonl'
+        Write-Lines $file (New-Call -Request 'a' -Time '2026-10-04T10:01:00Z' -Read 100), (New-Call -Request 'b' -Time '2026-10-04T10:02:00Z' -Read 300)
+        $st = New-TimelineState
+        Update-FromTranscript -State $st -Path $file -Root 'windows'
+        $path = Join-Path $dir 'state.json'
+        Save-TimelineState $st $path
+        $st = Read-TimelineState $path
+        $st.rows['1791104400|session-aaaa||claude-opus-5-5|high'] = @{ n = 1; k = @(1, 0, 0, 0, 1); tools = @{}; skills = @() }
+        $doc = ConvertTo-TimelineDocument -State $st -Weights (Get-TimelineWeights) -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now $script:Now -Days 400 -ContextWindows ([ordered]@{ 'claude-opus-5-5' = 1000000 })
+        $rows = @($doc.rows | Sort-Object { $_[0] })
+        $rows.Count | Should -Be 2
+        ($rows[0][17], $rows[0][18]) -join ',' | Should -Be '0,0'
+        ($rows[1][17], $rows[1][18]) -join ',' | Should -Be '360,360'
+        $parts = Split-TimelineDocument $doc
+        $parts['timeline-2026-10-04.json'].context_windows['claude-opus-5-5'] | Should -Be 1000000
+        $parts['timeline-2026-10-04.json'].rows[0].Count | Should -Be 19
+    }
+    It 'reads contextWindows from the config, dropping what is not a model name and a size' {
+        $w = Get-ContextWindows ([pscustomobject]@{ contextWindows = [pscustomobject]@{ 'claude-sonnet-5-5' = 1000000; 'bad name' = 5000; 'claude-x' = 'big'; 'claude-y' = 5 } })
+        ($w.Keys -join ',') | Should -Be 'claude-sonnet-5-5'
+        $w['claude-sonnet-5-5'] | Should -Be 1000000
+        (Get-ContextWindows ([pscustomobject]@{})).Count | Should -Be 0
+        (Get-ContextWindows $null).Count | Should -Be 0
     }
 }
 

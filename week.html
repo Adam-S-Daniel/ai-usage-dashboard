@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ODt+CpUFxZ/wlSf0fFrbRHAY0oDdCS3sMQTUEoM8a7M=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-GqHwd+MBULx2+7kYFL4X0MTrG88gwWoEi66mREIp3ZE=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -125,12 +125,27 @@ svg text.what{font:italic 12px var(--text);paint-order:stroke;stroke:var(--sheet
 .tools{display:flex;gap:6px;justify-content:space-between}
 .tools button{flex:1;padding:0 4px}
 .zoom .plot{margin-top:10px}
-.lane{display:grid;grid-template-columns:minmax(0,1fr) 5ch;grid-template-areas:"name num" "strip strip";gap:2px 8px;width:100%;border:0;border-bottom:1px solid var(--rule2);border-radius:0;text-transform:none;letter-spacing:0;font:14px/1.3 var(--text);text-align:left;padding:6px 0;min-height:44px}
+.lane{display:grid;grid-template-columns:minmax(0,1fr) 5ch;grid-template-areas:"name num" "strip strip" "fill fill";gap:2px 8px;width:100%;border:0;border-bottom:1px solid var(--rule2);border-radius:0;text-transform:none;letter-spacing:0;font:14px/1.3 var(--text);text-align:left;padding:6px 0;min-height:44px}
 .lane[aria-pressed="true"]{background:var(--rule2);color:var(--ink);box-shadow:inset 3px 0 0 var(--zoom);padding-left:6px}
 .lane .name{grid-area:name;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lane.child .name{padding-left:14px;color:var(--ink2);font-style:italic}
 .lane .num{grid-area:num;font:12px var(--mono);text-align:right}
 .lane svg{grid-area:strip;height:12px}
+.lane svg.fill{grid-area:fill;height:22px}
+.fill .near{stroke:var(--mark);stroke-width:1;stroke-dasharray:4 3;vector-effect:non-scaling-stroke;opacity:.7}
+.fill .line{stroke:var(--ink);stroke-width:1.6;vector-effect:non-scaling-stroke}
+.fill .dots{fill:var(--ink)}
+.fulls{display:grid;gap:2px}
+.zoom h3{font:600 13px var(--display);margin:12px 0 4px;color:var(--ink2)}
+.ctxrow{display:grid;grid-template-columns:minmax(0,1fr) 6ch;grid-template-areas:"name num" "share share" "meta meta";gap:2px 8px;width:100%;border:0;border-bottom:1px solid var(--rule2);border-radius:0;text-transform:none;letter-spacing:0;font:14px/1.3 var(--text);text-align:left;padding:6px 0;min-height:44px}
+.ctxrow[aria-pressed="true"]{background:var(--rule2);color:var(--ink);box-shadow:inset 3px 0 0 var(--zoom);padding-left:6px}
+.ctxrow .name{grid-area:name;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ctxrow .num{grid-area:num;font:12px var(--mono);text-align:right}
+.ctxrow .share{grid-area:share;display:block;height:6px;background:var(--rule2);border-radius:3px}
+.ctxrow .share i{display:block;height:100%;background:var(--ink2);border-radius:3px}
+.ctxrow.hot .share i{background:var(--mark)}
+.ctxrow.hot .num,.ctxrow.hot .meta{color:var(--mark)}
+.ctxrow .meta{grid-area:meta;font-size:12px;color:var(--faint)}
 .group{font:600 12px var(--display);text-transform:uppercase;letter-spacing:.09em;margin-top:14px;border-bottom:1px solid var(--ink);padding-bottom:3px}
 .card{border-bottom:1px solid var(--rule);padding:10px 0;font-size:14px}
 .card h3{font:600 15px/1.3 var(--text);margin:0 0 2px;overflow-wrap:anywhere}
@@ -299,7 +314,9 @@ function validate(doc) {
   list(doc.rows, "rows", MAX_ROWS, (r) => Array.isArray(r) && r.length >= 14 && num(r[0]) && idx(r[1], doc.sessions.length) && (r[2] === -1 || idx(r[2], doc.agents.length)) &&
     idx(r[3], doc.models.length) && idx(r[4], doc.efforts.length) && [5, 6, 7, 8, 9, 10].every((k) => num(r[k]) && r[k] >= 0) && onum(r[11]) && onum(r[12]) &&
     Array.isArray(r[13]) && r[13].length <= 8 && r[13].every((t) => Array.isArray(t) && str(t[0]) && num(t[1])) &&
-    (r[14] == null || (Array.isArray(r[14]) && r[14].length <= 8 && r[14].every(str))) && ostr(r[15]) && ostr(r[16]));
+    (r[14] == null || (Array.isArray(r[14]) && r[14].length <= 8 && r[14].every(str))) && ostr(r[15]) && ostr(r[16]) && onum(r[17]) && onum(r[18]));
+  // Window sizes the collector was told about (config.json timeline.contextWindows): model name to tokens.
+  need(doc.context_windows == null || (obj(doc.context_windows) && Object.keys(doc.context_windows).length <= 20 && Object.entries(doc.context_windows).every(([k, v]) => k.length <= 80 && num(v) && v >= 1000)), "context_windows");
   list(doc.cloud, "cloud", MAX_LIST, (c) => Array.isArray(c) && ostr(c[3]) && str(c[0]) && Array.isArray(c[1]) && c[1].length <= 6000 && c[1].every(num) && Array.isArray(c[2]) && c[2].length <= 8 && c[2].every(str));
   list(doc.routines, "routines", MAX_LIST, (c) => Array.isArray(c) && num(c[0]) && num(c[1]) && ostr(c[2]) && ostr(c[3]) && onum(c[4]));
   return doc;
@@ -320,7 +337,7 @@ function entries(doc) {
     const parent = surfaceOf(s);
     return { t: r[0], surface: a ? "subagent" : parent, parent, session: s, agent: a, lane: `${r[1]}/${r[2]}`,
       model: doc.models[r[3]], effort: doc.efforts[r[4]], calls: r[5], input: r[6], write: r[7] + r[8], read: r[9], output: r[10],
-      points: r[11] ?? 0, weighted: r[11] != null, confidence: rowConfidence(r[11], r[12] ?? 1), tools: r[13], skills: r[14] || [], client: r[15] || "", trigger: r[16] || "" };
+      points: r[11] ?? 0, weighted: r[11] != null, confidence: rowConfidence(r[11], r[12] ?? 1), tools: r[13], skills: r[14] || [], client: r[15] || "", trigger: r[16] || "", ctx: r[17] || 0, ctxLast: r[18] || 0 };
   });
   doc.routines.forEach(([start, end, name, model, usd], i) => {
     const first = floorTo(start, BUCKET), n = Math.min(288, Math.max(1, Math.ceil((end - first) / BUCKET)));
@@ -331,6 +348,57 @@ function entries(doc) {
     }
   });
   return out.sort((a, b) => a.t - b.t);
+}
+
+// ---------- context fullness ----------
+// A call's prompt (fresh input plus cache writes and reads) is only a fraction once the window is known, and the logs
+// do not say. So the window is inferred: a size the collector was told for the model (longest name prefix wins), else
+// 1M once any call of that work and model has passed 200k, else 200k.
+const WINDOW_SMALL = 200000, WINDOW_LARGE = 1000000, NEAR_FULL = 0.8;
+const peaks = new WeakMap();
+function peakOf(all) {
+  let by = peaks.get(all);
+  if (!by) {
+    by = new Map();
+    for (const e of all) if (e.ctx > 0) { const k = e.lane + "|" + e.model; by.set(k, Math.max(by.get(k) || 0, e.ctx)); }
+    peaks.set(all, by);
+  }
+  return by;
+}
+function windowFor(e, all, told) {
+  if (told) {
+    if (Object.hasOwn(told, e.model)) return told[e.model];
+    const near = Object.keys(told).filter((k) => e.model.startsWith(k)).sort((a, b) => b.length - a.length)[0];
+    if (near) return told[near];
+  }
+  return (peakOf(all).get(e.lane + "|" + e.model) || 0) > WINDOW_SMALL ? WINDOW_LARGE : WINDOW_SMALL;
+}
+// Per lane in [from, to): the fraction of the window used at the end of each five minutes (the last call's prompt),
+// the largest in that stretch, and how often it fell by half or more (a compaction).
+function fullness(list, all, from, to, told) {
+  const lanes = new Map();
+  for (const e of list) {
+    if (e.t < from || e.t >= to || !(e.ctx > 0)) continue;
+    let l = lanes.get(e.lane);
+    if (!l) lanes.set(e.lane, (l = { e, at: new Map(), window: 0 }));
+    const w = windowFor(e, all, told), b = l.at.get(e.t) || { t: e.t, last: 0, peak: 0 };
+    b.last = Math.max(b.last, e.ctxLast / w); b.peak = Math.max(b.peak, e.ctx / w);
+    l.at.set(e.t, b);
+    l.window = Math.max(l.window, w);
+  }
+  for (const l of lanes.values()) {
+    l.series = [...l.at.values()].sort((a, b) => a.t - b.t);
+    l.now = l.series.at(-1);
+    l.peak = Math.max(...l.series.map((b) => b.peak));
+    l.drops = 0;
+    let before = 0;
+    for (const b of l.series) {
+      const high = Math.max(before, b.peak);
+      if (high >= 0.3 && b.last < high * 0.5) l.drops++;
+      before = b.last;
+    }
+  }
+  return lanes;
 }
 
 // Cloud sessions that left a trace within CLOUD_NEAR of [from, to), nearest first, with the distance in seconds.
@@ -934,7 +1002,26 @@ function zoom(m) {
     for (const [t, v] of l.cells) c += `<rect x="${((t - from) / state.span) * 1000}" y="1" width="${Math.max(2, 1000 / n - 1.5)}" height="16" fill="${groupOf(keyOf(l.e, state.dim)).color}" opacity="${(0.35 + 0.65 * Math.sqrt(v / peak)).toFixed(2)}"/>`;
     return `<svg viewBox="0 0 1000 18" preserveAspectRatio="none" aria-hidden="true">${c}</svg>`;
   };
-  const lane = (l, child) => `<button class="lane${child ? " child" : ""}" data-lane="${esc(l.e.lane)}" aria-pressed="${state.lane === l.e.lane}"><span class="name">${child ? "↳ " : ""}${esc(title(l.e))}</span><span class="num">${pts(l.total)}%</span>${strip(l)}</button>`;
+  const full = fullness(inSpan, state.all || list, from, to, state.doc?.context_windows);
+  // Fullness of the window as a line over the five-minute buckets; the dashed line is where "near full" starts.
+  const fill = (f) => {
+    if (!f) return "";
+    const xs = (t) => ((t - from + BUCKET / 2) / state.span) * 1000, ys = (v) => 22 - Math.min(1, v) * 20;
+    let d = "", dots = "", run = [];
+    const flush = () => { if (run.length === 1) dots += `<rect x="${xs(run[0].t) - 1.5}" y="${ys(run[0].last) - 1.5}" width="3" height="3"/>`; else if (run.length) d += "M" + run.map((b) => `${xs(b.t).toFixed(1)} ${ys(b.last).toFixed(1)}`).join("L"); run = []; };
+    for (const b of f.series) { if (run.length && b.t - run.at(-1).t > BUCKET) flush(); run.push(b); }
+    flush();
+    return `<svg class="fill" viewBox="0 0 1000 24" preserveAspectRatio="none" aria-hidden="true"><line x1="0" x2="1000" y1="${ys(NEAR_FULL)}" y2="${ys(NEAR_FULL)}" class="near"/><path d="${d}" fill="none" class="line"/><g class="dots">${dots}</g></svg>`;
+  };
+  const lane = (l, child) => `<button class="lane${child ? " child" : ""}" data-lane="${esc(l.e.lane)}" aria-pressed="${state.lane === l.e.lane}"><span class="name">${child ? "↳ " : ""}${esc(title(l.e))}</span><span class="num">${pts(l.total)}%</span>${strip(l)}${fill(full.get(l.e.lane))}</button>`;
+  const share = (v) => (v >= 0.995 ? ">99" : (v * 100).toFixed(v < 0.1 ? 1 : 0)) + "%";
+  const size = (n) => (n >= 1e6 ? n / 1e6 + "M" : n / 1e3 + "k");
+  const fullItem = (l, v, extra) => `<button class="ctxrow${v >= NEAR_FULL ? " hot" : ""}" data-lane="${esc(l.e.lane)}" aria-pressed="${state.lane === l.e.lane}"><span class="name">${esc(title(l.e))}</span><span class="num">${share(v)}</span><span class="share"><i style="width:${Math.min(100, v * 100).toFixed(1)}%"></i></span><span class="meta">${v >= NEAR_FULL ? "near full · " : ""}of ${size(l.window)}${l.drops ? ` · compacted ${l.drops}×` : ""}${extra}</span></button>`;
+  const fullest = (by, extra) => [...full.values()].sort((a, b) => by(b) - by(a)).slice(0, 5).map((l) => fullItem(l, by(l), extra(l))).join("");
+  const contextBlock = full.size ? `<h2>Context fullness <span class="sub">share of the window</span></h2>
+    <p class="sub">Window sizes are inferred, since the logs do not record them: 200k, or 1M once a call in that work has gone past 200k${state.doc?.context_windows && Object.keys(state.doc.context_windows).length ? ", and as set in config.json for the models named there" : ""}. A line that drops by half or more is a compaction.</p>
+    <h3>Fullest at the end of this window</h3><div class="fulls">${fullest((l) => l.now.last, (l) => ` · as of ${esc(fTime(l.now.t))}`)}</div>
+    <h3>Peak in this window</h3><div class="fulls">${fullest((l) => l.peak, () => "")}</div>` : "";
   const all = [...lanes.values()], byTotal = (a, b) => b.total - a.total;
   // A subagent in another group than its session (by model, say) is listed under its own.
   const under = new Map(), roots = [];
@@ -954,6 +1041,7 @@ function zoom(m) {
       <div class="tools"><button data-move="-1" aria-label="Earlier"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4L7 12l8 8"/></svg></button>${[1, 3, 6, 12, 24].map((h) => `<button data-span="${h}" aria-pressed="${state.span === h * HOUR}">${h}h</button>`).join("")}<button data-move="1" aria-label="Later"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4l8 8-8 8"/></svg></button></div></div>
     <div class="plot"><svg viewBox="0 -8 ${W} ${H + 30}" height="${H + 30}" role="img" aria-label="Usage per five minutes">${g}</svg></div>
     <h2>Totals <span class="sub">zoom</span></h2>${totals(inSpan)}
+    ${contextBlock}
     <h2>Work <button data-all="1">Details</button></h2>${body || '<p class="sub">Nothing recorded.</p>'}
   </section>`;
 }
@@ -1521,7 +1609,7 @@ const MAX_DAYS = 40;
 // The index lists one file per UTC day. Each is a whole document of its own; they are checked one by one, then joined.
 function join(index, parts) {
   const out = { schema: 1, generated_at: index.generated_at, pending_cloud: index.pending_cloud, complete: index.complete, roots: index.roots, usd_per_point: 1, weights: null,
-    meter: [], models: [], efforts: [], sessions: [], agents: [], rows: [], cloud: [], routines: [] };
+    meter: [], models: [], efforts: [], sessions: [], agents: [], rows: [], cloud: [], routines: [], context_windows: {} };
   const sessions = new Map(), agents = new Map(), traces = new Map();
   const place = (table, known, item) => {
     const key = item.key || item.id;
@@ -1533,6 +1621,7 @@ function join(index, parts) {
   for (const part of parts) {
     validate(part);
     out.usd_per_point = part.usd_per_point; out.weights = part.weights;
+    Object.assign(out.context_windows, part.context_windows);
     const s = part.sessions.map((x) => place(out.sessions, sessions, x)), a = part.agents.map((x) => place(out.agents, agents, x));
     for (const r of part.rows) {
       const row = r.slice();
