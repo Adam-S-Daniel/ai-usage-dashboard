@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-kPcnKE2mH57vQShlhammFOvE5g48v/oC8CSQ62yQGXg='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-YKuOLTMyvMtH6KS/ULPtv9YpYAr5lJ4sMYn0j28ZOxg='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -68,7 +68,6 @@ svg text.day{font:600 12px var(--display);text-transform:uppercase;letter-spacin
 .rise{cursor:pointer}
 svg text.head{font:600 14px var(--display);fill:var(--ink);paint-order:stroke;stroke:var(--sheet);stroke-width:4px}
 svg text.what{font:italic 12px var(--text);paint-order:stroke;stroke:var(--sheet);stroke-width:4px}
-svg text.tag{font:600 11px var(--display);fill:var(--zoom);letter-spacing:.08em}
 .sw{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:6px;vertical-align:-1px}
 .sw.hatch{background-image:repeating-linear-gradient(45deg,transparent 0 2px,var(--sheet) 2px 4px)}
 .bars{list-style:none;margin:0;padding:0}
@@ -465,7 +464,7 @@ function busiest(list, week, span) {
 
 // ---------- drawing ----------
 
-const state = { doc: null, all: null, split: null, week: -1, span: 3 * HOUR, from: null, bucket: null, lane: null, dim: "surface", filters: {}, cross: "where", err: null, hours: null, dragged: false, groups: [] };
+const state = { doc: null, all: null, split: null, week: -1, span: 3 * HOUR, from: null, bucket: null, lane: null, dim: "surface", filters: {}, cross: "where", err: null, hours: null, groups: [] };
 
 const title = (e) => {
   if (e.routine) return e.routine.name;
@@ -608,12 +607,9 @@ function riseList() {
   return `<ul class="bars risers">${state.rises.map((p, i) => `<li><button data-rise="${i}"><span class="mark">${i + 1}</span><span class="what">${esc(p.what)}</span><span class="when">${esc(fShort(p.from))}</span><span class="num">+${p.up}%</span></button></li>`).join("")}</ul>`;
 }
 
-// The week's two charts: rate first, then the climb. Both mark the stretch the zoom section shows.
+// The week's two charts: rate first, then the climb. They only show; the zoom section has its own time controls.
 function weekCharts(m) {
   const W = width(), { week } = m, x = (t) => L + ((t - week.start) / WEEK) * (W - L - R);
-  const zx = x(state.from), zw = Math.max(4, x(week.start + state.span) - L);
-  const sel = (h, tag) => `<rect class="sel" x="${zx}" y="0" width="${zw}" height="${h}" fill="var(--zoomwash)" stroke="var(--zoom)" stroke-width="1.5" pointer-events="none"/>` +
-    (tag ? `<text class="tag" x="${Math.min(W - R - 38, Math.max(L, zx))}" y="-5">ZOOM</text>` : "");
   const cross = (h) => `<line class="cross" x1="-10" x2="-10" y1="0" y2="${h}" stroke="var(--ink)" stroke-width="1" opacity=".55" visibility="hidden" pointer-events="none"/>`;
 
   // Rate: percent of the weekly allowance per hour. One spike must not flatten the rest, so the scale stops near the
@@ -625,7 +621,7 @@ function weekCharts(m) {
   let r = defs() + dayAxis(week, x, RH, W);
   for (const f of [0, 0.5, 1]) r += `<line x1="${L}" x2="${W - R}" y1="${ry(max * f)}" y2="${ry(max * f)}" stroke="var(--rule2)"/><text x="${L - 4}" y="${ry(max * f) + 4}" text-anchor="end">${+(max * f).toFixed(2)}</text>`;
   const bw = Math.max(1.4, (W - L - R) / slots.length - 0.6);
-  r += bars(slots.map((s) => (s.total > max ? { ...s, by: Object.fromEntries(Object.entries(s.by).map(([k, v]) => [k, (v * max) / s.total])) } : s)), x, ry, bw) + sel(RH, true);
+  r += bars(slots.map((s) => (s.total > max ? { ...s, by: Object.fromEntries(Object.entries(s.by).map(([k, v]) => [k, (v * max) / s.total])) } : s)), x, ry, bw);
   for (const s of slots) if (s.total > max) r += `<path d="M${x(s.t) - 2} 4l${bw / 2 + 2} -7l${bw / 2 + 2} 7Z" fill="var(--ink)"/>`;
   r += cross(RH);
 
@@ -634,7 +630,7 @@ function weekCharts(m) {
   const top = Math.max(100, ...m.meter.map((v) => v[1])), cy = (v) => CH - (v / top) * (CH - 8);
   let c = defs() + dayAxis(week, x, CH, W);
   for (const v of [0, 25, 50, 75, 100]) c += `<line x1="${L}" x2="${W - R}" y1="${cy(v)}" y2="${cy(v)}" stroke="var(--rule2)"/><text x="${L - 4}" y="${cy(v) + 4}" text-anchor="end">${v}</text>`;
-  c += climbAreas(m, x, cy) + sel(CH);
+  c += climbAreas(m, x, cy);
   c += `<line x1="${x(week.start)}" y1="${cy(0)}" x2="${x(week.end)}" y2="${cy(100)}" stroke="var(--ink2)" stroke-width="1" stroke-dasharray="5 5"/>`;
   const path = (col) => {
     let d = "", gaps = "", last = null;
@@ -921,7 +917,6 @@ function readout(svg, s) {
   out.textContent = `${fShort(s.t)}  ${slotText(s)}${reading ? `  (meter ${reading[1]}%)` : ""}`;
 }
 
-let drag = null;
 function show(from, span) {
   const week = state.hours.week;
   state.span = span;
@@ -934,33 +929,16 @@ function stepBucket(d) {
   state.bucket = t;
 }
 const toZoom = () => { const z = $("#drill"); if (z && z.scrollIntoView) z.scrollIntoView({ behavior: "smooth" }); };
-document.addEventListener("pointerdown", (e) => {
-  // A label on the chart is its own target, not the start of a drag.
-  const el = e.target.closest && !e.target.closest("[data-rise]") && e.target.closest("svg.pick");
-  state.dragged = false;
-  drag = el && state.doc ? { el, at: pickHour(el, e.clientX).t, x: e.clientX } : null;
-});
-document.addEventListener("pointerup", (e) => {
-  if (!drag) return;
-  const { el, at, x } = drag;
-  drag = null;
-  if (Math.abs(e.clientX - x) < 12) return;   // a tap: the click handler takes it
-  const other = pickHour(el, e.clientX).t;
-  state.dragged = true;
-  show(Math.min(at, other), Math.min(48 * HOUR, Math.abs(other - at) + HOUR));
-  render();
-});
-document.addEventListener("pointercancel", () => { drag = null; });
+// Pointing at or tapping a week chart marks the hour on both and says what was in it. It changes nothing else.
+function point(el, clientX) {
+  const s = pickHour(el, clientX), h = state.hours, at = h.x0 + ((s.t - h.week.start) / WEEK) * h.w;
+  for (const l of document.querySelectorAll("svg.pick line.cross")) { l.setAttribute("x1", at); l.setAttribute("x2", at); l.setAttribute("visibility", "visible"); }
+  readout(el, s);
+}
 document.addEventListener("pointermove", (e) => {
   const el = e.target.closest && e.target.closest("svg.pick");
   if (!el || !state.doc) return;
-  const s = pickHour(el, e.clientX), h = state.hours, x = (t) => h.x0 + ((t - h.week.start) / WEEK) * h.w;
-  for (const l of document.querySelectorAll("svg.pick line.cross")) { l.setAttribute("x1", x(s.t)); l.setAttribute("x2", x(s.t)); l.setAttribute("visibility", "visible"); }
-  if (drag) {
-    const from = Math.min(drag.at, s.t), to = Math.max(drag.at, s.t) + HOUR;
-    for (const r of document.querySelectorAll("svg.pick rect.sel")) { r.setAttribute("x", x(from)); r.setAttribute("width", x(to) - x(from)); }
-  }
-  readout(el, s);
+  point(el, e.clientX);
 });
 document.addEventListener("click", (e) => {
   if (!state.doc) return;
@@ -970,14 +948,7 @@ document.addEventListener("click", (e) => {
   if (el.dataset && el.dataset.rise != null) {
     show(floorTo(state.rises[+el.dataset.rise].from, HOUR), 3 * HOUR); render(); toZoom(); return;
   }
-  if (el.matches("svg.pick")) {
-    if (state.dragged) { state.dragged = false; return; }
-    // Center the zoom on the hour tapped.
-    const s = pickHour(el, e.clientX);
-    show(s.t - floorTo(state.span / 2, HOUR), state.span);
-    render();
-    return;
-  }
+  if (el.matches("svg.pick")) { point(el, e.clientX); return; }
   if (el.dataset.dim) { state.dim = el.dataset.dim; state.lane = null; }
   else if (el.dataset.only != null) toggle(state.dim, el.dataset.only);
   else if (el.dataset.drop != null) { if (el.dataset.drop) delete state.filters[el.dataset.drop]; else state.filters = {}; }

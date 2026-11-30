@@ -311,12 +311,23 @@ test("Duet's channels are marked as Duet's among the projects", async () => {
   assert.ok(plain(p.run("[...new Set(state.all.filter((e) => !e.inferred).map((e) => keyOf(e, 'parent')))]")).includes("duet"));
 });
 
+test("tapping a week chart reads out the hour and leaves the zoom where it is", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const from = p.run("state.from");
+  const out = { textContent: "" };
+  const svg = { dataset: {}, matches: (q) => q === "svg.pick", getBoundingClientRect: () => ({ left: 0, width: 900 }), parentElement: { querySelector: () => out } };
+  p.listeners.click({ clientX: 800, target: { closest: () => svg } });
+  assert.equal(p.run("state.from"), from);
+  assert.match(out.textContent, /meter/);
+  assert.equal(p.listeners.pointerdown, undefined);
+});
+
 test("rate comes before the climb, the zoom is its own marked section, and the old figures are gone", async () => {
   const p = await boot({ file: seal(doc()) });
   const html_ = p.app();
   assert.ok(html_.indexOf(">Rate ") < html_.indexOf(">The climb "));
   assert.match(html_, /class="zoom" id="drill"/);
-  assert.match(html_, />ZOOM<\/text>/);
+  assert.doesNotMatch(html_, />ZOOM<\/text>|class="sel"/);
   assert.doesNotMatch(html_, /Against even pace|>Used</);
 });
 
