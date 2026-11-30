@@ -343,6 +343,18 @@ test("the rate chart toggles between hourly and daily bars and keeps the choice"
   assert.match(again.app(), /% per day/);
 });
 
+test("Both draws the hours over a box for each day and says the day with a tapped hour", async () => {
+  const p = await boot({ file: seal(doc()), saved: { rateBy: "both" } });
+  assert.match(p.app(), /% per hour, day</);
+  assert.match(p.app(), /class="daybox"/);
+  const out = { textContent: "" };
+  const svg = { dataset: { by: "both" }, matches: (q) => q === "svg.pick", getBoundingClientRect: () => ({ left: 0, width: 900 }), parentElement: { querySelector: () => out } };
+  p.listeners.click({ clientX: 450, target: { closest: () => svg } });
+  assert.match(out.textContent, /\(day [\d.<]+%\)/);
+  const bad = await boot({ file: seal(doc()), saved: { rateBy: "<b>" } });
+  assert.match(bad.app(), /% per hour</);
+});
+
 test("rate comes before the climb, the zoom is its own marked section, and the old figures are gone", async () => {
   const p = await boot({ file: seal(doc()) });
   const html_ = p.app();
