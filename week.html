@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-riRPH5d6+OvvNjxOLFcQrQeWrObTkiAjwrekwfQ7shw=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-hMOYohj31sox+KY3xupcbOj2XrAdjDtZ4dzbLfEySOc=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -125,16 +125,32 @@ svg text.what{font:italic 12px var(--text);paint-order:stroke;stroke:var(--sheet
 .tools{display:flex;gap:6px;justify-content:space-between}
 .tools button{flex:1;padding:0 4px}
 .zoom .plot{margin-top:10px}
-.lane{display:grid;grid-template-columns:minmax(0,1fr) 5ch;grid-template-areas:"name num" "strip strip" "fill fill";gap:2px 8px;width:100%;border:0;border-bottom:1px solid var(--rule2);border-radius:0;text-transform:none;letter-spacing:0;font:14px/1.3 var(--text);text-align:left;padding:6px 0;min-height:44px}
+.lane{display:grid;grid-template-columns:minmax(0,1fr) 5ch;grid-template-areas:"name num" "strip ." "fill scale";gap:2px 8px;width:100%;border:0;border-bottom:1px solid var(--rule2);border-radius:0;text-transform:none;letter-spacing:0;font:14px/1.3 var(--text);text-align:left;padding:6px 0;min-height:44px}
 .lane[aria-pressed="true"]{background:var(--rule2);color:var(--ink);box-shadow:inset 3px 0 0 var(--zoom);padding-left:6px}
 .lane .name{grid-area:name;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lane.child .name{padding-left:14px;color:var(--ink2);font-style:italic}
 .lane .num{grid-area:num;font:12px var(--mono);text-align:right}
 .lane svg{grid-area:strip;height:12px}
-.lane svg.fill{grid-area:fill;height:22px}
-.fill .near{stroke:var(--mark);stroke-width:1;stroke-dasharray:4 3;vector-effect:non-scaling-stroke;opacity:.7}
+.lane svg.fill{grid-area:fill;height:30px;margin-top:3px;touch-action:pan-y}
+/* The context chart's frame: a floor at empty, hairlines at half and full and on the zoom's clock ticks, and the scale's two ends in the margin. */
+.fill line{stroke-width:1;vector-effect:non-scaling-stroke}
+.fill .grid{stroke:var(--rule)}
+.fill .floor{stroke:var(--faint)}
+.fill .near{stroke:var(--mark);stroke-dasharray:4 3;opacity:.7}
+.fill .area{fill:var(--ink);opacity:.07}
 .fill .line{stroke:var(--ink);stroke-width:1.6;vector-effect:non-scaling-stroke}
 .fill .dots{fill:var(--ink)}
+.fill .at{stroke:var(--zoom)}
+.lane .scale{grid-area:scale;display:flex;flex-direction:column;justify-content:space-between;align-items:flex-end;height:34px;margin:1px 0 -2px;font:10px/1 var(--mono);color:var(--faint)}
+.lane .scale b{font-weight:400}
+/* While a finger or pointer is on the chart, the margin reads the point under it: how full, and when. */
+.lane .scale.on{color:var(--ink);justify-content:center;gap:3px}
+.lane .scale.on b:first-child{font:600 12px/1 var(--mono)}
+.key{display:flex;flex-wrap:wrap;gap:2px 14px;margin:4px 0 0;font-size:12px;color:var(--ink2)}
+.key span{white-space:nowrap}
+.key i{display:inline-block;width:18px;height:0;vertical-align:middle;margin-right:5px;border-top:1.6px solid var(--ink)}
+.key i.use{width:9px;height:9px;border:0;border-radius:1px;background:var(--ink2);opacity:.6}
+.key i.near{border-top:1px dashed var(--mark)}
 .fulls{display:grid;gap:2px}
 .zoom h3{font:600 13px var(--display);margin:12px 0 4px;color:var(--ink2)}
 .ctxrow{display:grid;grid-template-columns:minmax(0,1fr) 6ch;grid-template-areas:"name num" "share share" "meta meta";gap:2px 8px;width:100%;border:0;border-bottom:1px solid var(--rule2);border-radius:0;text-transform:none;letter-spacing:0;font:14px/1.3 var(--text);text-align:left;padding:6px 0;min-height:44px}
@@ -162,7 +178,7 @@ summary{cursor:pointer;font:600 13px var(--display);text-transform:uppercase;let
 @media (min-width:760px){
   body:has(.sheet) main{margin-right:430px}
   .sheet{left:auto;width:420px;top:0;max-height:none;border-radius:0;border-top:0;border-left:3px solid var(--zoom)}
-  .lane{grid-template-columns:minmax(0,300px) minmax(0,1fr) 6ch;grid-template-areas:"name strip num";align-items:center}
+  .lane{grid-template-columns:minmax(0,300px) minmax(0,1fr) 6ch;grid-template-areas:"name strip num" "name fill scale";align-items:center}
   .lane svg{height:18px}
   .tools{justify-content:flex-start}.tools button{flex:0 0 auto;padding:0 14px}
 }
@@ -382,6 +398,8 @@ function windowFor(e, told) {
   }
   return WINDOW_DEFAULT;
 }
+const ctxShare = (v) => (v >= 0.995 ? ">99" : (v * 100).toFixed(v < 0.1 ? 1 : 0)) + "%";
+const ctxSize = (n) => (n >= 1e6 ? n / 1e6 + "M" : n / 1e3 + "k");
 // Per lane in [from, to): the fraction of the window used at the end of each five minutes (the last call's prompt),
 // the largest in that stretch, and how often it fell by half or more (a compaction).
 function fullness(list, from, to, told) {
@@ -995,7 +1013,9 @@ function zoom(m) {
   const tick = thin * (state.span <= 3 * HOUR ? HOUR / 2 : state.span <= 6 * HOUR ? HOUR : state.span <= 12 * HOUR ? 2 * HOUR : 4 * HOUR);
   // Gridlines fall on round Eastern clock times (12, 4, 8 and so on), not on round UTC ones.
   const round = (t) => tick <= HOUR || +fHour(t) % (tick / HOUR) === 0, pace = Math.min(tick, HOUR);
-  for (let t = Math.ceil(from / pace) * pace; t < to; t += pace) if (round(t)) g += `<line x1="${x(t)}" x2="${x(t)}" y1="0" y2="${H}" stroke="var(--rule)"/><text x="${x(t)}" y="${H + 16}" text-anchor="middle">${esc(fTime(t).replace(":00", ""))}</text>`;
+  const ticks = [];
+  for (let t = Math.ceil(from / pace) * pace; t < to; t += pace) if (round(t)) ticks.push(t);
+  for (const t of ticks) g += `<line x1="${x(t)}" x2="${x(t)}" y1="0" y2="${H}" stroke="var(--rule)"/><text x="${x(t)}" y="${H + 16}" text-anchor="middle">${esc(fTime(t).replace(":00", ""))}</text>`;
   g += bars(slots, x, y, bw);
   const picked = state.bucket != null && state.bucket >= from && state.bucket < to ? state.bucket : null;
   slots.forEach((s) => { g += `<rect class="slot" data-t="${s.t}" x="${x(s.t)}" y="-8" width="${(W - L - R) / n}" height="${H + 8}" fill="transparent"/>`; });
@@ -1015,20 +1035,31 @@ function zoom(m) {
     for (const [t, v] of l.cells) c += `<rect x="${((t - from) / state.span) * 1000}" y="1" width="${Math.max(2, 1000 / n - 1.5)}" height="16" fill="${groupOf(keyOf(l.e, state.dim)).color}" opacity="${(0.35 + 0.65 * Math.sqrt(v / peak)).toFixed(2)}"/>`;
     return `<svg viewBox="0 0 1000 18" preserveAspectRatio="none" aria-hidden="true">${c}</svg>`;
   };
-  const full = fullness(inSpan, from, to, state.doc?.context_windows);
-  // Fullness of the window as a line over the five-minute buckets; the dashed line is where "near full" starts.
+  const full = state.ctx = fullness(inSpan, from, to, state.doc?.context_windows);
+  // Fullness of the window as a line over the five-minute buckets, shaded down to a floor at empty. Hairlines mark half,
+  // full and the bar chart's clock ticks; the dashed line is where "near full" starts. The margin names the scale's ends.
   const fill = (f) => {
     if (!f) return "";
     const xs = (t) => ((t - from + BUCKET / 2) / state.span) * 1000, ys = (v) => 22 - Math.min(1, v) * 20;
-    let d = "", dots = "", run = [];
-    const flush = () => { if (run.length === 1) dots += `<rect x="${xs(run[0].t) - 1.5}" y="${ys(run[0].last) - 1.5}" width="3" height="3"/>`; else if (run.length) d += "M" + run.map((b) => `${xs(b.t).toFixed(1)} ${ys(b.last).toFixed(1)}`).join("L"); run = []; };
+    const across = (v, cls) => `<line x1="0" x2="1000" y1="${ys(v)}" y2="${ys(v)}" class="${cls}"/>`;
+    let d = "", area = "", dots = "", run = [];
+    const flush = () => {
+      if (run.length === 1) dots += `<rect x="${xs(run[0].t) - 1.5}" y="${ys(run[0].last) - 1.5}" width="3" height="3"/>`;
+      else if (run.length) {
+        const path = run.map((b) => `${xs(b.t).toFixed(1)} ${ys(b.last).toFixed(1)}`).join("L");
+        d += "M" + path;
+        area += `M${xs(run[0].t).toFixed(1)} ${ys(0)}L${path}L${xs(run.at(-1).t).toFixed(1)} ${ys(0)}Z`;
+      }
+      run = [];
+    };
     for (const b of f.series) { if (run.length && b.t - run.at(-1).t > BUCKET) flush(); run.push(b); }
     flush();
-    return `<svg class="fill" viewBox="0 0 1000 24" preserveAspectRatio="none" aria-hidden="true"><line x1="0" x2="1000" y1="${ys(NEAR_FULL)}" y2="${ys(NEAR_FULL)}" class="near"/><path d="${d}" fill="none" class="line"/><g class="dots">${dots}</g></svg>`;
+    const grid = ticks.map((t) => { const at = (((t - from) / state.span) * 1000).toFixed(1); return `<line x1="${at}" x2="${at}" y1="${ys(1)}" y2="${ys(0)}" class="grid"/>`; }).join("");
+    return `<svg class="fill" viewBox="0 0 1000 24" preserveAspectRatio="none" aria-hidden="true">${grid}${across(1, "grid")}${across(0.5, "grid")}<path d="${area}" class="area"/>${across(0, "floor")}${across(NEAR_FULL, "near")}<path d="${d}" fill="none" class="line"/><g class="dots">${dots}</g><line class="at" x1="0" x2="0" y1="${ys(1)}" y2="${ys(0)}" visibility="hidden"/></svg><span class="scale" data-top="${size(f.window)}" aria-hidden="true"><b>${size(f.window)}</b><b>0</b></span>`;
   };
-  const lane = (l, child) => `<button class="lane${child ? " child" : ""}" data-lane="${esc(l.e.lane)}" aria-pressed="${state.lane === l.e.lane}"><span class="name">${child ? "↳ " : ""}${esc(title(l.e))}</span><span class="num">${pts(l.total)}%</span>${strip(l)}${fill(full.get(l.e.lane))}</button>`;
-  const share = (v) => (v >= 0.995 ? ">99" : (v * 100).toFixed(v < 0.1 ? 1 : 0)) + "%";
-  const size = (n) => (n >= 1e6 ? n / 1e6 + "M" : n / 1e3 + "k");
+  const about = (f) => (f ? ` title="Context ${share(f.now.last)} of ${size(f.window)} at ${esc(fTime(f.now.t))}, peak ${share(f.peak)}"` : "");
+  const lane = (l, child) => `<button class="lane${child ? " child" : ""}" data-lane="${esc(l.e.lane)}" aria-pressed="${state.lane === l.e.lane}"${about(full.get(l.e.lane))}><span class="name">${child ? "↳ " : ""}${esc(title(l.e))}</span><span class="num">${pts(l.total)}%</span>${strip(l)}${fill(full.get(l.e.lane))}</button>`;
+  const share = ctxShare, size = ctxSize;
   const fullItem = (l, v, extra) => `<button class="ctxrow${v >= NEAR_FULL ? " hot" : ""}" data-lane="${esc(l.e.lane)}" aria-pressed="${state.lane === l.e.lane}"><span class="name">${esc(title(l.e))}</span><span class="num">${share(v)}</span><span class="share"><i style="width:${Math.min(100, v * 100).toFixed(1)}%"></i></span><span class="meta">${v >= NEAR_FULL ? "near full · " : ""}of ${size(l.window)}${l.drops ? ` · compacted ${l.drops}×` : ""}${extra}</span></button>`;
   const fullest = (by, extra) => [...full.values()].sort((a, b) => by(b) - by(a)).slice(0, 5).map((l) => fullItem(l, by(l), extra(l))).join("");
   const contextBlock = full.size ? `<h2>Context fullness <span class="sub">share of the window</span></h2>
@@ -1055,7 +1086,7 @@ function zoom(m) {
     <div class="plot"><svg viewBox="0 -8 ${W} ${H + 30}" height="${H + 30}" role="img" aria-label="Usage per five minutes">${g}</svg></div>
     <h2>Totals <span class="sub">zoom</span></h2>${totals(inSpan)}
     ${contextBlock}
-    <h2>Work <button data-all="1">Details</button></h2>${body || '<p class="sub">Nothing recorded.</p>'}
+    <h2>Work <button data-all="1">Details</button></h2>${body && full.size ? '<p class="key"><span><i class="use"></i>use per five minutes</span><span><i></i>context fullness</span><span><i class="near"></i>80% full</span></p>' : ""}${body || '<p class="sub">Nothing recorded.</p>'}
   </section>`;
 }
 
@@ -1068,8 +1099,10 @@ function sheet(m) {
   const merged = merge(shownOnly(m.list), a, b);
   const rows = state.lane ? merged.filter((r) => r.lane === state.lane) : merged;
   const head = fRange(a, b);
+  const f = state.lane && picked == null && state.ctx ? state.ctx.get(state.lane) : null;
+  const ctxNote = f ? `<p class="sub">Context ${ctxShare(f.now.last)} of ${ctxSize(f.window)} at ${esc(fTime(f.now.t))} · peak ${ctxShare(f.peak)}${f.drops ? ` · compacted ${f.drops}×` : ""}</p>` : "";
   const steps = picked != null ? '<button data-step="-1" aria-label="Five minutes earlier"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4L7 12l8 8"/></svg></button><button data-step="1" aria-label="Five minutes later"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4l8 8-8 8"/></svg></button>' : "";
-  return `<aside class="sheet" aria-label="Details"><div class="bar"><h2>${esc(head)} <span class="sub">≈${pts(rows.reduce((t, r) => t + r.points, 0))}%</span></h2><nav>${steps}<button data-clear="1" aria-label="Close"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button></nav></div>
+  return `<aside class="sheet" aria-label="Details"><div class="bar"><h2>${esc(head)} <span class="sub">≈${pts(rows.reduce((t, r) => t + r.points, 0))}%</span></h2><nav>${steps}<button data-clear="1" aria-label="Close"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button></nav></div>${ctxNote}
     ${rows.slice(0, 40).map(card).join("") || '<p class="sub">Nothing recorded.</p>'}${rows.length > 40 ? `<p class="sub">+${rows.length - 40} smaller</p>` : ""}
     ${state.lane ? "" : maybe(m, a, b)}</aside>`;
 }
@@ -1516,10 +1549,38 @@ function point(el, clientX) {
   for (const l of document.querySelectorAll("svg.pick line.cross")) { l.setAttribute("x1", at); l.setAttribute("x2", at); l.setAttribute("visibility", "visible"); }
   readout(el, s);
 }
+// Pointing at a lane's context chart marks the nearest five minutes and reads it in the chart's margin, in place of the scale.
+let pointed = null;
+function unpoint() {
+  if (!pointed) return;
+  const scale = pointed.nextElementSibling, at = pointed.querySelector("line.at");
+  if (at) at.setAttribute("visibility", "hidden");
+  if (scale) { scale.classList.remove("on"); scale.firstElementChild.textContent = scale.dataset.top; scale.lastElementChild.textContent = "0"; }
+  pointed = null;
+}
+// The reading nearest a moment in a lane's series, or none when the lane was quiet around it.
+function ctxAt(f, t) {
+  let best = null;
+  for (const b of f.series) if (!best || Math.abs(b.t + BUCKET / 2 - t) < Math.abs(best.t + BUCKET / 2 - t)) best = b;
+  return best && Math.abs(best.t + BUCKET / 2 - t) <= Math.max(BUCKET, state.span / 24) ? best : null;
+}
+function pointFill(el, clientX) {
+  const row = el.closest("[data-lane]"), f = row && state.ctx && state.ctx.get(row.dataset.lane), box = el.getBoundingClientRect();
+  const b = f && box.width ? ctxAt(f, state.from + ((clientX - box.left) / box.width) * state.span) : null;
+  if (pointed !== el || !b) unpoint();
+  if (!b) return;
+  pointed = el;
+  const scale = el.nextElementSibling, at = el.querySelector("line.at"), x = ((b.t - state.from + BUCKET / 2) / state.span) * 1000;
+  if (at) { at.setAttribute("x1", x); at.setAttribute("x2", x); at.setAttribute("visibility", "visible"); }
+  if (scale) { scale.classList.add("on"); scale.firstElementChild.textContent = ctxShare(b.last); scale.lastElementChild.textContent = fTime(b.t).replace(/\s*[AP]M$/i, ""); }
+}
 document.addEventListener("pointermove", (e) => {
-  const el = e.target.closest && e.target.closest("svg.pick");
-  if (!el || !state.doc) return;
-  point(el, e.clientX);
+  if (!state.doc || !e.target.closest) return;
+  const chart = e.target.closest("svg.fill");
+  if (chart) { pointFill(chart, e.clientX); return; }
+  unpoint();
+  const el = e.target.closest("svg.pick");
+  if (el) point(el, e.clientX);
 });
 document.addEventListener("click", (e) => {
   if (!state.doc) return;
@@ -1738,13 +1799,15 @@ function demo() {
   const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
   const sessions = [["thread", "Sample: redesign the usage page", "sample-dashboard"], ["thread", "Sample: fix a flaky check", "sample-actions"], ["desktop", "Sample: plan the release", "sample-site"], ["cli", "Sample: refactor parser", "sample-cli"], ["headless", "Sample: nightly eval", "sample-evals"]]
     .map(([surface, title, repo], i) => ({ id: "sample" + i, title, surface, repo, root: i % 2 ? "wsl" : "windows", prs: i ? [] : ["example/sample#1"], project: i < 2 ? ["Sample project A", "Sample project B"][i] : null, scheduled: surface === "headless", entry: ["sdk-cli", "sdk-cli", "claude-desktop", "cli", "sdk-cli"][i] }));
-  const rows = [];
+  const rows = [], held = sessions.map((_, i) => 60000 + i * 90000);
   for (let t = now - 9 * 86400; t < now; t += BUCKET) {
     const block = Math.floor(t / (3 * HOUR)), s = block % sessions.length, busy = (block * 7) % 5 < 2;
     if (!busy || rnd() < 0.35) continue;
     const p = rnd() * 0.12;
-    rows.push([t, s, -1, s % 2, s % 3 === 0 ? 1 : 0, 1 + Math.floor(rnd() * 6), 40, 9000, 21000, 260000, 2400, p * 3, 0.4, [["Read", 3], ["Bash", 2]], s ? [] : ["sample-skill"]]);
-    if (rnd() < 0.25) rows.push([t, s, 0, 1, 0, 3, 20, 12000, 0, 90000, 1800, p * 1.5, 0.1, [["Grep", 4]], [], "ios", "human"]);
+    const before = held[s];
+    held[s] = before > 880000 ? 110000 : before + Math.round(rnd() * 45000);
+    rows.push([t, s, -1, s % 2, s % 3 === 0 ? 1 : 0, 1 + Math.floor(rnd() * 6), 40, 9000, 21000, 260000, 2400, p * 3, 0.4, [["Read", 3], ["Bash", 2]], s ? [] : ["sample-skill"], "", "", Math.max(before, held[s]), held[s]]);
+    if (rnd() < 0.25) rows.push([t, s, 0, 1, 0, 3, 20, 12000, 0, 90000, 1800, p * 1.5, 0.1, [["Grep", 4]], [], "ios", "human", 102000, 102000]);
   }
   const meter = [];
   let used = 0, exact = 0, next = 0;
