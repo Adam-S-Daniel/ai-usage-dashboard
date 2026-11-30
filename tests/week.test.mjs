@@ -232,6 +232,12 @@ test("week totals and the headline are parts of the meter's rise, also under a f
   assert.ok(total() < 5 && total() > 0);
 });
 
+test("the logs' own labels read in words", async () => {
+  const p = await boot({ file: seal(doc()) });
+  assert.deepEqual(plain(p.run('[named(CLIENTS, "claude-in-hearth"), named(TRIGGERS, "system"), named(CLIENTS, "something_new"), named(CLIENTS, "")]')),
+    ["Project chat", "The system", "something_new", "Not recorded"]);
+});
+
 test("rate comes before the climb, the zoom is its own marked section, and the old figures are gone", async () => {
   const p = await boot({ file: seal(doc()) });
   const html_ = p.app();

@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-k0MnYohW9vM7XUjQ1Dr4PDkGsSKwIrU2+we/esEOuCE='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-79/xU7BM4LyvpIYUQOUyNzhZZyKSjI1HlQvSO2GAoZA='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -141,8 +141,8 @@ function repoOf(session) {
 }
 const effortName = (e) => e || "None";
 // The log's own labels, in words. A label this page does not know is shown as it is.
-const CLIENTS = { ios: "iPhone app", android: "Android app", desktop_app: "Desktop app", web_claude_ai: "Browser", web: "Browser", terminal: "Terminal", cli: "Terminal" };
-const TRIGGERS = { human: "A person", scheduled: "A schedule", task_notification: "Background task", "task-notification": "Background task", peer: "Another session", sdk: "Script" };
+const CLIENTS = { ios: "iPhone app", android: "Android app", desktop_app: "Desktop app", web_claude_ai: "Browser", web: "Browser", "claude-in-hearth": "Project chat", terminal: "Terminal", cli: "Terminal" };
+const TRIGGERS = { human: "A person", scheduled: "A schedule", task_notification: "Background task", "task-notification": "Background task", peer: "Another session", sdk: "Script", system: "The system" };
 const named = (map, key) => (!key ? "Not recorded" : Object.hasOwn(map, key) ? map[key] : key);
 // The program that ran the session.
 function appOf(e) {
