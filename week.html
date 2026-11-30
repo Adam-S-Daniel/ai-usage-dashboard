@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-gd9jXh/MAJTnNU9f1ISO0tcCrgBGoAKUnWz6ElPyj0o='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-7swmLho4oVZMYcMg5V7XGfVJ1jRfJUKcaIL3F4lZeT8='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -62,7 +62,8 @@ select{font:600 14px var(--display);text-transform:uppercase;letter-spacing:.06e
 .ratehead{display:flex;align-items:flex-end;justify-content:space-between;gap:8px;margin:14px 0 6px}
 .ratehead h2{margin:0 0 4px}
 .ratehead div{display:flex;gap:6px}
-svg text.total{fill:var(--ink);font-weight:600}
+svg text.total{fill:var(--ink);font-weight:600;paint-order:stroke;stroke:var(--sheet);stroke-width:3px}
+svg rect.daybox{fill:var(--rule2);stroke:var(--ink2);stroke-width:1}
 .plot{background:var(--sheet);border:1px solid var(--rule);border-radius:12px;padding:4px 0 0;overflow:hidden}
 .readout{min-height:20px;font:12px/1.5 var(--mono);color:var(--ink2);padding:0 8px 4px;white-space:nowrap;overflow-x:auto;scrollbar-width:none}
 /* A day’s breakdown is long and does not change as a finger moves, so it wraps. */
@@ -470,8 +471,10 @@ function busiest(list, week, span) {
 
 // ---------- drawing ----------
 
-// The rate chart's bars: one an hour, or one a day. The choice is kept on the device.
-function savedRate() { try { return localStorage.getItem("rateBy") === "day" ? "day" : "hour"; } catch { return "hour"; } }
+// The rate chart's bars: one an hour, one a day, or the hours over a box for each day. The choice is kept on the device.
+const RATES = [["hour", "Hour"], ["day", "Day"], ["both", "Both"]];
+const rateOf = (v) => (RATES.some(([k]) => k === v) ? v : "hour");
+function savedRate() { try { return rateOf(localStorage.getItem("rateBy")); } catch { return "hour"; } }
 const state = { doc: null, all: null, split: null, week: -1, span: 3 * HOUR, from: null, bucket: null, lane: null, dim: "surface", filters: {}, cross: "where", err: null, hours: null, groups: [], rateBy: savedRate() };
 
 const title = (e) => {
@@ -648,9 +651,21 @@ function weekCharts(m) {
       if (d.total > 0) r += `<text class="total" x="${Math.max(L + 12, Math.min(W - R - 12, x(d.t) + wide / 2))}" y="${ry(d.total) - 4}" text-anchor="middle">${pts(d.total)}</text>`;
     }
   } else {
+    // Over the hours, each day is a box on a scale of its own: its height compares days, its figure says how much.
+    let figures = "";
+    if (state.rateBy === "both") {
+      const most = niceMax(Math.max(0.5, ...perDay.map((d) => d.total)));
+      for (const d of perDay) {
+        if (!(d.total > 0)) continue;
+        const wide = x(d.end) - x(d.t), top = RH - (d.total / most) * (RH - 10);
+        r += `<rect class="daybox" x="${(x(d.t) + 1).toFixed(2)}" y="${top.toFixed(2)}" width="${Math.max(1.4, wide - 2).toFixed(2)}" height="${(RH - top).toFixed(2)}"/>`;
+        figures += `<text class="total" x="${Math.max(L + 14, Math.min(W - R - 14, x(d.t) + wide / 2))}" y="${top - 4}" text-anchor="middle">${pts(d.total)}%</text>`;
+      }
+    }
     const bw = Math.max(1.4, (W - L - R) / slots.length - 0.6);
     r += bars(slots.map((s) => (s.total > max ? { ...s, by: Object.fromEntries(Object.entries(s.by).map(([k, v]) => [k, (v * max) / s.total])) } : s)), x, ry, bw);
     for (const s of slots) if (s.total > max) r += `<path d="M${x(s.t) - 2} 4l${bw / 2 + 2} -7l${bw / 2 + 2} 7Z" fill="var(--ink)"/>`;
+    r += figures;
   }
   r += cross(RH);
 
@@ -699,9 +714,10 @@ function weekCharts(m) {
   });
   c += cross(CH);
   state.hours = { slots, days: perDay, week, x0: L, w: W - L - R, W };
-  const by = (k, label) => `<button data-rate="${k}" aria-pressed="${state.rateBy === k}">${label}</button>`;
-  return `<div class="ratehead"><h2>Rate <span class="sub">% per ${state.rateBy}</span></h2><div role="group" aria-label="Rate by">${by("hour", "Hour")}${by("day", "Day")}</div></div>
-    <div class="plot"><svg class="pick" data-by="${state.rateBy}" tabindex="0" viewBox="0 -16 ${W} ${RH + 38}" height="${RH + 38}" role="img" aria-label="Usage rate per ${state.rateBy}">${r}</svg><div class="readout" aria-live="polite"></div></div>
+  const toggles = RATES.map(([k, label]) => `<button data-rate="${k}" aria-pressed="${state.rateBy === k}">${label}</button>`).join("");
+  const unit = state.rateBy === "both" ? "% per hour, day" : "% per " + state.rateBy;
+  return `<div class="ratehead"><h2>Rate <span class="sub">${unit}</span></h2><div role="group" aria-label="Rate by">${toggles}</div></div>
+    <div class="plot"><svg class="pick" data-by="${state.rateBy}" tabindex="0" viewBox="0 -16 ${W} ${RH + 38}" height="${RH + 38}" role="img" aria-label="Usage rate, ${unit}">${r}</svg><div class="readout" aria-live="polite"></div></div>
     <h2>The climb <span class="sub">% of week</span></h2>
     <div class="plot"><svg class="pick" tabindex="0" viewBox="0 -12 ${W} ${CH + 34}" height="${CH + 34}" role="img" aria-label="Cumulative use through the week against an even pace">${c}</svg><div class="readout" aria-live="polite"></div></div>${W < 640 ? riseList() : ""}`;
 }
@@ -947,7 +963,8 @@ function readout(svg, s) {
   if (!out) return;
   const reading = [...state.model.meter].reverse().find((r) => r[0] <= (s.end ?? s.t + HOUR));
   const when = s.end == null ? fShort(s.t) : fDay(s.t) + (s.end - s.t < 23 * HOUR ? " (part day)" : "");
-  out.textContent = `${when}  ${slotText(s)}${reading ? `  (meter ${reading[1]}%)` : ""}`;
+  const day = svg.dataset.by === "both" && state.hours.days.find((d) => s.t < d.end);
+  out.textContent = `${when}  ${day ? `(day ${pts(day.total)}%)  ` : ""}${slotText(s)}${reading ? `  (meter ${reading[1]}%)` : ""}`;
 }
 
 function show(from, span) {
@@ -983,7 +1000,7 @@ document.addEventListener("click", (e) => {
   }
   if (el.matches("svg.pick")) { point(el, e.clientX); return; }
   if (el.dataset.rate) {
-    state.rateBy = el.dataset.rate === "day" ? "day" : "hour";
+    state.rateBy = rateOf(el.dataset.rate);
     try { localStorage.setItem("rateBy", state.rateBy); } catch { /* the choice lasts this visit */ }
   }
   else if (el.dataset.dim) { state.dim = el.dataset.dim; state.lane = null; }
