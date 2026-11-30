@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-BIV3QTfOO18obOfxn/7gruQd5GvuO9l7bIGnl/xd/Cs=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ODt+CpUFxZ/wlSf0fFrbRHAY0oDdCS3sMQTUEoM8a7M=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -1092,7 +1092,7 @@ const THREE_URL = "./vendor/three.module.js";
 const cube3d = (() => {
   let T = null, loading = null, failed = null, gl = null, built = null, raf = 0, drag = null, spin = 0, swing = null;
   const view = { az: -0.62, el: 0.6 };
-  const FOOT = 0.64, RISE = 700, LETTER = 0.4;
+  const FOOT = 0.64, RISE = 700, LETTER = 0.56;
   const calm = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const inked = (v) => { const m = /^var\((--[\w-]+)\)$/.exec(v); return m ? css(m[1]) : v; };
@@ -1107,9 +1107,10 @@ const cube3d = (() => {
   // Words drawn in the page's own display face, to lie on the table or stand by the ruler.
   function words(str, color) {
     const c = document.createElement("canvas"), g = c.getContext("2d"), px = 44;
-    const set = () => { g.font = `600 ${px}px ${css("--display")}`; if ("letterSpacing" in g) g.letterSpacing = "2px"; };
+    const set = () => { g.font = `700 ${px}px ${css("--display")}`; if ("letterSpacing" in g) g.letterSpacing = "2px"; };
     set();
-    c.width = Math.ceil(g.measureText(str).width) + 10; c.height = Math.ceil(px * 1.4);
+    // A tight box: the letters fill most of the label's height, so they read at phone size.
+    c.width = Math.ceil(g.measureText(str).width) + 10; c.height = Math.ceil(px * 1.15);
     set();
     g.fillStyle = color; g.textBaseline = "middle"; g.fillText(str, 5, c.height / 2 + 2);
     const map = new T.CanvasTexture(c);
@@ -1190,10 +1191,11 @@ const cube3d = (() => {
     // Names lie flat beside the plinth and run outward from it. Each edge has its twin on the far side; the pair
     // nearer the eye is shown, turned to read left to right.
     // The outline that must stay in view: the plinth, the top of the tallest stack, and the far ends of the names shown.
-    const labels = [], bounds = [];
+    // A phone's names are cut shorter, so the model can be drawn larger; the readout and the table carry them whole.
+    const labels = [], bounds = [], cut = phone() ? 15 : 18;
     for (const a of [-1, 1]) for (const c of [-1, 1]) bounds.push([a * (nc / 2 + 0.5), -0.14, c * (nr / 2 + 0.5), null], [a * (nc / 2 + 0.5), hmax + 0.35, c * (nr / 2 + 0.5), null]);
     const flat = (str, x, z, angle, side) => {
-      const { map, ratio } = words(short(str, 18).toUpperCase(), ink2), len = LETTER * ratio, g = new T.Group();
+      const { map, ratio } = words(short(str, cut).toUpperCase(), ink), len = LETTER * ratio, g = new T.Group();
       bounds.push([x + Math.cos(angle) * (len + 0.1), -0.14, z - Math.sin(angle) * (len + 0.1), side]);
       const mesh = new T.Mesh(keep(new T.PlaneGeometry(len, LETTER)), keep(new T.MeshBasicMaterial({ map: keep(map), transparent: true, depthWrite: false })));
       mesh.rotation.x = -Math.PI / 2;
@@ -1230,7 +1232,7 @@ const cube3d = (() => {
     for (const s of b.marks) { b.root.remove(s); s.material.map.dispose(); s.material.dispose(); }
     b.marks = [0.5, 1].map((f) => {
       const { map, ratio } = words(pts(b.max * f) + "%", b.ink2), s = new T.Sprite(new T.SpriteMaterial({ map, transparent: true, depthTest: false }));
-      s.scale.set(0.4 * ratio, 0.4, 1); s.center.set(1.2, 0.5); s.position.set(b.pole.position.x, f * b.hmax, b.pole.position.z);
+      s.scale.set(LETTER * ratio, LETTER, 1); s.center.set(1.2, 0.5); s.position.set(b.pole.position.x, f * b.hmax, b.pole.position.z);
       b.root.add(s);
       return s;
     });
@@ -1301,7 +1303,7 @@ const cube3d = (() => {
       x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy);
     }
     // The ruler's figures stand to its left, whichever way the model faces.
-    x0 = Math.min(x0, px * ca + pz * sa - 2);
+    x0 = Math.min(x0, px * ca + pz * sa - 2.6);
     // The names change sides as the model turns, and the frame follows them smoothly.
     const want = [Math.min((w - 20) / (x1 - x0), (h - 20) / (y1 - y0)), (x0 + x1) / 2, (y0 + y1) / 2];
     b.lens = b.lens && !calm() ? b.lens.map((v, i) => v + (want[i] - v) * 0.16) : want;
@@ -1345,7 +1347,7 @@ const cube3d = (() => {
         if (gl.canvas.parentNode !== host) { host.textContent = ""; host.appendChild(gl.canvas); }
         const w = host.clientWidth || 320, h = host.clientHeight || 330;
         if (w !== gl.w || h !== gl.h) { gl.w = w; gl.h = h; gl.renderer.setSize(w, h, false); }
-        const sig = JSON.stringify([model.rows, model.cols, model.layers, model.towers, css("--sheet")]);
+        const sig = JSON.stringify([model.rows, model.cols, model.layers, model.towers, css("--sheet"), phone()]);
         if (!built || built.sig !== sig) build(model, sig);
         aim();
         cancelAnimationFrame(raf); raf = 0;
