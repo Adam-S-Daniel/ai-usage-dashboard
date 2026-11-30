@@ -333,6 +333,18 @@ Describe 'Update-TimelineCloud' {
         $null = Update-TimelineCloud -State $st -Fetch $fetch -Now $script:Now.AddMinutes(10) -Days 7 -Runs $runs
         @($asked | Where-Object { $_ -eq 'v1/code/sessions/cse_r1' }).Count | Should -Be 1
     }
+    It 'reads the list of trigger-started sessions and marks them scheduled' {
+        $fetch = {
+            param($Path)
+            if ($Path -like '*only_trigger_sessions=true*') { return @{ status = 200; body = @{ data = @(@{ id = 'cse_fired'; last_event_at = '2026-10-04T11:00:00Z'; config = @{ origin = 'fire_routine' } }) } } }
+            if ($Path -like 'v1/code/sessions[?]*') { return @{ status = 200; body = @{ data = @() } } }
+            @{ status = 200; body = @{ data = @(@{ created_at = '2026-10-04T10:00:00Z'; payload = @{ type = 'assistant'; requestId = [guid]::NewGuid().ToString(); message = @{ model = 'claude-sonnet-5-5'; usage = @{ output_tokens = 1 } } } }) } }
+        }
+        $st = New-TimelineState
+        $null = Update-TimelineCloud -State $st -Fetch $fetch -Now $script:Now -Days 7
+        $st.sessions['cse_fired'].kind | Should -Be 'Routine'
+        $st.sessions['cse_fired'].scheduled | Should -Be $true
+    }
     It 'stops with a fixed phrase when the login is refused' {
         $message = try { Update-TimelineCloud -State (New-TimelineState) -Fetch { param($Path) $null = $Path; @{ status = 401 } } -Now $script:Now -Days 7 } catch { $_.Exception.Message }
         $message | Should -Be 'timeline: cloud session list failed (HTTP 401)'
