@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-eCFEefnbRvzgYcs2N/7T8i2yxxubQGkZ36TWpU+tTnI='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-k0MnYohW9vM7XUjQ1Dr4PDkGsSKwIrU2+we/esEOuCE='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -141,7 +141,7 @@ function repoOf(session) {
 }
 const effortName = (e) => e || "None";
 // The log's own labels, in words. A label this page does not know is shown as it is.
-const CLIENTS = { ios: "iPhone app", android: "Android app", desktop_app: "Desktop app", "desktop-local": "Desktop app", web_claude_ai: "Browser", web: "Browser", terminal: "Terminal", cli: "Terminal" };
+const CLIENTS = { ios: "iPhone app", android: "Android app", desktop_app: "Desktop app", web_claude_ai: "Browser", web: "Browser", terminal: "Terminal", cli: "Terminal" };
 const TRIGGERS = { human: "A person", scheduled: "A schedule", task_notification: "Background task", "task-notification": "Background task", peer: "Another session", sdk: "Script" };
 const named = (map, key) => (!key ? "Not recorded" : Object.hasOwn(map, key) ? map[key] : key);
 // The program that ran the session.
@@ -151,7 +151,7 @@ function appOf(e) {
   const entry = s.entry || "";
   if (entry.startsWith("claude-desktop")) return "Desktop app";
   if (entry === "cli") return "Terminal";
-  if (entry.startsWith("sdk")) return s.surface === "thread" || s.remote ? "Remote Control" : "Headless";
+  if (entry.startsWith("sdk")) return s.surface === "thread" ? "Project thread runner" : "Headless";
   if (entry === "local-agent" || s.root === "cowork") return "Cowork";
   return "Not recorded";
 }
@@ -169,7 +169,8 @@ function keyOf(e, dim) {
     case "repo": return s ? repoOf(s) : "No repo";
     case "sched": return e.routine || s.scheduled || e.parent === "routine" ? "Scheduled" : e.parent === "headless" ? "Script-run, unknown" : "On demand";
     case "where": return e.routine ? "Cloud" : named(PLACES, s.root);
-    case "client": return e.routine ? "No person" : e.client ? named(CLIENTS, e.client) : e.trigger && e.trigger !== "human" ? "No person" : "Not recorded";
+    // A turn no person started was not driven from anywhere, whatever the last prompt came from.
+    case "client": return e.routine || (e.trigger && e.trigger !== "human") ? "No person" : e.client ? named(CLIENTS, e.client) : "Not recorded";
     case "trigger": return e.routine ? "A schedule" : named(TRIGGERS, e.trigger);
     case "app": return appOf(e);
     case "model": return modelName(e.model);
@@ -747,7 +748,7 @@ function card(r) {
   if (r.agent) meta.push(`${r.agent.type || "subagent"} of “${sessionName(s)}”`);
   if (s && !r.agent) meta.push([s.project, s.repo, s.branch, s.root === "cloud" ? "cloud" : s.root, s.scheduled ? "scheduled" : null].filter(Boolean).join(" · "));
   if (r.skills.length) meta.push("skills: " + r.skills.join(", "));
-  if (logged && (r.client || r.trigger)) meta.push([appOf(r), r.client ? "driven from " + named(CLIENTS, r.client) : "", r.trigger ? "started by " + named(TRIGGERS, r.trigger).toLowerCase() : ""].filter(Boolean).join(" · "));
+  if (logged && (r.client || r.trigger)) meta.push([appOf(r), r.client ? (r.trigger && r.trigger !== "human" ? "last prompt from " : "driven from ") + named(CLIENTS, r.client) : "", r.session.remote ? "Remote Control" : "", r.trigger ? "started by " + named(TRIGGERS, r.trigger).toLowerCase() : ""].filter(Boolean).join(" · "));
   if (s && s.from_task && !r.agent) meta.push(`task: “${s.title}”`);
   if (r.routine) meta.push(`${fTime(r.routine.start)} to ${fTime(r.routine.end)}${r.routine.usd == null ? "" : ` · $${r.routine.usd.toFixed(2)}`}`);
   if (r.inferred) meta.push(r.surface === "guess" ? "meter rose while a cloud session was active" : "meter rose with no record: maybe Duet, claude.ai or another device");
@@ -804,7 +805,7 @@ function draw() {
     `<details${state.about ? " open" : ""}><summary data-about="1">About these numbers</summary>
       <p class="sub">The red line is the account meter. Tokens, models, effort and titles come from session logs. Percent of week is estimated with weights measured on one account (${esc(doc.weights || "?")}).</p>
       <p class="sub"><span class="conf high">high</span> mostly measured weights · <span class="conf medium">medium</span> partly assumed, or priced from a routine’s cost · <span class="conf low">low</span> mostly assumed, or inferred from the meter</p>
-      <p class="sub">Dashed line: even pace. Dotted line: Fable. “Driven from” is the client of the latest prompt a person sent in that session. Codex and claude.ai chats leave no log, so they are not shown.</p></details>` + sheet(m);
+      <p class="sub">Dashed line: even pace. Dotted line: Fable. “Driven from” is the client a person’s prompt came from; turns nothing human started read “No person”. Codex and claude.ai chats leave no log, so they are not shown.</p></details>` + sheet(m);
 }
 
 // ---------- events ----------

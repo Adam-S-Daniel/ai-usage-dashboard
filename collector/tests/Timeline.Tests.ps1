@@ -184,8 +184,24 @@ Describe 'Project and schedule' {
         $st.files[$file].Remove('facts')
         $null = Update-TimelineTranscripts -State $st -Roots @(@{ name = 'windows'; path = $dir; ok = $true }) -Now $script:Now -Days 7
         $st.sessions['session-aaaa'].project | Should -Be 'Sample project'
-        $st.files[$file].facts | Should -Be 2
+        $st.files[$file].facts | Should -Be 3
         (@($st.rows.Values | ForEach-Object { $_.n }) | Measure-Object -Sum).Sum | Should -Be 1
+    }
+}
+
+Describe 'Cloud project names' {
+    It 'takes a name from a prompt and gives it to a session that shows only the project id' {
+        $dir = New-Dir; $a = Join-Path $dir 'a.jsonl'; $b = Join-Path $dir 'b.jsonl'
+        $named = ConvertTo-Line @{ type = 'user'; sessionId = 's-named'; message = @{ content = "context`nProject: `"Sample project`" (id: ``chan_abc1``)`nSECRET" } }
+        $wake = ConvertTo-Line @{ type = 'user'; sessionId = 's-wake'; message = @{ content = "<wake reason=`"mention`">`n  <project id=`"chan_abc1`" type=`"project`">SECRET" } }
+        Write-Lines $a $named, (New-Call -Session 's-named' -Request 'a')
+        Write-Lines $b $wake, (New-Call -Session 's-wake' -Request 'b')
+        $st = New-TimelineState
+        Update-FromTranscript -State $st -Path $b -Root 'wsl'
+        Update-FromTranscript -State $st -Path $a -Root 'wsl'
+        $doc = ConvertTo-TimelineDocument -State $st -Weights (Get-TimelineWeights) -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now $script:Now
+        (@($doc.sessions | ForEach-Object { $_.project }) -join ',') | Should -Be 'Sample project,Sample project'
+        ($st | ConvertTo-Json -Depth 10).Contains('SECRET') | Should -Be $false
     }
 }
 
@@ -193,7 +209,7 @@ Describe 'Prompt marks' {
     It 'gives each call the client of the latest person prompt and the trigger of the latest turn' {
         $dir = New-Dir; $file = Join-Path $dir 'session-aaaa.jsonl'
         $prompt = { param($time, $turn, $platform)
-            $e = @{ type = 'user'; sessionId = 'session-aaaa'; timestamp = $time; entrypoint = 'claude-desktop'; promptSource = 'sdk'; turnOrigin = $turn; message = @{ content = 'SECRET-PROMPT' } }
+            $e = @{ type = 'user'; sessionId = 'session-aaaa'; timestamp = $time; entrypoint = 'cli'; promptSource = 'typed'; turnOrigin = $turn; message = @{ content = 'SECRET-PROMPT' } }
             if ($platform) { $e.clientPlatform = $platform }
             ConvertTo-Line $e }
         Write-Lines $file (& $prompt '2026-10-04T09:00:00Z' 'human' 'ios'), (New-Call -Time '2026-10-04T09:01:00Z' -Request 'a'),
@@ -202,7 +218,7 @@ Describe 'Prompt marks' {
         $st = New-TimelineState
         Update-FromTranscript -State $st -Path $file -Root 'windows'
         $doc = ConvertTo-TimelineDocument -State $st -Weights (Get-TimelineWeights) -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now $script:Now
-        (@($doc.rows | ForEach-Object { "$($_[15])/$($_[16])" }) -join ' ') | Should -Be 'ios/human ios/scheduled desktop-local/human'
+        (@($doc.rows | ForEach-Object { "$($_[15])/$($_[16])" }) -join ' ') | Should -Be 'ios/human ios/scheduled terminal/human'
         ($st | ConvertTo-Json -Depth 10).Contains('SECRET') | Should -Be $false
     }
 }

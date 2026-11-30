@@ -206,7 +206,7 @@ test("project threads count as project threads wherever they ran, and where they
   assert.deepEqual(by("where"), { WSL: 2.25, Cloud: 1, Windows: 0.5 });
   assert.deepEqual(by("client"), { "iPhone app": 2.25, "No person": 0.5, "Not recorded": 1 });
   assert.deepEqual(by("trigger"), { "A person": 2.25, "A schedule": 0.5, "Not recorded": 1 });
-  assert.deepEqual(by("app"), { "Remote Control": 2.25, "Cloud container": 1, "Headless": 0.5 });
+  assert.deepEqual(by("app"), { "Project thread runner": 2.25, "Cloud container": 1, "Headless": 0.5 });
   assert.deepEqual(by("project"), { "Project A": 2.25, "Project B": 1, "No project": 0.5 });
   assert.deepEqual(by("repo"), { alpha: 2.25, beta: 1, gamma: 0.5 });
   assert.deepEqual(by("sched"), { "On demand": 3.25, Scheduled: 0.5 });
