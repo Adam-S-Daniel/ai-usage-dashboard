@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-rApuSFk+eo/DJPBfC8NKviH4NAPp7DuUcRNc60eqr4U='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-2/xNWBhjKPIfNPZ00yPUl5oaKpAh7QB9GOmWxRdBDKs='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -43,6 +43,17 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible,summary:focus-visi
 .legend{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .legend button{min-height:44px;text-transform:none;letter-spacing:0;font:14px var(--text);border-radius:18px}
 .legend button.off{opacity:.4}
+.filters{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.filters button{background:var(--zoomwash);border-color:var(--zoom);text-transform:none;letter-spacing:0;font:14px var(--text);border-radius:18px;min-height:44px}
+.crosshead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+select{font:600 14px var(--display);text-transform:uppercase;letter-spacing:.06em;color:var(--ink);background:var(--sheet);border:1px solid var(--rule);border-radius:10px;min-height:44px;padding:0 10px}
+.cross{overflow-x:auto;border:1px solid var(--rule);border-radius:12px;background:var(--sheet)}
+.cross table{border-collapse:collapse;width:100%;font-size:13px}
+.cross th,.cross td{border-bottom:1px solid var(--rule2);padding:0 6px;text-align:right;white-space:nowrap}
+.cross tr:first-child th{font:600 11px var(--display);text-transform:uppercase;letter-spacing:.06em;color:var(--ink2);padding:8px 6px;white-space:normal;vertical-align:bottom}
+.cross th:first-child{position:sticky;left:0;background:var(--sheet);text-align:left;max-width:150px;overflow:hidden;text-overflow:ellipsis;font-weight:400;padding:6px 8px}
+.cross td button{border:0;min-width:52px;min-height:44px;font:13px var(--mono);letter-spacing:0;padding:0;width:100%;justify-content:flex-end}
+.cross td.sum{font:600 13px var(--mono)}
 .sums{display:flex;gap:16px;flex-wrap:wrap;margin:10px 0 0;font:13px var(--display);text-transform:uppercase;letter-spacing:.07em;color:var(--ink2)}
 .sums b{font:600 18px var(--mono);color:var(--ink);text-transform:none;letter-spacing:0}
 .sub{color:var(--ink2);font-size:13px;margin:6px 0}
@@ -447,7 +458,7 @@ function busiest(list, week, span) {
 
 // ---------- drawing ----------
 
-const state = { doc: null, all: null, split: null, week: -1, span: 3 * HOUR, from: null, bucket: null, lane: null, dim: "surface", only: null, err: null, hours: null, dragged: false, groups: [] };
+const state = { doc: null, all: null, split: null, week: -1, span: 3 * HOUR, from: null, bucket: null, lane: null, dim: "surface", filters: {}, cross: "where", err: null, hours: null, dragged: false, groups: [] };
 
 const title = (e) => {
   if (e.routine) return e.routine.name;
@@ -478,7 +489,17 @@ const sw = (g) => `<span class="sw${g.hatch ? " hatch" : ""}" style="background-
 const patternId = (g) => "h-" + (g.key === GUESS ? "cloud" : "none");
 const fill = (g) => (g.hatch ? `url(#${patternId(g)})` : g.color);
 const defs = () => `<defs>${state.groups.filter((g) => g.hatch).map((g) => `<pattern id="${patternId(g)}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="${g.color}"/><rect width="1.6" height="5" fill="var(--sheet)"/></pattern>`).join("")}</defs>`;
-const shownOnly = (list) => (state.only == null ? list : list.filter((e) => keyOf(e, state.dim) === state.only));
+// Filters stay when the slice changes, so one slice can be read within a group of another.
+const filtered = () => Object.keys(state.filters).length > 0;
+const matches = (e) => Object.entries(state.filters).every(([dim, key]) => keyOf(e, dim) === key);
+const shownOnly = (list) => (filtered() ? list.filter(matches) : list);
+// The filter on the slice being shown, if any.
+const picked_ = () => (Object.hasOwn(state.filters, state.dim) ? state.filters[state.dim] : null);
+function toggle(dim, key) {
+  if (state.filters[dim] === key) delete state.filters[dim];
+  else state.filters[dim] = key;
+  state.lane = null;
+}
 const width = () => Math.max(320, Math.min(1100, ($("#app").clientWidth || 416) - 2));
 const phone = () => ($("#app").clientWidth || 416) < 760;
 const L = 36, R = 8;
@@ -524,13 +545,13 @@ function climbAreas(m, x, y) {
     }
     while (i < m.climb.length && m.climb[i].t < mt[0]) {
       const c = m.climb[i++], k = keyOf(c.src || c, state.dim);
-      if (state.only == null || k === state.only) total[k] = (total[k] || 0) + c.points;
+      if (matches(c.src || c)) total[k] = (total[k] || 0) + c.points;
     }
     times.push(mt[0]); rows.push({ ...total });
   }
   if (!times.length) return "";
   // Use from before the first reading on record is a plain band: nothing is known about it.
-  const before = state.only == null ? m.before : 0;
+  const before = filtered() ? 0 : m.before;
   let g = "", below = rows.map((_, n) => (m.resets.some((t) => t <= times[n]) ? 0 : before));
   if (before > 0) {
     let d = `M${x(times[0]).toFixed(1)} ${y(below[0]).toFixed(1)}`;
@@ -654,6 +675,38 @@ function weekCharts(m) {
 
 // The meter's rise this week, split the way the climb draws it: each part carries the entry that explains it.
 const meterParts = (m) => shownOnly(m.climb.map((c) => ({ ...(c.src || c), points: c.points })));
+const dimName = (dim) => DIMS.find(([k]) => k === dim)[1];
+const labelIn = (dim, key, all) => (groups(dim, all).find((g) => g.key === key) || { label: key }).label;
+function filterBar() {
+  if (!filtered()) return "";
+  return `<div class="filters" role="group" aria-label="Filters">${Object.entries(state.filters).map(([dim, key]) =>
+    `<button data-drop="${esc(dim)}">${esc(dimName(dim))}: ${esc(labelIn(dim, key, state.all))} ✕</button>`).join("")}<button data-drop="">Clear</button></div>`;
+}
+
+// The week's meter use by the current slice against a second one. Tapping a number filters by both.
+function crossTab(m) {
+  if (state.cross === state.dim) state.cross = state.dim === "where" ? "project" : "where";
+  const parts = meterParts(m), cells = new Map(), rows = new Map(), cols = new Map();
+  for (const e of parts) {
+    const r = keyOf(e, state.dim), c = keyOf(e, state.cross), k = r + "\u0000" + c;
+    cells.set(k, (cells.get(k) || 0) + e.points);
+    rows.set(r, (rows.get(r) || 0) + e.points);
+    cols.set(c, (cols.get(c) || 0) + e.points);
+  }
+  const order = (map) => [...map].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([k]) => k);
+  const down = order(rows).slice(0, 12), across = order(cols).slice(0, 10);
+  const rowGroups = groups(state.dim, state.all), colGroups = groups(state.cross, state.all);
+  const name = (list, k) => list.find((g) => g.key === k) || { key: k, label: k, color: "var(--other)" };
+  const top = Math.max(1e-9, ...cells.values());
+  const picker = `<select data-cross aria-label="Cross with">${DIMS.filter(([k]) => k !== state.dim).map(([k, n]) => `<option value="${k}"${k === state.cross ? " selected" : ""}>${n}</option>`).join("")}</select>`;
+  const head = `<h2 class="crosshead">${esc(dimName(state.dim))} × ${picker}</h2>`;
+  if (!down.length) return head + '<p class="sub">Nothing recorded.</p>';
+  return head + `<div class="cross"><table><tr><th></th><th>Total</th>${across.map((c) => `<th>${esc(name(colGroups, c).label)}</th>`).join("")}</tr>${down.map((r) => `<tr><th>${sw(name(rowGroups, r))}${esc(name(rowGroups, r).label)}</th><td class="sum">${pts(rows.get(r))}</td>${across.map((c) => {
+    const v = cells.get(r + "\u0000" + c);
+    return v > 0 ? `<td style="background:color-mix(in srgb, var(--zoom) ${Math.round(6 + 34 * (v / top))}%, transparent)"><button data-cell="${esc(r)}" data-col="${esc(c)}">${pts(v)}</button></td>` : "<td></td>";
+  }).join("")}</tr>`).join("")}</table></div>`;
+}
+
 // Totals by group: tap one to see only it everywhere.
 function totals(list) {
   const sum = new Map();
@@ -661,7 +714,7 @@ function totals(list) {
   const rows = [...sum].sort((a, b) => b[1] - a[1]).filter(([, v]) => v > 0);
   if (!rows.length) return '<p class="sub">Nothing recorded.</p>';
   const max = rows[0][1];
-  return `<ul class="bars">${rows.slice(0, 12).map(([k, v]) => { const g = groupOf(k); return `<li><button data-only="${esc(k)}" aria-pressed="${state.only === k}"><span class="what">${sw(g)}${esc(g.label)}</span><span class="share"><i style="width:${(v / max) * 100}%;background:${g.color}"></i></span><span class="num">${pts(v)}%</span></button></li>`; }).join("")}</ul>`;
+  return `<ul class="bars">${rows.slice(0, 12).map(([k, v]) => { const g = groupOf(k); return `<li><button data-only="${esc(k)}" aria-pressed="${picked_() === k}"><span class="what">${sw(g)}${esc(g.label)}</span><span class="share"><i style="width:${(v / max) * 100}%;background:${g.color}"></i></span><span class="num">${pts(v)}%</span></button></li>`; }).join("")}</ul>`;
 }
 
 function topList(m) {
@@ -809,7 +862,7 @@ function render() {
   [...document.querySelectorAll(".strip")].forEach((el, i) => { el.scrollLeft = scrolled[i] || 0; });
   const slicer = $(".slicer");
   if (slicer && slicer.offsetHeight && document.documentElement) document.documentElement.style.setProperty("--slicer", slicer.offsetHeight + "px");
-  if (data && /^(lane|span|move|top|dim|only|step)$/.test(data[0])) {
+  if (data && /^(lane|span|move|top|dim|only|step|cross)$/.test(data[0])) {
     const again = [...document.querySelectorAll(`[data-${data[0]}]`)].find((el) => el.dataset[data[0]] === data[1]);
     if (again && again.focus) again.focus({ preventScroll: true });
   }
@@ -832,12 +885,12 @@ function draw() {
   const missing = doc.roots.filter((r) => !r.ok).map((r) => r.name);
   const present = new Set(m.list.map((e) => keyOf(e, state.dim)));
   app.innerHTML = `<div class="slicer"><div class="strip" role="group" aria-label="Slice by">${DIMS.map(([k, n]) => `<button data-dim="${k}" aria-pressed="${state.dim === k}">${n}</button>`).join("")}</div></div>
-    <div class="legend" role="group" aria-label="Show only">${state.groups.filter((g) => present.has(g.key)).map((g) => `<button data-only="${esc(g.key)}" aria-pressed="${state.only === g.key}" class="${state.only != null && state.only !== g.key ? "off" : ""}">${sw(g)}${esc(g.label)}</button>`).join("")}</div>` +
+    <div class="legend" role="group" aria-label="Show only">${state.groups.filter((g) => present.has(g.key)).map((g) => `<button data-only="${esc(g.key)}" aria-pressed="${picked_() === g.key}" class="${picked_() != null && picked_() !== g.key ? "off" : ""}">${sw(g)}${esc(g.label)}</button>`).join("")}</div>${filterBar()}` +
     (state.err ? `<p class="warn">▲ Refresh failed: ${esc(state.err)}</p>` : "") +
     (missing.length ? `<p class="warn">▲ Not read last run: ${esc(missing.join(", "))}</p>` : "") +
     (doc.complete === false && !missing.length ? `<p class="sub">${doc.pending_cloud > 0 ? `Still reading ${Math.round(doc.pending_cloud)} cloud sessions.` : "Still reading older logs."}</p>` : "") +
     `<div class="sums"><span>Logged <b>≈${pts(meterParts(m).filter((e) => !e.inferred).reduce((t, e) => t + e.points, 0))}%</b></span><span>Inferred <b>≈${pts(meterParts(m).filter((e) => e.inferred).reduce((t, e) => t + e.points, 0))}%</b></span>${m.scale < 0.995 ? `<span>Scaled <b>×${m.scale.toFixed(2)}</b></span>` : ""}</div>` +
-    weekCharts(m) + `<h2>Totals <span class="sub">week, % of meter</span></h2>${totals(meterParts(m))}` + topList(m) + zoom(m) +
+    weekCharts(m) + `<h2>Totals <span class="sub">week, % of meter</span></h2>${totals(meterParts(m))}` + crossTab(m) + topList(m) + zoom(m) +
     `<details${state.about ? " open" : ""}><summary data-about="1">About these numbers</summary>
       <p class="sub">The red line is the account meter. Tokens, models, effort and titles come from session logs. Percent of week is estimated with weights measured on one account (${esc(doc.weights || "?")}), then scaled to fit the meter: ×${m.scale.toFixed(2)} this week, applied to every logged figure.</p>
       <p class="sub"><span class="conf high">high</span> mostly measured weights · <span class="conf medium">medium</span> partly assumed, or priced from a routine’s cost · <span class="conf low">low</span> mostly assumed, or inferred from the meter</p>
@@ -904,7 +957,7 @@ document.addEventListener("pointermove", (e) => {
 });
 document.addEventListener("click", (e) => {
   if (!state.doc) return;
-  const el = e.target.closest && e.target.closest("[data-rise], svg.pick, rect.slot, button[data-span], button[data-move], button[data-clear], button[data-lane], button[data-top], button[data-dim], button[data-only], button[data-all], button[data-step], summary");
+  const el = e.target.closest && e.target.closest("[data-rise], svg.pick, rect.slot, button[data-span], button[data-move], button[data-clear], button[data-lane], button[data-top], button[data-dim], button[data-only], button[data-all], button[data-step], button[data-drop], button[data-cell], summary");
   if (!el) return;
   if (el.matches("summary")) { state.about = !el.parentElement.open; return; }
   if (el.dataset && el.dataset.rise != null) {
@@ -918,8 +971,10 @@ document.addEventListener("click", (e) => {
     render();
     return;
   }
-  if (el.dataset.dim) { state.dim = el.dataset.dim; state.only = null; state.lane = null; }
-  else if (el.dataset.only != null) state.only = state.only === el.dataset.only ? null : el.dataset.only;
+  if (el.dataset.dim) { state.dim = el.dataset.dim; state.lane = null; }
+  else if (el.dataset.only != null) toggle(state.dim, el.dataset.only);
+  else if (el.dataset.drop != null) { if (el.dataset.drop) delete state.filters[el.dataset.drop]; else state.filters = {}; }
+  else if (el.dataset.cell != null) { state.filters[state.dim] = el.dataset.cell; state.filters[state.cross] = el.dataset.col; state.lane = null; }
   else if (el.matches("rect.slot")) { state.bucket = +el.dataset.t; state.lane = null; }
   else if (el.dataset.lane) state.lane = state.lane === el.dataset.lane ? null : el.dataset.lane;
   else if (el.dataset.all) state.open = true;
@@ -928,6 +983,12 @@ document.addEventListener("click", (e) => {
   else if (el.dataset.span) show(state.from, +el.dataset.span * HOUR);
   else if (el.dataset.move) show(state.from + +el.dataset.move * state.span, state.span);
   else { state.bucket = null; state.lane = null; state.open = false; }
+  render();
+});
+document.addEventListener("change", (e) => {
+  const el = e.target;
+  if (!state.doc || !el || !el.dataset || el.dataset.cross == null || !DIMS.some(([k]) => k === el.value)) return;
+  state.cross = el.value;
   render();
 });
 // Left and right step the picked five minutes (the whole zoom with Shift); Escape closes the details.
