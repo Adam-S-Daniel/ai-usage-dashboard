@@ -265,6 +265,21 @@ test("on a narrow screen each numbered rise on the chart is described under it",
   assert.match(list, /data-rise="1"[\s\S]*mostly not logged here[\s\S]*\+5%/);
 });
 
+test("logged figures are scaled to what the meter holds, with the coefficient shown", async () => {
+  // The logs price 8 points; the meter rose 5.
+  const p = await boot({ file: seal(doc({ rows: [row(T - 2 * H + 300, 8)] })) });
+  const sum = p.run("state.model.list.filter((e) => !e.inferred).reduce((t, e) => t + e.points, 0)");
+  assert.equal(sum.toFixed(9), "5.000000000");
+  assert.equal(p.run("state.model.scale").toFixed(9), "0.625000000");
+  assert.match(p.app(), /Scaled <b>×0\.63<\/b>/);
+  assert.match(p.app(), /×0\.63 this week/);
+  assert.doesNotMatch(p.app(), /Logs price at/);
+  // Logs that explain less than the meter are left as they are.
+  const q = await boot({ file: seal(doc()) });
+  assert.equal(q.run("state.model.scale"), 1);
+  assert.doesNotMatch(q.app(), /Scaled <b>/);
+});
+
 test("rate comes before the climb, the zoom is its own marked section, and the old figures are gone", async () => {
   const p = await boot({ file: seal(doc()) });
   const html_ = p.app();
