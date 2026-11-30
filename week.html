@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-nsTjAZxaF+UvkaongRIdEE92YzaQ0p33VZUC4JAMnlo=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Nd/0qnoPaFjMqs1+2EcqX9wSKip2LXvPWRAPXdAEeyM=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -587,7 +587,7 @@ function busiest(list, week, span) {
 const RATES = [["hour", "Hour"], ["day", "Day"], ["both", "Both"]];
 const rateOf = (v) => (RATES.some(([k]) => k === v) ? v : "hour");
 function savedRate() { try { return rateOf(localStorage.getItem("rateBy")); } catch { return "hour"; } }
-const state = { doc: null, all: null, split: null, week: -1, span: 3 * HOUR, from: null, bucket: null, lane: null, dim: "surface", filters: {}, cross: "where", depth: null, layer: null, tower: null, cube: null, err: null, hours: null, groups: [], rateBy: savedRate(), refresh: null, full: false };
+const state = { doc: null, all: null, split: null, week: -1, span: 3 * HOUR, from: null, bucket: null, lane: null, dim: "parent", filters: {}, cross: "where", depth: null, layer: null, tower: null, cube: null, err: null, hours: null, groups: [], rateBy: savedRate(), refresh: null, full: false };
 
 const title = (e) => {
   if (e.routine) return e.routine.name;
