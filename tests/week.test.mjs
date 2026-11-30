@@ -322,6 +322,27 @@ test("tapping a week chart reads out the hour and leaves the zoom where it is", 
   assert.equal(p.listeners.pointerdown, undefined);
 });
 
+test("the rate chart toggles between hourly and daily bars and keeps the choice", async () => {
+  const p = await boot({ file: seal(doc()) });
+  assert.match(p.app(), /% per hour/);
+  const button = { dataset: { rate: "day" }, matches: () => false, closest: () => button };
+  p.listeners.click({ target: { closest: () => button } });
+  assert.match(p.app(), /% per day/);
+  assert.match(p.app(), /data-by="day"/);
+  assert.match(p.app(), /class="total"/);
+  assert.equal(p.store.get("rateBy"), "day");
+  // The days cover the week without gap or overlap, and hold the same use as the hours.
+  const [hours, daily, edges] = plain(p.run("[state.hours.slots.reduce((a, s) => a + s.total, 0), state.hours.days.reduce((a, s) => a + s.total, 0), [state.hours.week.start, ...state.hours.days.map((d) => d.end)]]"));
+  assert.ok(hours > 0 && Math.abs(hours - daily) < 1e-9);
+  assert.deepEqual(plain(p.run("[...state.hours.days.map((d) => d.t), state.hours.week.end]")), edges);
+  const out = { textContent: "" };
+  const svg = { dataset: { by: "day" }, matches: (q) => q === "svg.pick", getBoundingClientRect: () => ({ left: 0, width: 900 }), parentElement: { querySelector: () => out } };
+  p.listeners.click({ clientX: 450, target: { closest: () => svg } });
+  assert.match(out.textContent, /^\w{3}, \w{3} \d+/);
+  const again = await boot({ file: seal(doc()), saved: { rateBy: "day" } });
+  assert.match(again.app(), /% per day/);
+});
+
 test("rate comes before the climb, the zoom is its own marked section, and the old figures are gone", async () => {
   const p = await boot({ file: seal(doc()) });
   const html_ = p.app();

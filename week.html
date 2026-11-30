@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-YKuOLTMyvMtH6KS/ULPtv9YpYAr5lJ4sMYn0j28ZOxg='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-gd9jXh/MAJTnNU9f1ISO0tcCrgBGoAKUnWz6ElPyj0o='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -59,8 +59,14 @@ select{font:600 14px var(--display);text-transform:uppercase;letter-spacing:.06e
 .sums b{font:600 18px var(--mono);color:var(--ink);text-transform:none;letter-spacing:0}
 .sub{color:var(--ink2);font-size:13px;margin:6px 0}
 .warn{color:var(--mark);font-size:14px}
+.ratehead{display:flex;align-items:flex-end;justify-content:space-between;gap:8px;margin:14px 0 6px}
+.ratehead h2{margin:0 0 4px}
+.ratehead div{display:flex;gap:6px}
+svg text.total{fill:var(--ink);font-weight:600}
 .plot{background:var(--sheet);border:1px solid var(--rule);border-radius:12px;padding:4px 0 0;overflow:hidden}
 .readout{min-height:20px;font:12px/1.5 var(--mono);color:var(--ink2);padding:0 8px 4px;white-space:nowrap;overflow-x:auto;scrollbar-width:none}
+/* A day’s breakdown is long and does not change as a finger moves, so it wraps. */
+svg[data-by="day"]+.readout{white-space:normal}
 svg{display:block;width:100%;overflow:visible}
 svg.pick{cursor:crosshair;touch-action:pan-y;user-select:none;-webkit-user-select:none}
 svg text{fill:var(--ink2);font:11px var(--mono)}
@@ -464,7 +470,9 @@ function busiest(list, week, span) {
 
 // ---------- drawing ----------
 
-const state = { doc: null, all: null, split: null, week: -1, span: 3 * HOUR, from: null, bucket: null, lane: null, dim: "surface", filters: {}, cross: "where", err: null, hours: null, groups: [] };
+// The rate chart's bars: one an hour, or one a day. The choice is kept on the device.
+function savedRate() { try { return localStorage.getItem("rateBy") === "day" ? "day" : "hour"; } catch { return "hour"; } }
+const state = { doc: null, all: null, split: null, week: -1, span: 3 * HOUR, from: null, bucket: null, lane: null, dim: "surface", filters: {}, cross: "where", err: null, hours: null, groups: [], rateBy: savedRate() };
 
 const title = (e) => {
   if (e.routine) return e.routine.name;
@@ -526,9 +534,21 @@ function bars(slots, x, y, w) {
 }
 const niceMax = (v) => { const p = 10 ** Math.floor(Math.log10(v || 1)); for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p; return 10 * p; };
 
-function dayAxis(week, x, H, W) {
-  let g = "", marks = [];
+// The Eastern midnights inside a week.
+function midnights(week) {
+  const marks = [];
   for (let t = floorTo(week.start, HOUR); t <= week.end; t += HOUR) if (+fHour(t) === 0 && t >= week.start) marks.push(t);
+  return marks;
+}
+// Points per Eastern calendar day; the week's first and last days are the parts that fall inside it.
+function days(list, week, dim) {
+  const edges = [...new Set([week.start, ...midnights(week), week.end])];
+  return edges.slice(1).map((end, i) => ({ ...stack(list.filter((e) => e.t < end), edges[i], end, end - edges[i], dim)[0], end }));
+}
+
+function dayAxis(week, x, H, W) {
+  let g = "";
+  const marks = midnights(week);
   for (const t of marks) g += `<line x1="${x(t)}" x2="${x(t)}" y1="0" y2="${H}" stroke="var(--rule)"/>`;
   const edges = [week.start, ...marks, week.end];
   for (let i = 0; i < edges.length - 1; i++) {
@@ -612,17 +632,26 @@ function weekCharts(m) {
   const W = width(), { week } = m, x = (t) => L + ((t - week.start) / WEEK) * (W - L - R);
   const cross = (h) => `<line class="cross" x1="-10" x2="-10" y1="0" y2="${h}" stroke="var(--ink)" stroke-width="1" opacity=".55" visibility="hidden" pointer-events="none"/>`;
 
-  // Rate: percent of the weekly allowance per hour. One spike must not flatten the rest, so the scale stops near the
-  // 97th percentile and taller hours are marked.
-  const slots = stack(shownOnly(m.list), week.start, week.end, HOUR, state.dim), RH = 150;
+  // Rate: percent of the weekly allowance per hour or per day. One spike must not flatten the rest of the hours, so
+  // their scale stops near the 97th percentile and taller hours are marked. Days are few: all fit, each with its figure.
+  const slots = stack(shownOnly(m.list), week.start, week.end, HOUR, state.dim), RH = 150, daily = state.rateBy === "day";
+  const perDay = days(shownOnly(m.list), week, state.dim);
   const busy = slots.map((s) => s.total).filter((v) => v > 0).sort((a, b) => a - b);
-  const max = niceMax(Math.max(0.5, busy.length ? busy[Math.floor(0.97 * (busy.length - 1))] : 0));
+  const max = niceMax(Math.max(0.5, daily ? Math.max(...perDay.map((s) => s.total)) : busy.length ? busy[Math.floor(0.97 * (busy.length - 1))] : 0));
   const ry = (v) => RH - (Math.min(v, max) / max) * (RH - 10);
   let r = defs() + dayAxis(week, x, RH, W);
   for (const f of [0, 0.5, 1]) r += `<line x1="${L}" x2="${W - R}" y1="${ry(max * f)}" y2="${ry(max * f)}" stroke="var(--rule2)"/><text x="${L - 4}" y="${ry(max * f) + 4}" text-anchor="end">${+(max * f).toFixed(2)}</text>`;
-  const bw = Math.max(1.4, (W - L - R) / slots.length - 0.6);
-  r += bars(slots.map((s) => (s.total > max ? { ...s, by: Object.fromEntries(Object.entries(s.by).map(([k, v]) => [k, (v * max) / s.total])) } : s)), x, ry, bw);
-  for (const s of slots) if (s.total > max) r += `<path d="M${x(s.t) - 2} 4l${bw / 2 + 2} -7l${bw / 2 + 2} 7Z" fill="var(--ink)"/>`;
+  if (daily) {
+    for (const d of perDay) {
+      const wide = x(d.end) - x(d.t), gap = Math.min(3, wide / 8);
+      r += bars([d], (t) => x(t) + gap, ry, Math.max(1.4, wide - 2 * gap));
+      if (d.total > 0) r += `<text class="total" x="${Math.max(L + 12, Math.min(W - R - 12, x(d.t) + wide / 2))}" y="${ry(d.total) - 4}" text-anchor="middle">${pts(d.total)}</text>`;
+    }
+  } else {
+    const bw = Math.max(1.4, (W - L - R) / slots.length - 0.6);
+    r += bars(slots.map((s) => (s.total > max ? { ...s, by: Object.fromEntries(Object.entries(s.by).map(([k, v]) => [k, (v * max) / s.total])) } : s)), x, ry, bw);
+    for (const s of slots) if (s.total > max) r += `<path d="M${x(s.t) - 2} 4l${bw / 2 + 2} -7l${bw / 2 + 2} 7Z" fill="var(--ink)"/>`;
+  }
   r += cross(RH);
 
   // The climb: the account meter, filled with what drove it.
@@ -669,9 +698,10 @@ function weekCharts(m) {
       <text class="head" x="${tx}" y="${ty}" text-anchor="${right ? "end" : "start"}">+${p.up}% · ${esc(fStamp(p.from).replace(/, \w{3} \d+/, ""))}</text><text class="what" x="${tx}" y="${ty + 15}" text-anchor="${right ? "end" : "start"}">${esc(short(p.what, 44))}</text></g>`;
   });
   c += cross(CH);
-  state.hours = { slots, week, x0: L, w: W - L - R, W };
-  return `<h2>Rate <span class="sub">% per hour</span></h2>
-    <div class="plot"><svg class="pick" tabindex="0" viewBox="0 -16 ${W} ${RH + 38}" height="${RH + 38}" role="img" aria-label="Usage rate per hour">${r}</svg><div class="readout" aria-live="polite"></div></div>
+  state.hours = { slots, days: perDay, week, x0: L, w: W - L - R, W };
+  const by = (k, label) => `<button data-rate="${k}" aria-pressed="${state.rateBy === k}">${label}</button>`;
+  return `<div class="ratehead"><h2>Rate <span class="sub">% per ${state.rateBy}</span></h2><div role="group" aria-label="Rate by">${by("hour", "Hour")}${by("day", "Day")}</div></div>
+    <div class="plot"><svg class="pick" data-by="${state.rateBy}" tabindex="0" viewBox="0 -16 ${W} ${RH + 38}" height="${RH + 38}" role="img" aria-label="Usage rate per ${state.rateBy}">${r}</svg><div class="readout" aria-live="polite"></div></div>
     <h2>The climb <span class="sub">% of week</span></h2>
     <div class="plot"><svg class="pick" tabindex="0" viewBox="0 -12 ${W} ${CH + 34}" height="${CH + 34}" role="img" aria-label="Cumulative use through the week against an even pace">${c}</svg><div class="readout" aria-live="polite"></div></div>${W < 640 ? riseList() : ""}`;
 }
@@ -905,16 +935,19 @@ function draw() {
 function pickHour(svg, clientX) {
   const h = state.hours, box = svg.getBoundingClientRect();
   const px = ((clientX - box.left) / box.width) * h.W;
-  const i = Math.max(0, Math.min(h.slots.length - 1, Math.floor(((px - h.x0) / h.w) * h.slots.length)));
-  return h.slots[i];
+  const part = (px - h.x0) / h.w;
+  // A chart with daily bars picks the day under the pointer; the others pick the hour.
+  if (svg.dataset.by === "day") { const t = h.week.start + part * WEEK; return h.days.find((d) => t < d.end) || h.days[h.days.length - 1]; }
+  return h.slots[Math.max(0, Math.min(h.slots.length - 1, Math.floor(part * h.slots.length)))];
 }
 // What is under the finger or pointer, written under its chart: nothing floats over a phone screen.
 const slotText = (s) => [s.total > 0 ? `${pts(s.total)}%` : "nothing", ...state.groups.filter((g) => s.by[g.key] > 0).sort((a, b) => s.by[b.key] - s.by[a.key]).map((g) => `${g.label} ${pts(s.by[g.key])}`)].join(" · ");
 function readout(svg, s) {
   const out = svg.parentElement && svg.parentElement.querySelector(".readout");
   if (!out) return;
-  const reading = [...state.model.meter].reverse().find((r) => r[0] <= s.t + HOUR);
-  out.textContent = `${fShort(s.t)}  ${slotText(s)}${reading ? `  (meter ${reading[1]}%)` : ""}`;
+  const reading = [...state.model.meter].reverse().find((r) => r[0] <= (s.end ?? s.t + HOUR));
+  const when = s.end == null ? fShort(s.t) : fDay(s.t) + (s.end - s.t < 23 * HOUR ? " (part day)" : "");
+  out.textContent = `${when}  ${slotText(s)}${reading ? `  (meter ${reading[1]}%)` : ""}`;
 }
 
 function show(from, span) {
@@ -929,9 +962,9 @@ function stepBucket(d) {
   state.bucket = t;
 }
 const toZoom = () => { const z = $("#drill"); if (z && z.scrollIntoView) z.scrollIntoView({ behavior: "smooth" }); };
-// Pointing at or tapping a week chart marks the hour on both and says what was in it. It changes nothing else.
+// Pointing at or tapping a week chart marks the hour or day on both and says what was in it. It changes nothing else.
 function point(el, clientX) {
-  const s = pickHour(el, clientX), h = state.hours, at = h.x0 + ((s.t - h.week.start) / WEEK) * h.w;
+  const s = pickHour(el, clientX), h = state.hours, mid = s.end == null ? s.t : (s.t + s.end) / 2, at = h.x0 + ((mid - h.week.start) / WEEK) * h.w;
   for (const l of document.querySelectorAll("svg.pick line.cross")) { l.setAttribute("x1", at); l.setAttribute("x2", at); l.setAttribute("visibility", "visible"); }
   readout(el, s);
 }
@@ -942,14 +975,18 @@ document.addEventListener("pointermove", (e) => {
 });
 document.addEventListener("click", (e) => {
   if (!state.doc) return;
-  const el = e.target.closest && e.target.closest("[data-rise], svg.pick, rect.slot, button[data-span], button[data-move], button[data-clear], button[data-lane], button[data-top], button[data-dim], button[data-only], button[data-all], button[data-step], button[data-drop], button[data-cell], summary");
+  const el = e.target.closest && e.target.closest("[data-rise], svg.pick, rect.slot, button[data-span], button[data-move], button[data-clear], button[data-lane], button[data-top], button[data-dim], button[data-only], button[data-all], button[data-step], button[data-drop], button[data-cell], button[data-rate], summary");
   if (!el) return;
   if (el.matches("summary")) { state.about = !el.parentElement.open; return; }
   if (el.dataset && el.dataset.rise != null) {
     show(floorTo(state.rises[+el.dataset.rise].from, HOUR), 3 * HOUR); render(); toZoom(); return;
   }
   if (el.matches("svg.pick")) { point(el, e.clientX); return; }
-  if (el.dataset.dim) { state.dim = el.dataset.dim; state.lane = null; }
+  if (el.dataset.rate) {
+    state.rateBy = el.dataset.rate === "day" ? "day" : "hour";
+    try { localStorage.setItem("rateBy", state.rateBy); } catch { /* the choice lasts this visit */ }
+  }
+  else if (el.dataset.dim) { state.dim = el.dataset.dim; state.lane = null; }
   else if (el.dataset.only != null) toggle(state.dim, el.dataset.only);
   else if (el.dataset.drop != null) { if (el.dataset.drop) delete state.filters[el.dataset.drop]; else state.filters = {}; }
   else if (el.dataset.cell != null) { state.filters[state.dim] = el.dataset.cell; state.filters[state.cross] = el.dataset.col; state.lane = null; }
