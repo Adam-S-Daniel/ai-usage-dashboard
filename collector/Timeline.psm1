@@ -371,9 +371,9 @@ function Get-CloudKind($Item) {
 
 # Sessions with activity since $Since, newest activity first.
 function Get-CloudSessionList {
-    param([scriptblock]$Fetch, [long]$Since, [int]$MaxPages = 20)
+    param([scriptblock]$Fetch, [long]$Since, [int]$MaxPages = 30)
     $found = @{}
-    $queries = 'limit=100', 'limit=100&tags=hearth-thread&tags=cowork-local&tags=cowork-remote', 'limit=100&tags=hearth-overview'
+    $queries = 'limit=100', 'limit=100&tags=hearth-thread&tags=cowork-local&tags=cowork-remote', 'limit=100&tags=hearth-overview', 'limit=100&only_trigger_sessions=true'
     foreach ($query in $queries) {
         $cursor = $null
         for ($page = 0; $page -lt $MaxPages; $page++) {
@@ -388,7 +388,8 @@ function Get-CloudSessionList {
                 $at = ConvertTo-Epoch ((Get-Key $item 'last_event_at') ?? (Get-Key $item 'updated_at'))
                 if ($null -eq $at -or $at -lt $Since) { continue }
                 $recent++
-                $found[$id] = @{ id = $id; at = $at; item = $item }
+                # Started by a trigger: a schedule, an API call or a webhook.
+                $found[$id] = @{ id = $id; at = $at; item = $item; routine = ($query -like '*only_trigger_sessions*') -or (Get-Key $found[$id] 'routine') }
             }
             $cursor = [string](Get-Key $r.body 'next_cursor')
             # Both lists are newest first and run to many pages: stop at the first page that holds nothing recent.
@@ -485,7 +486,7 @@ function Get-RoutineSessions {
 # Newest first, a limited number of sessions a run, saved along the way. Returns $true when every recent session has
 # been read up to its latest activity.
 function Update-TimelineCloud {
-    param($State, [scriptblock]$Fetch, [datetimeoffset]$Now, [int]$Days, [double]$BudgetSeconds = 30, [int]$MaxSessions = 25, [scriptblock]$Checkpoint, [object[]]$Runs = @())
+    param($State, [scriptblock]$Fetch, [datetimeoffset]$Now, [int]$Days, [double]$BudgetSeconds = 30, [int]$MaxSessions = 80, [scriptblock]$Checkpoint, [object[]]$Runs = @())
     $watch = [Diagnostics.Stopwatch]::StartNew()
     if (-not $State.Contains('cloud')) { $State['cloud'] = @{} }
     $since = $Now.ToUnixTimeSeconds() - $Days * 86400
@@ -502,6 +503,7 @@ function Update-TimelineCloud {
         if ($local.Contains($session.id)) { Set-SessionTitle $State.sessions[$local[$session.id]] (Get-Key $session.item 'title') 4 }
         # What the list says about a session already read is kept up to date without reading its log again.
         if ($State.sessions.Contains($session.id)) {
+            if (Get-Key $session 'routine') { $State.sessions[$session.id]['scheduled'] = $true }
             $State.sessions[$session.id]['kind'] = Get-CloudKind $session.item
             $State.sessions[$session.id]['origin'] = ([string](Get-Key (Get-Key $session.item 'config') 'origin')) -replace '[^A-Za-z_-]', ''
         }
@@ -552,7 +554,7 @@ function Update-TimelineCloud {
             }
         }
         if ($status -in 200, 403, 404) { $State['cloud_pending']-- }
-        if ($Checkpoint -and $done % 5 -eq 0) { & $Checkpoint }
+        if ($Checkpoint -and $done % 20 -eq 0) { & $Checkpoint }
     }
     $State['cloud_pending'] -eq 0
 }

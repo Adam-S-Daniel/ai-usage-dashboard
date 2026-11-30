@@ -132,6 +132,16 @@ test("unexplained use is called cloud only within 15 minutes of a trace, not acr
   assert.equal((total(cloud) + total(none)).toFixed(9), "5.000000000");
 });
 
+test("a rise is matched with logged use hours either side before it is called inferred, but not across a reset", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const meter = [[T - 8 * H, 10, 1, RESET], [T - 7 * H, 13, 1, RESET]];
+  // The call that explains the rise is logged two hours after the meter showed it.
+  assert.deepEqual(split(p, doc({ meter: [...meter, [T - H, 13, 1, RESET]], rows: [row(T - 5 * H, 3)] })).extra, []);
+  const next = RESET + 7 * 86400;
+  const s = split(p, doc({ meter: [...meter, [T - 6 * H, 0, 0, next], [T - H, 0, 0, next]], rows: [row(T - 5 * H, 3)] }));
+  assert.equal(total(s.extra).toFixed(9), "3.000000000");
+});
+
 test("an estimate the meter shows later is not counted twice, and a weekly reset starts over", async () => {
   const p = await boot({ file: seal(doc()) });
   assert.deepEqual(split(p, doc({ meter: [[T - 2 * H, 10, 0, RESET], [T - 2 * H + 600, 10, 0, RESET], [T - H, 12, 0, RESET]] })).extra, []);

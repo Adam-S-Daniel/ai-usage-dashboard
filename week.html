@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-aOLM0Rz7xZxSNS205w+12KTewrtfUc3OKwE5MS/BjJA='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ZLBzQDo95iR/WM2WOXeaRBTUAveKHY/fIFnj9bii1LM='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -37,9 +37,9 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible,summary:focus-visi
 .strip{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain}
 .strip::-webkit-scrollbar{display:none}
 .strip button{flex:0 0 auto}
-.strip.legend{margin-top:6px}
-.strip.legend button{min-height:44px;text-transform:none;letter-spacing:0;font:14px var(--text);border-radius:18px}
-.strip.legend button.off{opacity:.4}
+.legend{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.legend button{min-height:44px;text-transform:none;letter-spacing:0;font:14px var(--text);border-radius:18px}
+.legend button.off{opacity:.4}
 .sums{display:flex;gap:16px;flex-wrap:wrap;margin:10px 0 0;font:13px var(--display);text-transform:uppercase;letter-spacing:.07em;color:var(--ink2)}
 .sums b{font:600 18px var(--mono);color:var(--ink);text-transform:none;letter-spacing:0}
 .sub{color:var(--ink2);font-size:13px;margin:6px 0}
@@ -199,6 +199,7 @@ function groups(dim, all) {
 const CREDIT_SECONDS = 3 * HOUR;
 // How close a trace of a cloud session must be for unexplained use to be put down to the cloud.
 const CLOUD_NEAR = 900;
+const MATCH_SECONDS = 6 * HOUR;
 
 const fmt = (opts) => { const f = new Intl.DateTimeFormat("en-US", { timeZone: TZ, ...opts }); return (t) => f.format(new Date(t * 1000)); };
 const fDay = fmt({ weekday: "short", month: "short", day: "numeric" });
@@ -288,15 +289,16 @@ function cloudNear(doc, from, to) {
 function infer(doc, list) {
   const extra = [], covered = [], resets = [], queue = [], seen = new Set();
   for (const [, times] of doc.cloud) for (const t of times) for (let a = floorTo(t - CLOUD_NEAR, BUCKET); a <= t + CLOUD_NEAR; a += BUCKET) seen.add(a);
-  let next = 0, prev = null;
+  const spare = [];   // every queued estimate, to pay from later what is left of it
+  let next = 0, prev = null, era = 0;
   for (const [t, used, , reset] of doc.meter) {
     const window = reset == null ? null : Math.round(reset / HOUR);
-    while (next < list.length && list[next].t < t) { const e = list[next++]; queue.push({ t: e.t, src: e, left: e.points }); }
+    while (next < list.length && list[next].t < t) { const e = list[next++], q = { t: e.t, src: e, left: e.points, era }; queue.push(q); spare.push(q); }
     while (queue.length && queue[0].t < t - CREDIT_SECONDS) queue.shift();
     if (prev) {
       const isReset = used < prev.used || (window != null && prev.window != null && window !== prev.window);
       let rise = isReset ? used : used - prev.used;
-      if (isReset) { queue.length = 0; resets.push(t); }
+      if (isReset) { queue.length = 0; resets.push(t); era++; }
       // Credited to the bucket just before the reading that showed it.
       const shown = floorTo(t - 1, BUCKET);
       for (const q of queue) {
@@ -310,14 +312,31 @@ function infer(doc, list) {
         const first = isReset ? shown : Math.min(shown, floorTo(prev.t, BUCKET) + BUCKET), n = Math.round((shown - first) / BUCKET) + 1;
         for (let k = 0; k < n; k++) {
           const at = first + k * BUCKET, cloud = seen.has(at);
-          extra.push({ t: at, surface: cloud ? "guess" : "unlogged", inferred: true, lane: cloud ? "inferred/cloud" : "inferred/unlogged",
+          extra.push({ t: at, era, surface: cloud ? "guess" : "unlogged", inferred: true, lane: cloud ? "inferred/cloud" : "inferred/unlogged",
             points: rise / n, weighted: true, confidence: "low", gap: t - prev.t > 1800, tools: [], skills: [] });
         }
       }
     }
     prev = { t, used, window };
   }
-  return { extra, covered, resets };
+  // The meter's whole-point ticks and the estimates do not line up to the minute: a rise can come before the call that
+  // caused it is counted here, or long after. So what is still unexplained is paid from logged use within MATCH_SECONDS
+  // either side that no earlier rise spent. Only what no logged use can cover stays inferred.
+  const free = spare.filter((q) => q.left > 1e-9).sort((a, b) => a.t - b.t);
+  let from = 0;
+  const kept = [];
+  for (const e of extra) {
+    while (from < free.length && free[from].t < e.t - MATCH_SECONDS) from++;
+    for (let i = from; i < free.length && free[i].t <= e.t + MATCH_SECONDS && e.points > 1e-9; i++) {
+      const q = free[i];
+      if (q.era !== e.era) continue;
+      const take = Math.min(e.points, q.left);
+      if (take > 1e-9) { covered.push({ t: e.t, src: q.src, surface: q.src.surface, points: take }); q.left -= take; e.points -= take; }
+    }
+    if (e.points > 1e-9) kept.push(e);
+  }
+  covered.sort((a, b) => a.t - b.t);
+  return { extra: kept, covered, resets };
 }
 
 // Weekly windows, oldest first, from the meter's reset times; without a meter, one window ending after the last row.
@@ -795,8 +814,8 @@ function draw() {
   $("#next").disabled = state.week === all.length - 1;
   const missing = doc.roots.filter((r) => !r.ok).map((r) => r.name);
   const present = new Set(m.list.map((e) => keyOf(e, state.dim)));
-  app.innerHTML = `<div class="slicer"><div class="strip" role="group" aria-label="Slice by">${DIMS.map(([k, n]) => `<button data-dim="${k}" aria-pressed="${state.dim === k}">${n}</button>`).join("")}</div>
-      <div class="strip legend" role="group" aria-label="Show only">${state.groups.filter((g) => present.has(g.key)).map((g) => `<button data-only="${esc(g.key)}" aria-pressed="${state.only === g.key}" class="${state.only != null && state.only !== g.key ? "off" : ""}">${sw(g)}${esc(g.label)}</button>`).join("")}</div></div>` +
+  app.innerHTML = `<div class="slicer"><div class="strip" role="group" aria-label="Slice by">${DIMS.map(([k, n]) => `<button data-dim="${k}" aria-pressed="${state.dim === k}">${n}</button>`).join("")}</div></div>
+    <div class="legend" role="group" aria-label="Show only">${state.groups.filter((g) => present.has(g.key)).map((g) => `<button data-only="${esc(g.key)}" aria-pressed="${state.only === g.key}" class="${state.only != null && state.only !== g.key ? "off" : ""}">${sw(g)}${esc(g.label)}</button>`).join("")}</div>` +
     (state.err ? `<p class="warn">▲ Refresh failed: ${esc(state.err)}</p>` : "") +
     (missing.length ? `<p class="warn">▲ Not read last run: ${esc(missing.join(", "))}</p>` : "") +
     (doc.complete === false && !missing.length ? `<p class="sub">${doc.pending_cloud > 0 ? `Still reading ${Math.round(doc.pending_cloud)} cloud sessions.` : "Still reading older logs."}</p>` : "") +
@@ -805,7 +824,7 @@ function draw() {
     `<details${state.about ? " open" : ""}><summary data-about="1">About these numbers</summary>
       <p class="sub">The red line is the account meter. Tokens, models, effort and titles come from session logs. Percent of week is estimated with weights measured on one account (${esc(doc.weights || "?")}).</p>
       <p class="sub"><span class="conf high">high</span> mostly measured weights · <span class="conf medium">medium</span> partly assumed, or priced from a routine’s cost · <span class="conf low">low</span> mostly assumed, or inferred from the meter</p>
-      <p class="sub">Dashed line: even pace. Dotted line: Fable. “Driven from” is the client a person’s prompt came from; turns nothing human started read “No person”. Codex and claude.ai chats leave no log, so they are not shown.</p></details>` + sheet(m);
+      <p class="sub">“Inferred” is meter rise that no log within six hours can cover. Dashed line: even pace. Dotted line: Fable. “Driven from” is the client a person’s prompt came from; turns nothing human started read “No person”. Codex and claude.ai chats leave no log, so they are not shown.</p></details>` + sheet(m);
 }
 
 // ---------- events ----------
