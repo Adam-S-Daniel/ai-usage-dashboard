@@ -315,6 +315,24 @@ Describe 'Update-TimelineCloud' {
         $null = Update-TimelineCloud -State $st -Fetch $fetch -Now $script:Now -Days 7
         $st.sessions['cse_coord'].kind | Should -Be 'Project coordinator'
     }
+    It 'reads a routine session the list leaves out, by its ledger id, and asks about it at most hourly' {
+        $asked = [Collections.Generic.List[string]]::new()
+        $fetch = {
+            param($Path)
+            $asked.Add($Path)
+            if ($Path -like 'v1/code/sessions[?]*') { return @{ status = 200; body = @{ data = @() } } }
+            if ($Path -eq 'v1/code/sessions/cse_r1') { return @{ status = 200; body = @{ response_shape = @{ last_event_at = '2026-10-04T11:00:00Z'; title = 'Sample routine'; config = @{ origin = 'fire_routine' } } } } }
+            @{ status = 200; body = @{ data = @(@{ created_at = '2026-10-04T10:00:00Z'; payload = @{ type = 'assistant'; requestId = "r$($asked.Count)"; message = @{ model = 'claude-sonnet-5-5'; usage = @{ output_tokens = 1 } } } }) } }
+        }.GetNewClosure()
+        $st = New-TimelineState
+        $runs = @(@{ id = 'cse_r1'; start = $script:Now.ToUnixTimeSeconds() - 7200 })
+        $null = Update-TimelineCloud -State $st -Fetch $fetch -Now $script:Now -Days 7 -Runs $runs
+        $s = $st.sessions['cse_r1']
+        $s.kind | Should -Be 'Routine'
+        $s.scheduled | Should -Be $true
+        $null = Update-TimelineCloud -State $st -Fetch $fetch -Now $script:Now.AddMinutes(10) -Days 7 -Runs $runs
+        @($asked | Where-Object { $_ -eq 'v1/code/sessions/cse_r1' }).Count | Should -Be 1
+    }
     It 'stops with a fixed phrase when the login is refused' {
         $message = try { Update-TimelineCloud -State (New-TimelineState) -Fetch { param($Path) $null = $Path; @{ status = 401 } } -Now $script:Now -Days 7 } catch { $_.Exception.Message }
         $message | Should -Be 'timeline: cloud session list failed (HTTP 401)'
