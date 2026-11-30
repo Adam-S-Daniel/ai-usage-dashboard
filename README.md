@@ -64,7 +64,7 @@ It invokes no model and spends no usage. `collector/Timeline.psm1` reads files o
 |---|---|---|
 | Cumulative line | the weekly meter readings the collector already takes, plus the `meterHistory` CSV | the meter itself |
 | Project threads, desktop, CLI, headless, Cowork, subagents | Claude Code transcripts (Windows, WSL while it is running, and the desktop app's Cowork folder); tokens turned into percent of the week with `collector/timeline-weights.json` | high or medium; low where the weights are mostly assumed |
-| Cloud sessions (project threads, web, phone, routines) | each session's own log, up to 25 sessions a run, so a first read takes a while | as for local transcripts |
+| Cloud sessions (project threads, coordinators, web, phone, routines) | each session's own log, up to 25 sessions a run, so a first read takes a while. Routine sessions are not in the session list: they are found by id in the routine fire ledger, so one the ledger has not recorded is not read | as for local transcripts |
 | Claude Duet | a cloud session whose tag or origin names Duet; whether Duet's work appears in that list at all is untested | otherwise part of the inferred rows |
 | Cloud routines not read that way | `spend/routine-fires.jsonl` in the `meterHistory` clone, priced from its dollar cost | medium |
 | Cloud (inferred) | the meter rose beyond the logs within 15 minutes of a cloud session's event in the clone's `events/` | low |

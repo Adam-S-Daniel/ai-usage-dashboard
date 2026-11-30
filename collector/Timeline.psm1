@@ -457,16 +457,44 @@ function Update-FromCloudFacts($State, [string]$Id, $Record, [scriptblock]$Fetch
     $r.status
 }
 
+# Scheduled (routine) sessions are not in the session list, though their logs can be read by id. The ids come from the
+# routine fire ledger. A session can wake long after its run (to fix CI, say), so a recent one is asked about again,
+# at most hourly; an older one only until it has been read once.
+function Get-RoutineSessions {
+    param($State, [scriptblock]$Fetch, [object[]]$Runs, [Collections.Generic.HashSet[string]]$Listed, [long]$Now, [int]$Max = 15)
+    if (-not $State.Contains('asked')) { $State['asked'] = @{} }
+    $asked = 0
+    foreach ($run in @($Runs | Where-Object { $_.id -like 'cse_*' } | Sort-Object { $_.start } -Descending)) {
+        if ($asked -ge $Max) { break }
+        $id = [string]$run.id
+        if ($Listed.Contains($id)) { continue }
+        $record = $State.cloud[$id]
+        if ($record -and $record.at -and $Now - $run.start -gt 3 * 86400) { continue }
+        if ($Now - [long]($State.asked[$id]) -lt 3600) { continue }
+        $r = & $Fetch "v1/code/sessions/$id"
+        if ($r.status -in 401, 429) { break }
+        $State.asked[$id] = $Now
+        $asked++
+        if ($r.status -ne 200) { continue }
+        $item = (Get-Key $r.body 'response_shape') ?? $r.body
+        $at = ConvertTo-Epoch ((Get-Key $item 'last_event_at') ?? (Get-Key $item 'updated_at'))
+        if ($null -ne $at) { @{ id = $id; at = $at; item = $item; routine = $true } }
+    }
+}
+
 # Newest first, a limited number of sessions a run, saved along the way. Returns $true when every recent session has
 # been read up to its latest activity.
 function Update-TimelineCloud {
-    param($State, [scriptblock]$Fetch, [datetimeoffset]$Now, [int]$Days, [double]$BudgetSeconds = 30, [int]$MaxSessions = 25, [scriptblock]$Checkpoint)
+    param($State, [scriptblock]$Fetch, [datetimeoffset]$Now, [int]$Days, [double]$BudgetSeconds = 30, [int]$MaxSessions = 25, [scriptblock]$Checkpoint, [object[]]$Runs = @())
     $watch = [Diagnostics.Stopwatch]::StartNew()
     if (-not $State.Contains('cloud')) { $State['cloud'] = @{} }
     $since = $Now.ToUnixTimeSeconds() - $Days * 86400
     $here = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($s in $State.sessions.Values) { $b = [string](Get-Key $s 'bridge'); if ($b) { $null = $here.Add(($b -replace '^session_', 'cse_')) } }
     $listed = @(Get-CloudSessionList -Fetch $Fetch -Since $since)
+    $known = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($session in $listed) { $null = $known.Add($session.id) }
+    $listed += @(Get-RoutineSessions -State $State -Fetch $Fetch -Runs $Runs -Listed $known -Now $Now.ToUnixTimeSeconds())
     # A session that runs here has its title in the list: far better than the opening words of its task.
     $local = @{}
     foreach ($sid in @($State.sessions.Keys)) { $b = [string](Get-Key $State.sessions[$sid] 'bridge'); if ($b) { $local[($b -replace '^session_', 'cse_')] = $sid } }
@@ -515,6 +543,7 @@ function Update-TimelineCloud {
         if ($State.sessions.Contains($session.id)) {
             $s = $State.sessions[$session.id]
             $s['kind'] = Get-CloudKind $item
+            if (Get-Key $session 'routine') { $s['scheduled'] = $true }
             $s['origin'] = ([string](Get-Key (Get-Key $item 'config') 'origin')) -replace '[^A-Za-z_-]', ''
             Set-SessionTitle $s (Get-Key $item 'title') 4
             foreach ($o in @(Get-Key (Get-Key $item 'config') 'outcomes')) {
@@ -1058,12 +1087,14 @@ function Invoke-AiUsageTimeline {
     if (-not $own) { $Roots = Get-TimelineRoots }
     $complete = Update-TimelineTranscripts -State $state -Roots $Roots -Now $Now -Days $days -BudgetSeconds $budget -Checkpoint { Save-TimelineState $state $statePath }
     Add-LiveBridges $state $Roots
+    $clone = [string](Get-Key (Get-Key $Config 'meterHistory') 'clone')
+    $cloud = Get-CloudActivity -Clone $clone -Since $Now.AddDays(-$days)
     # Cloud sessions: on unless config.json "timeline" has "cloud": false, and only when the caller can sign requests.
     if ($CloudFetch -and (Get-Key $settings 'cloud') -ne $false) {
         $cloudRoot = @{ name = 'cloud sessions'; ok = $true }
         try {
             $left = [Math]::Max(5, [Math]::Min(40, $MaxSeconds - $budget))
-            if (-not (Update-TimelineCloud -State $state -Fetch $CloudFetch -Now $Now -Days $days -BudgetSeconds $left -Checkpoint { Save-TimelineState $state $statePath })) { $complete = $false }
+            if (-not (Update-TimelineCloud -State $state -Fetch $CloudFetch -Now $Now -Days $days -BudgetSeconds $left -Runs $cloud.routines -Checkpoint { Save-TimelineState $state $statePath })) { $complete = $false }
         }
         catch {
             $cloudRoot.ok = $false
@@ -1072,7 +1103,6 @@ function Invoke-AiUsageTimeline {
         }
         $Roots = @($Roots) + $cloudRoot
     }
-    $clone = [string](Get-Key (Get-Key $Config 'meterHistory') 'clone')
     $csv = @()
     if ($clone) {
         $rel = [string](Get-Key (Get-Key $Config 'meterHistory') 'path')
@@ -1084,7 +1114,6 @@ function Invoke-AiUsageTimeline {
     Remove-OldTimelineData $state $Now
     # Saved before publishing, so a failed publish never loses what was read.
     Save-TimelineState $state $statePath
-    $cloud = Get-CloudActivity -Clone $clone -Since $Now.AddDays(-$days)
     $doc = ConvertTo-TimelineDocument -State $state -Weights (Get-TimelineWeights) -Cloud $cloud -Roots $Roots -Complete $complete -Now $Now -Days $days
     $json = $doc | ConvertTo-Json -Depth 12 -Compress
     Set-Content -LiteralPath (Join-Path $ConfigDir 'timeline.json') -Value $json -Encoding utf8
