@@ -255,6 +255,16 @@ test("a coordinator is its own surface, apart from project threads", async () =>
   assert.deepEqual(plain(p.run("[...new Set(state.all.filter((e) => !e.inferred).map((e) => keyOf(e, 'parent')))].sort()")), ["coordinator", "headless", "thread"]);
 });
 
+test("on a narrow screen each numbered rise on the chart is described under it", async () => {
+  const meter = [[T - 20 * H, 1, 0, RESET], [T - 19 * H, 9, 0, RESET], [T - 5 * H, 9, 0, RESET], [T - 4 * H, 14, 0, RESET]];
+  const p = await boot({ file: seal(doc({ meter, rows: [row(T - 20 * H + 300, 7)] })) });
+  p.els["#app"].clientWidth = 416;
+  p.run("render()");
+  const list = p.app().slice(p.app().indexOf('class="bars risers"'));
+  assert.match(list, /data-rise="0"[\s\S]*Sample work[\s\S]*\+8%/);
+  assert.match(list, /data-rise="1"[\s\S]*mostly not logged here[\s\S]*\+5%/);
+});
+
 test("rate comes before the climb, the zoom is its own marked section, and the old figures are gone", async () => {
   const p = await boot({ file: seal(doc()) });
   const html_ = p.app();

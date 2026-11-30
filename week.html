@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ZLBzQDo95iR/WM2WOXeaRBTUAveKHY/fIFnj9bii1LM='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-DZtOcyBmVtrnVOKObqmC3N3y/Tmq2L2qPCpKP+PFtDA='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -63,6 +63,9 @@ svg text.tag{font:600 11px var(--display);fill:var(--zoom);letter-spacing:.08em}
 .bars .share{display:flex;height:10px;background:var(--rule2);border-radius:5px;overflow:hidden}
 .bars .share i{display:block;height:100%}
 .bars .num{font:13px var(--mono);text-align:right}
+.bars.risers button{grid-template-columns:22px minmax(0,1fr) auto 4.5ch;min-height:44px}
+.risers .mark{width:22px;height:22px;border-radius:50%;background:var(--ink);color:var(--paper);font:600 12px/22px var(--mono);text-align:center}
+.risers .when{font-size:13px;color:var(--faint);white-space:nowrap}
 .zoom{scroll-margin-top:calc(env(safe-area-inset-top) + var(--slicer,100px));margin-top:30px;border:2px solid var(--zoom);border-radius:16px;padding:0 10px 12px;background:var(--zoomwash)}
 .zoomhead{position:sticky;top:calc(env(safe-area-inset-top) + var(--slicer,100px));z-index:5;background:var(--paper);margin:0 -10px;padding:8px 10px;border-bottom:2px solid var(--zoom);border-radius:14px 14px 0 0}
 .zoomhead h2{margin:0 0 6px;color:var(--zoom)}
@@ -563,6 +566,12 @@ function rises(m, n = 3) {
 }
 const short = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
 
+// A narrow chart has room for the numbers only: what each stands for is listed under it.
+function riseList() {
+  if (!state.rises.length) return "";
+  return `<ul class="bars risers">${state.rises.map((p, i) => `<li><button data-rise="${i}"><span class="mark">${i + 1}</span><span class="what">${esc(p.what)}</span><span class="when">${esc(fShort(p.from))}</span><span class="num">+${p.up}%</span></button></li>`).join("")}</ul>`;
+}
+
 // The week's two charts: rate first, then the climb. Both mark the stretch the zoom section shows.
 function weekCharts(m) {
   const W = width(), { week } = m, x = (t) => L + ((t - week.start) / WEEK) * (W - L - R);
@@ -632,7 +641,7 @@ function weekCharts(m) {
   return `<h2>Rate <span class="sub">% per hour</span></h2>
     <div class="plot"><svg class="pick" tabindex="0" viewBox="0 -16 ${W} ${RH + 38}" height="${RH + 38}" role="img" aria-label="Usage rate per hour">${r}</svg><div class="readout" aria-live="polite"></div></div>
     <h2>The climb <span class="sub">% of week</span></h2>
-    <div class="plot"><svg class="pick" tabindex="0" viewBox="0 -12 ${W} ${CH + 34}" height="${CH + 34}" role="img" aria-label="Cumulative use through the week against an even pace">${c}</svg><div class="readout" aria-live="polite"></div></div>`;
+    <div class="plot"><svg class="pick" tabindex="0" viewBox="0 -12 ${W} ${CH + 34}" height="${CH + 34}" role="img" aria-label="Cumulative use through the week against an even pace">${c}</svg><div class="readout" aria-live="polite"></div></div>${W < 640 ? riseList() : ""}`;
 }
 
 // The meter's rise this week, split the way the climb draws it: each part carries the entry that explains it.
