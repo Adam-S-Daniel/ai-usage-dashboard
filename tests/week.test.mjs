@@ -318,6 +318,30 @@ test("a filter stays when the slice changes, and the two-way table reads one sli
 const pick = (p, dataset, value) => p.listeners.change({ target: { dataset, value } });
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
 
+test("skill is a slice: one, several or none each a group that filters, crosses and stacks, adding up to the meter", async () => {
+  const d = mixed();
+  d.rows[0][14] = ["plugin:writing-adrs"];
+  d.rows[1][14] = ["writing-adrs", "plugin:dataviz"];
+  d.routines = [[T - 2 * H + 300, T - 2 * H + 600, "Sample routine", "claude-opus-5-5", 1]];
+  const p = await boot({ file: seal(d) });
+  const keys = plain(p.run("state.all.filter((e) => !e.inferred).map((e) => [e.routine ? 'routine' : e.lane, keyOf(e, 'skill')])"));
+  assert.deepEqual(Object.fromEntries(keys), { "0/-1": "writing-adrs", "1/-1": "dataviz + writing-adrs", "2/-1": "No skill", "0/0": "No skill", routine: "Not recorded" });
+  click(p, { dim: "skill" });
+  assert.match(p.app(), /data-dim="skill" aria-pressed="true">Skill</);
+  assert.match(p.app(), /data-only="dataviz \+ writing-adrs"/);
+  const sums = plain(p.run("[...crossed(meterParts(state.model), 'skill', 'where').rows]"));
+  assert.ok(Math.abs(sums.reduce((a, [, v]) => a + v, 0) - 5) < 1e-9);
+  click(p, { only: "writing-adrs" });
+  assert.match(p.app(), /data-drop="skill">Skill: writing-adrs/);
+  assert.doesNotMatch(p.app(), /Cloud thread|Nightly run/);
+  click(p, { drop: "" });
+  click(p, { dim: "project" });
+  assert.match(p.app(), /<select data-cross[\s\S]*?<option value="skill">Skill</);
+  pick(p, { depth: "" }, "skill");
+  const cb = plain(p.run("state.cube"));
+  for (const label of ["writing-adrs", "dataviz + writing-adrs", "No skill"]) assert.ok(cb.layers.some((l) => l.label === label), label);
+});
+
 test("a third slice turns each cell of the table into a stack whose blocks add up to it", async () => {
   const p = await boot({ file: seal(mixed()) });
   click(p, { dim: "project" });
