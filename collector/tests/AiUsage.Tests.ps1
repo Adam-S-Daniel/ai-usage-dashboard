@@ -798,3 +798,40 @@ Describe 'Loop status source' {
         finally { Remove-Item -LiteralPath $home2 -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
+
+Describe 'Claude login renewal' {
+    BeforeAll {
+        $script:RenewDir = Join-Path ([IO.Path]::GetTempPath()) ("renew-" + [guid]::NewGuid())
+        New-Item -ItemType Directory -Path $script:RenewDir | Out-Null
+        $script:RenewOn = '{"claudeRenew":true}' | ConvertFrom-Json
+        $script:Expired = '{"claudeAiOauth":{"accessToken":"A","expiresAt":' + $script:Now.AddHours(-1).ToUnixTimeMilliseconds() + '}}'
+        $script:Fresh = '{"claudeAiOauth":{"accessToken":"B","expiresAt":' + $script:Now.AddHours(8).ToUnixTimeMilliseconds() + '}}'
+        $script:Renewals = 0
+        $script:Renew = { $script:Renewals++; 0 }
+        function Invoke-Renewal($Config, $Wsl, $All, $At = $script:Now, $With = $script:Renew) {
+            Update-ClaudeLogin -ConfigDir $script:RenewDir -Config $Config -Now $At -ReadWsl { $Wsl }.GetNewClosure() -ReadAll { $All }.GetNewClosure() -Renew $With
+        }
+    }
+
+    It 'does nothing unless turned on, WSL has a login and every login has expired' {
+        Invoke-Renewal ('{}' | ConvertFrom-Json) $script:Expired @($script:Expired)
+        Invoke-Renewal $script:RenewOn $null @($script:Expired)
+        Invoke-Renewal $script:RenewOn $script:Expired @($script:Fresh, $script:Expired)
+        $script:Renewals | Should -Be 0
+    }
+
+    It 'renews an expired login, then waits an hour before trying again' {
+        Invoke-Renewal $script:RenewOn $script:Expired @($script:Expired)
+        Invoke-Renewal $script:RenewOn $script:Expired @($script:Expired) $script:Now.AddMinutes(59)
+        $script:Renewals | Should -Be 1
+        Invoke-Renewal $script:RenewOn $script:Expired @($script:Expired) $script:Now.AddMinutes(60)
+        $script:Renewals | Should -Be 2
+    }
+
+    It 'logs only the exit code of a failed try' {
+        Invoke-Renewal $script:RenewOn $script:Expired @($script:Expired) $script:Now.AddHours(3) { 124 }
+        $log = Get-Content -Raw (Join-Path $script:RenewDir 'error.log')
+        ($log.Trim() -replace '^\S+ ', '') | Should -Be 'claude login renewal failed (exit 124)'
+        Remove-Item -Recurse -Force -LiteralPath $script:RenewDir
+    }
+}

@@ -36,11 +36,13 @@ Fallback: `-SetAdminKey` prompts for an API key with hidden input and stores it 
 | Claude platform | Admin API usage and cost reports | TPM key + federation (or DPAPI-encrypted API key) |
 | Loop guards (optional) | The `loopStatus` command's JSON on stdout | None; the command is deterministic and spends no AI allowance |
 
-The collector never refreshes login tokens. If one expires, the page keeps the last numbers and says so until you open Claude Code or Codex.
+The collector never uses a refresh token or writes a login file. If a login expires, the page keeps the last numbers and says so until you open Claude Code or Codex, unless `claudeRenew` (below) is on for Claude.
 
 ## Configuration
 
 `~/.config/ai-usage/config.json` accepts an optional `days`: how many days of Claude platform history to fetch. The default is 30 and the maximum is 300 (larger values are capped). The collector reads at most 10 pages of 31 daily buckets (310), and the page rejects data older than 398 days, so 300 is the most that both can carry. A missing, zero, negative or non-numeric value means 30.
+
+`claudeRenew` is optional: `true` keeps the Claude login in WSL current without anyone opening Claude Code, whose access token lasts about 8 hours. When every Claude login the collector can read has expired, WSL is already running and it holds a login, the collector runs one `claude -p` request there (Haiku, no tools, no MCP servers, no saved session) and Claude Code renews its own login. It spends a little of the plan's allowance, about once per token lifetime while the machine is otherwise idle. A try that does not renew is repeated at most once an hour (`claude-renew.txt` in the config folder holds the last try), and a failed one is noted in `error.log`. It cannot help when WSL is stopped or the login was revoked; run `claude` and log in then.
 
 `claudePaceFrom` is optional and temporary: `{"start": "<ISO time>", "until": "<ISO time>"}`, both with an offset (`Z` or `-05:00`). Use it after pressing Claude's manual weekly-limit reset, which zeroes the meter while the API keeps reporting the usual weekly reset time. Between `start` and `until`, each Claude weekly window that resets after `start` and no later than `until` is paced from `start` to its reset instead of over a full 7 days, and the page says "since reset" beside it. Set `start` to when you pressed the reset and `until` to the normal weekly reset. From `until` on it does nothing, so pacing returns to the full week by itself; remove the key whenever convenient. A malformed value makes the Claude section show `claude: claudePaceFrom in config.json is invalid; see the README` until it is fixed.
 
