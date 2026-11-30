@@ -26,12 +26,23 @@ const doc = (over = {}) => ({
   agents: [], rows: [row(T - 2 * H + 300, 2)], cloud: [], routines: [], ...over,
 });
 
+// The browser's history for one tab: pushState adds a step, back() returns to the one before and says so.
+function fakeHistory(listeners) {
+  const steps = [null];
+  let at = 0;
+  return {
+    get state() { return steps[at]; },
+    get length() { return steps.length; },
+    pushState(st) { steps.splice(at + 1); steps.push(structuredClone(st)); at++; },
+    back() { if (at > 0) { at--; listeners["win:popstate"]?.({ state: steps[at] }); } },
+  };
+}
 async function boot({ hash = "#" + A + "." + KEY, saved = {}, file, status = 200, truncated } = {}) {
   const els = {}, fetched = [], warned = [], store = new Map(Object.entries(saved)), listeners = {};
   const el = () => ({ textContent: "", innerHTML: "", disabled: false, style: {}, clientWidth: 900, addEventListener(t, f) { this["on" + t] = f; } });
   const ctx = {
     document: { querySelector: (s) => (els[s] ||= el()), querySelectorAll: () => [], addEventListener(t, f) { listeners[t] = f; }, hidden: false },
-    addEventListener() {}, setInterval() {}, setTimeout, clearTimeout, console: { ...console, warn: (...a) => warned.push(a) }, Date: FakeDate, Intl, atob, TextDecoder, Response, DecompressionStream,
+    addEventListener(t, f) { listeners["win:" + t] = f; }, history: fakeHistory(listeners), setInterval() {}, setTimeout, clearTimeout, console: { ...console, warn: (...a) => warned.push(a) }, Date: FakeDate, Intl, atob, TextDecoder, Response, DecompressionStream,
     crypto: globalThis.crypto, URL, location: { hash },
     localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) },
     fetch: async (url) => {
@@ -390,6 +401,62 @@ test("a block of the model filters by all three slices, and one group can be lif
   // An unknown slice is refused.
   pick(p, { depth: "" }, "constructor");
   assert.equal(p.run("state.depth"), null);
+});
+
+test("a filter is undone by the Undo chip or Back, step by step, and Show all clears it", async () => {
+  const p = await boot({ file: seal(mixed()) });
+  click(p, { dim: "project" });
+  assert.doesNotMatch(p.app(), /data-undo/);
+  click(p, { only: "Project B" });
+  click(p, { cell: "Project B", col: "Cloud" });
+  assert.deepEqual(plain(p.run("state.filters")), { project: "Project B", where: "Cloud" });
+  // The filters and the way back sit in the sticky bar at the top, which stays on screen as the page scrolls.
+  const slicer = () => p.app().slice(p.app().indexOf('class="slicer"'), p.app().indexOf('aria-label="Show only"'));
+  assert.match(slicer(), /data-undo="1"/);
+  assert.match(slicer(), /data-drop="where">Ran on: Cloud/);
+  assert.match(slicer(), /data-drop="">Show all/);
+  click(p, { undo: "1" });
+  assert.deepEqual(plain(p.run("state.filters")), { project: "Project B" });
+  p.ctx.history.back();
+  assert.deepEqual(plain(p.run("state.filters")), {});
+  assert.match(p.app(), /Laptop thread/);
+  assert.doesNotMatch(p.app(), /data-undo/);
+  // Show all is itself a step: Undo brings the filters back.
+  click(p, { cell: "Project A", col: "WSL" });
+  click(p, { drop: "" });
+  assert.deepEqual(plain(p.run("state.filters")), {});
+  click(p, { undo: "1" });
+  assert.deepEqual(plain(p.run("state.filters")), { project: "Project A", where: "WSL" });
+  // A state from history is checked: an unknown slice or a non-string group is dropped.
+  p.listeners["win:popstate"]({ state: { filters: { constructor: "x", project: 5, where: "WSL" }, layer: 7 } });
+  assert.deepEqual(plain(p.run("state.filters")), { where: "WSL" });
+  assert.equal(p.run("state.layer"), null);
+});
+
+test("the model has a full-screen view with its own way back, and leaves it when the third slice goes", async () => {
+  const p = await boot({ file: seal(mixed()) });
+  click(p, { dim: "project" });
+  pick(p, { depth: "" }, "surface");
+  assert.match(p.app(), /class="cubebox"/);
+  assert.match(p.app(), /data-full="1" aria-label="Full screen"/);
+  click(p, { full: "1" });
+  assert.equal(p.run("state.full"), true);
+  assert.match(p.app(), /class="cubebox full"/);
+  assert.match(p.app(), /data-full="0" aria-label="Leave full screen"/);
+  // A filter set in full screen can be taken back without leaving it.
+  click(p, { cell: "Project A", col: "WSL", deep: "thread" });
+  const box = () => p.app().slice(p.app().indexOf('class="cubebox full"'));
+  assert.match(box(), /data-undo="1"/);
+  assert.match(box(), /data-drop="">Show all/);
+  click(p, { undo: "1" });
+  assert.deepEqual(plain(p.run("state.filters")), {});
+  p.listeners.keydown({ key: "Escape", target: {}, preventDefault() {} });
+  assert.equal(p.run("state.full"), false);
+  assert.match(p.app(), /class="cubebox"/);
+  click(p, { full: "1" });
+  pick(p, { depth: "" }, "");
+  assert.equal(p.run("state.full"), false);
+  assert.doesNotMatch(p.app(), /cubebox/);
 });
 
 test("past eight groups in the third slice the smallest are stacked as one, and a phone's model holds fewer stacks", async () => {
