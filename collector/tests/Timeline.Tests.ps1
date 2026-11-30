@@ -173,6 +173,35 @@ Describe 'Context size' {
     }
 }
 
+Describe 'Prompt-size bands' {
+    It 'files each call of one bucket under its own 100k band, tokens and sizes apart' {
+        $dir = New-Dir; $file = Join-Path $dir 'session-aaaa.jsonl'
+        Write-Lines $file (New-Call -Request 'a' -Read 1000), (New-Call -Request 'b' -Read 150000), (New-Call -Request 'c' -Read 180000), (New-Call -Request 'd' -Read 250000)
+        $st = New-TimelineState
+        Update-FromTranscript -State $st -Path $file -Root 'windows'
+        $keys = @($st.rows.Keys | Sort-Object { [long]$_.Split('|')[5] })
+        ($keys | ForEach-Object { $_.Split('|')[5] }) -join ',' | Should -Be '0,1,2'
+        $st.rows[$keys[1]].n | Should -Be 2
+        $st.rows[$keys[1]].cx | Should -Be 180060
+        ($st.rows[$keys[2]].k -join ',') | Should -Be '10,20,30,250000,100'
+    }
+    It 'adds output growth to the band row the request was filed under' {
+        $dir = New-Dir; $file = Join-Path $dir 'session-aaaa.jsonl'
+        Write-Lines $file (New-Call -Output 40 -Read 150000), (New-Call -Output 90 -Read 150000)
+        $st = New-TimelineState
+        Update-FromTranscript -State $st -Path $file -Root 'windows'
+        $st.rows.Count | Should -Be 1
+        (Get-OnlyRow $st).k[4] | Should -Be 90
+    }
+    It 'still reads rows saved without a band, and drops old ones by their time' {
+        $st = New-TimelineState
+        $st.rows['100|s||m|e'] = @{ n = 1; k = @(1, 0, 0, 0, 1); tools = @{}; skills = @() }
+        $st.rows['100|s||m|e|3'] = @{ n = 1; k = @(1, 0, 0, 0, 1); tools = @{}; skills = @() }
+        Remove-OldTimelineData $st $script:Now
+        $st.rows.Count | Should -Be 0
+    }
+}
+
 Describe 'Get-CallPoints' {
     It 'prices each token type and reports the share resting on assumed weights' {
         $w = @{ models = @{ 'claude-x' = @{

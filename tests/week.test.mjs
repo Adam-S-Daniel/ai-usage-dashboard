@@ -731,3 +731,22 @@ test("each day's context windows are joined into one table", async () => {
   const p = await boot({ file: seal(a, KEY, [a, b]) });
   assert.deepEqual(plain(p.run("state.doc.context_windows")), { "claude-opus-5-5": 400000 });
 });
+
+test("prompt size is a slice: bands of 100k in size order, a filter, the two-way table and the model's layers", async () => {
+  const t = Math.floor((T - 2 * H) / 300) * 300;
+  const rows = [ctxRow(t, 250000, 250000), ctxRow(t + 300, 40000, 40000), ctxRow(t + 600, 130000, 99000), ctxRow(t + 900, 999000, 999000), row(t - 300, 1)];
+  const p = await boot({ file: seal(doc({ rows })) });
+  click(p, { dim: "band" });
+  assert.deepEqual(plain(p.run("state.groups.filter((g) => !g.hatch).map((g) => g.label)")), ["0-99k", "100-199k", "200-299k", "900-999k", "Not recorded"]);
+  assert.equal(p.run("state.groups[0].color"), "var(--c0)");
+  assert.equal(p.run("state.groups[4].color"), "var(--other)");
+  assert.deepEqual(plain(p.run("[250000, 99999, 100000, 0].map((c) => keyOf({ ctx: c, session: {} }, 'band'))")), ["200-299k", "0-99k", "100-199k", "Not recorded"]);
+  click(p, { only: "200-299k" });
+  assert.deepEqual(plain(p.run("state.filters")), { band: "200-299k" });
+  assert.deepEqual(plain(p.run("[...new Set(shownOnly(meterParts(state.model)).map((e) => e.ctx))]")), [250000]);
+  click(p, { drop: "" });
+  p.listeners.change({ target: { dataset: { cross: "" }, value: "model" } });
+  assert.match(p.app(), /data-cell="200-299k" data-col="opus-5-5"/);
+  pick(p, { depth: "" }, "effort");
+  assert.deepEqual(plain(p.run("state.cube.rows.map((r) => r.label)")).sort(), ["0-99k", "100-199k", "200-299k", "900-999k", "Not recorded"]);
+});
