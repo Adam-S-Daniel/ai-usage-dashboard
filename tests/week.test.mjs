@@ -302,6 +302,15 @@ test("a filter stays when the slice changes, and the two-way table reads one sli
   assert.deepEqual(plain(p.run("state.filters")), { where: "WSL", model: "opus-5-5" });
 });
 
+test("Duet's channels are marked as Duet's among the projects", async () => {
+  const d = mixed();
+  d.sessions[0] = { ...d.sessions[0], surface: "duet", kind: "Claude Duet", root: "cloud", project: "Claude" };
+  d.sessions[1] = { ...d.sessions[1], surface: "duet", kind: "Claude Duet", project: "meta" };
+  const p = await boot({ file: seal(d) });
+  assert.deepEqual(plain(p.run("[...new Set(state.all.filter((e) => !e.inferred).map((e) => keyOf(e, 'project')))].sort()")), ["Claude Duet", "Duet · meta", "No project"]);
+  assert.ok(plain(p.run("[...new Set(state.all.filter((e) => !e.inferred).map((e) => keyOf(e, 'parent')))]")).includes("duet"));
+});
+
 test("rate comes before the climb, the zoom is its own marked section, and the old figures are gone", async () => {
   const p = await boot({ file: seal(doc()) });
   const html_ = p.app();

@@ -357,8 +357,8 @@ $script:CloudKinds = @{ claude_code_cli = 'Claude Code'; desktop_app = 'Desktop'
 function Get-CloudKind($Item) {
     $tags = @(Get-Key $Item 'tags')
     $origin = [string](Get-Key (Get-Key $Item 'config') 'origin')
-    # Claude Duet's labels are not documented, so any tag or origin naming it counts.
-    if (@($tags + $origin) -match 'duet') { return 'Claude Duet' }
+    # Claude Duet's sessions carry its internal app label (aibo); a label naming Duet counts too.
+    if (@($tags + $origin) -match 'duet|^config:aibo($|-routine)|^config:app:com\.anthropic\.aibo$') { return 'Claude Duet' }
     # A project's coordinator, which starts and steers its threads.
     if ($tags -contains 'hearth-overview' -or $tags -contains 'config:hearth-channel-session') { return 'Project coordinator' }
     if ($tags -contains 'hearth-thread') { return 'Project thread' }

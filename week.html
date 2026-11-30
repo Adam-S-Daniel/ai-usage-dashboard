@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ae57FEdNZJ1+Qr7RKLg+LOW5j4ugeZLQMjnK+J0zx6I='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-kPcnKE2mH57vQShlhammFOvE5g48v/oC8CSQ62yQGXg='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -157,6 +157,12 @@ function repoOf(session) {
   if (n.size) return [...n].sort((a, b) => b[1] - a[1])[0][0];
   return session.repo && !["repos", "workspace", "home", "user"].includes(session.repo) ? session.repo : "No repo";
 }
+// Duet's channels name themselves like projects but are not in the Projects list, so they say they are Duet's.
+function projectOf(s) {
+  if (!s.project) return "No project";
+  if (surfaceOf(s) !== "duet") return s.project;
+  return s.project === "Claude" ? "Claude Duet" : "Duet · " + s.project;
+}
 const effortName = (e) => e || "None";
 // The log's own labels, in words. A label this page does not know is shown as it is.
 const CLIENTS = { ios: "iPhone app", android: "Android app", desktop_app: "Desktop app", web_claude_ai: "Browser", web: "Browser", "claude-in-hearth": "Project chat", terminal: "Terminal", cli: "Terminal" };
@@ -183,7 +189,7 @@ function keyOf(e, dim) {
   switch (dim) {
     case "surface": return e.surface;
     case "parent": return e.parent;
-    case "project": return s ? s.project || "No project" : "No project";
+    case "project": return s ? projectOf(s) : "No project";
     case "repo": return s ? repoOf(s) : "No repo";
     case "sched": return e.routine || s.scheduled || e.parent === "routine" ? "Scheduled" : e.parent === "headless" ? "Script-run, unknown" : "On demand";
     case "where": return e.routine ? "Cloud" : named(PLACES, s.root);
@@ -836,7 +842,7 @@ function card(r) {
   const facts = [surface, logged || r.routine ? modelName(r.model) : "", r.effort ? r.effort + " effort" : "", logged ? `${r.calls} call${r.calls === 1 ? "" : "s"}` : ""].filter(Boolean);
   const meta = [];
   if (r.agent) meta.push(`${r.agent.type || "subagent"} of “${sessionName(s)}”`);
-  if (s && !r.agent) meta.push([s.project, s.repo, s.branch, s.root === "cloud" ? "cloud" : s.root, s.scheduled ? "scheduled" : null].filter(Boolean).join(" · "));
+  if (s && !r.agent) meta.push([s.project ? projectOf(s) : null, s.repo, s.branch, s.root === "cloud" ? "cloud" : s.root, s.scheduled ? "scheduled" : null].filter(Boolean).join(" · "));
   if (r.skills.length) meta.push("skills: " + r.skills.join(", "));
   if (logged && (r.client || r.trigger)) meta.push([appOf(r), r.client ? (r.trigger && r.trigger !== "human" ? "last prompt from " : "driven from ") + named(CLIENTS, r.client) : "", r.session.remote ? "Remote Control" : "", r.trigger ? "started by " + named(TRIGGERS, r.trigger).toLowerCase() : ""].filter(Boolean).join(" · "));
   if (s && s.from_task && !r.agent) meta.push(`task: “${s.title}”`);
