@@ -35,7 +35,7 @@ function ConvertTo-Epoch($Value) {
 function New-TimelineState {
     [ordered]@{
         v = 1; next_file = 0; files = @{}; seen = @{}; rows = @{}; sessions = @{}; agents = @{}
-        meter = @{}; cloud = @{}; last_publish = $null; last_hash = $null
+        meter = @{}; cloud = @{}; last_publish = $null; last_hash = $null; ctx_rebuild = 'done'
     }
 }
 
@@ -48,6 +48,28 @@ function Read-TimelineState([string]$Path) {
         catch { Write-Warning 'timeline state is unreadable; starting over' }
     }
     New-TimelineState
+}
+
+# State written before prompt sizes were collected holds rows without them. Once, every transcript and cloud log is read
+# again from the start (no model is asked; the same local files and read-only requests as ever) into new rows, while the
+# old rows stay in rows_prev and keep being shown until the new ones are complete, so nothing on the page shrinks.
+function Start-ContextRebuild($State) {
+    if ((Get-Key $State 'ctx_rebuild') -eq 'done') { return }
+    $State['ctx_rebuild'] = 'done'
+    if (-not $State.rows.Count) { return }
+    $State['rows_prev'] = $State.rows
+    $State.rows = @{}; $State.seen = @{}
+    foreach ($f in $State.files.Values) { $f.off = 0; $f.first = $false }
+    if ($State.Contains('cloud')) { foreach ($c in $State.cloud.Values) { $c.cursor = $null; $c.sub_cursor = $null; $c.at = 0; $c.first = $false } }
+}
+
+# The state as the document is made from it: the old rows while a rebuild is still reading.
+function Get-TimelineView($State) {
+    if (-not (Get-Key $State 'rows_prev')) { return $State }
+    $view = [ordered]@{}
+    foreach ($k in $State.Keys) { $view[$k] = $State[$k] }
+    $view.rows = $State.rows_prev
+    $view
 }
 
 function Save-TimelineState($State, [string]$Path) {
@@ -656,13 +678,14 @@ function Update-TimelineTranscripts {
 
 function Remove-OldTimelineData($State, [datetimeoffset]$Now) {
     $cut = $Now.ToUnixTimeSeconds() - $script:KeepDays * 86400
+    if (Get-Key $State 'rows_prev') { foreach ($k in @($State.rows_prev.Keys | Where-Object { [long]($_.Split('|')[0]) -lt $cut })) { $State.rows_prev.Remove($k) } }
     $old = @($State.rows.Keys | Where-Object { [long]($_.Split('|')[0]) -lt $cut })
     if ($old.Count) {
         foreach ($k in $old) { $State.rows.Remove($k) }
         foreach ($id in @($State.seen.Keys)) { if (-not $State.rows.Contains($State.seen[$id].k)) { $State.seen.Remove($id) } }
         $live = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         $liveAgents = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-        foreach ($k in $State.rows.Keys) { $p = $k.Split('|'); [void]$live.Add($p[1]); [void]$liveAgents.Add($p[2]) }
+        foreach ($k in @($State.rows.Keys) + @(if (Get-Key $State 'rows_prev') { $State.rows_prev.Keys })) { $p = $k.Split('|'); [void]$live.Add($p[1]); [void]$liveAgents.Add($p[2]) }
         foreach ($sid in @($State.sessions.Keys)) { if (-not $live.Contains($sid)) { $State.sessions.Remove($sid) } }
         foreach ($a in @($State.agents.Keys)) { if (-not $liveAgents.Contains($a)) { $State.agents.Remove($a) } }
     }
@@ -1112,6 +1135,7 @@ function Invoke-AiUsageTimeline {
     $budget = [Math]::Max(5, [Math]::Min((& $int 'budgetSeconds' 45 150), $MaxSeconds))
     $statePath = Join-Path $ConfigDir 'timeline-state.json'
     $state = Read-TimelineState $statePath
+    Start-ContextRebuild $state
     # A caller that names its own roots (a test) gets nothing else from this machine.
     $own = $PSBoundParameters.ContainsKey('Roots')
     if (-not $own) { $Roots = Get-TimelineRoots }
@@ -1141,10 +1165,11 @@ function Invoke-AiUsageTimeline {
     }
     Update-TimelineMeter -State $state -ClaudeSource $ClaudeSource -CsvPaths $csv -Now $Now
     if (-not $own) { Add-DesktopTitles $state }
+    if ($complete -and (Get-Key $state 'rows_prev')) { $state.Remove('rows_prev') }
     Remove-OldTimelineData $state $Now
     # Saved before publishing, so a failed publish never loses what was read.
     Save-TimelineState $state $statePath
-    $doc = ConvertTo-TimelineDocument -State $state -Weights (Get-TimelineWeights) -Cloud $cloud -Roots $Roots -Complete $complete -Now $Now -Days $days -ContextWindows (Get-ContextWindows $settings)
+    $doc = ConvertTo-TimelineDocument -State (Get-TimelineView $state) -Weights (Get-TimelineWeights) -Cloud $cloud -Roots $Roots -Complete $complete -Now $Now -Days $days -ContextWindows (Get-ContextWindows $settings)
     $json = $doc | ConvertTo-Json -Depth 12 -Compress
     Set-Content -LiteralPath (Join-Path $ConfigDir 'timeline.json') -Value $json -Encoding utf8
     if ($NoPublish) { return }
@@ -1159,4 +1184,4 @@ function Invoke-AiUsageTimeline {
 
 Export-ModuleMember -Function Invoke-AiUsageTimeline, New-TimelineState, Read-TimelineState, Save-TimelineState, Update-FromTranscript,
     Update-TimelineTranscripts, Remove-OldTimelineData, Update-TimelineMeter, Get-CloudActivity, Get-CallPoints, Get-TimelineWeights,
-    ConvertTo-TimelineDocument, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows
+    ConvertTo-TimelineDocument, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows, Start-ContextRebuild, Get-TimelineView

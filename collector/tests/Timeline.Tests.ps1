@@ -202,6 +202,84 @@ Describe 'Prompt-size bands' {
     }
 }
 
+Describe 'Rebuilding rows with prompt sizes' {
+    BeforeAll {
+        function New-OldState($Path) {
+            # What an earlier collector saved: rows without sizes or bands, a file read to its end, a cloud log read
+            # to its cursor, and no marker.
+            Write-Lines $Path (New-Call -Request 'req_1' -Time '2026-10-04T10:01:00Z' -Read 1000)
+            $st = New-TimelineState
+            Update-FromTranscript -State $st -Path $Path -Root 'wsl'
+            foreach ($k in @($st.rows.Keys)) {
+                $r = $st.rows[$k]; $r.Remove('cx'); $r.Remove('cl'); $r.Remove('ct')
+                $st.rows.Remove($k); $st.rows[($k.Split('|')[0..4] -join '|')] = $r
+            }
+            $st.Remove('ctx_rebuild')
+            $st.cloud['cse_x'] = @{ id = '2'; first = $true; cursor = 'c1'; sub_cursor = 'c2'; at = 1790000000; facts = 3 }
+            $st
+        }
+    }
+    It 'sets the old rows aside and starts every source over, once' {
+        $path = Join-Path (New-Dir) 'session-aaaa.jsonl'
+        $st = New-OldState $path
+        $st.files[$path].off | Should -BeGreaterThan 0
+        Start-ContextRebuild $st
+        $st.rows.Count | Should -Be 0
+        $st.seen.Count | Should -Be 0
+        $st.rows_prev.Count | Should -Be 1
+        $st.files[$path].off | Should -Be 0
+        $st.files[$path].first | Should -Be $false
+        $st.files[$path].facts | Should -Be 3
+        $st.cloud['cse_x'].cursor | Should -Be $null
+        $st.cloud['cse_x'].at | Should -Be 0
+        $st.ctx_rebuild | Should -Be 'done'
+        $st.sessions.Contains('session-aaaa') | Should -Be $true
+        # A second start changes nothing, and a fresh state is never rebuilt.
+        $st.rows['x|s||m|e|0'] = @{ n = 1; k = @(1, 0, 0, 0, 1); tools = @{}; skills = @() }
+        Start-ContextRebuild $st
+        $st.rows.Count | Should -Be 1
+        $fresh = New-TimelineState
+        Start-ContextRebuild $fresh
+        $fresh.Contains('rows_prev') | Should -Be $false
+    }
+    It 'shows the old rows until the new read is complete, then only the new ones, with sizes' {
+        $dir = New-Dir; $projects = Join-Path $dir 'projects'; $file = Join-Path $projects 'p/session-aaaa.jsonl'
+        $old = New-OldState $file
+        Remove-Item $file
+        Write-Lines $file (New-Call -Time '2026-10-04T10:01:00Z' -Read 150000)
+        foreach ($k in @($old.rows.Keys)) { $old.rows.Remove($k) }
+        $oldKey = "$($script:Now.ToUnixTimeSeconds() - 7200)|session-aaaa||claude-opus-5-5|high"
+        $old.rows[$oldKey] = @{ n = 7; k = @(1, 2, 3, 4, 5); tools = @{}; skills = @() }
+        Save-TimelineState $old (Join-Path $dir 'timeline-state.json')
+        $config = [pscustomobject]@{ timeline = [pscustomobject]@{ cloud = $false } }
+        $roots = @(@{ name = 'windows'; path = $projects; ok = $true })
+        # A root that is not readable keeps the rebuild incomplete: the document is still the old rows.
+        $bad = @(@{ name = 'wsl'; path = (Join-Path $dir 'none'); ok = $false })
+        Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $script:Now -Roots ($roots + $bad) -NoPublish
+        $doc = Get-Content -Raw (Join-Path $dir 'timeline.json') | ConvertFrom-Json
+        $doc.rows.Count | Should -Be 1
+        $doc.rows[0][5] | Should -Be 7
+        (Read-TimelineState (Join-Path $dir 'timeline-state.json')).Contains('rows_prev') | Should -Be $true
+        Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $script:Now -Roots $roots -NoPublish
+        $doc = Get-Content -Raw (Join-Path $dir 'timeline.json') | ConvertFrom-Json
+        $doc.rows.Count | Should -Be 1
+        $doc.rows[0][5] | Should -Be 1
+        $doc.rows[0][17] | Should -Be 150060
+        (Read-TimelineState (Join-Path $dir 'timeline-state.json')).Contains('rows_prev') | Should -Be $false
+    }
+    It 'keeps the sessions the old rows still use while the rebuild is partway' {
+        $st = New-OldState (Join-Path (New-Dir) 'session-aaaa.jsonl')
+        foreach ($k in @($st.rows.Keys)) { $st.rows.Remove($k) }
+        $key = "$($script:Now.ToUnixTimeSeconds() - 3600)|session-aaaa||claude-opus-5-5|high"
+        $st.rows[$key] = @{ n = 1; k = @(1, 0, 0, 0, 1); tools = @{}; skills = @() }
+        $st.rows["$($script:Now.ToUnixTimeSeconds() - 99 * 86400)|session-bbbb||claude-opus-5-5|high"] = @{ n = 1; k = @(1, 0, 0, 0, 1); tools = @{}; skills = @() }
+        Start-ContextRebuild $st
+        Remove-OldTimelineData $st $script:Now
+        $st.rows_prev.Count | Should -Be 1
+        $st.sessions.Contains('session-aaaa') | Should -Be $true
+    }
+}
+
 Describe 'Get-CallPoints' {
     It 'prices each token type and reports the share resting on assumed weights' {
         $w = @{ models = @{ 'claude-x' = @{

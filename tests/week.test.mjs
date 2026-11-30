@@ -750,3 +750,10 @@ test("prompt size is a slice: bands of 100k in size order, a filter, the two-way
   pick(p, { depth: "" }, "effort");
   assert.deepEqual(plain(p.run("state.cube.rows.map((r) => r.label)")).sort(), ["0-99k", "100-199k", "200-299k", "900-999k", "Not recorded"]);
 });
+
+test("the week opens sliced by parent surface, subagents counted with their session", async () => {
+  const p = await boot({ file: seal(doc()) });
+  assert.equal(p.run("state.dim"), "parent");
+  assert.match(p.app(), /<button data-dim="parent" aria-pressed="true">Parent surface<\/button>/);
+  assert.match(p.app(), /<button data-dim="surface" aria-pressed="false">Surface<\/button>/);
+});
