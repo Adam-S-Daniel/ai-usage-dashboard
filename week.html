@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-C2JA909gR46rbZAXALbsDuhWAXO5eaj5cc+4CbCS54U=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-riRPH5d6+OvvNjxOLFcQrQeWrObTkiAjwrekwfQ7shw=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -194,7 +194,7 @@ const SURFACES = [
 const SURFACE = new Map(SURFACES.map(([k, label, c]) => [k, { label, color: `var(--c${c})` }]));
 const KINDS = { "Project thread": "thread", "Project coordinator": "coordinator", "Claude Duet": "duet", Routine: "routine", iPhone: "mobile", Android: "mobile", Web: "mobile", Desktop: "desktop", "Claude Code": "cli" };
 // What the week can be sliced by. "surface" counts subagents on their own; "parent" counts them with their session.
-const DIMS = [["surface", "Surface"], ["parent", "Parent surface"], ["project", "Project"], ["repo", "Repo"], ["client", "Driven from"], ["trigger", "Started by"], ["app", "App"], ["where", "Ran on"], ["sched", "Scheduled"], ["model", "Model"], ["effort", "Effort"], ["conf", "Confidence"], ["band", "Prompt size"]];
+const DIMS = [["surface", "Surface"], ["parent", "Parent surface"], ["project", "Project"], ["repo", "Repo"], ["skill", "Skill"], ["client", "Driven from"], ["trigger", "Started by"], ["app", "App"], ["where", "Ran on"], ["sched", "Scheduled"], ["model", "Model"], ["effort", "Effort"], ["conf", "Confidence"], ["band", "Prompt size"]];
 // Use the meter shows that no log explains is grouped the same way however the rest is sliced.
 const GUESS = "~cloud", NONE = "~none";
 
@@ -217,6 +217,9 @@ function projectOf(s) {
   return s.project === "Claude" ? "Claude Duet" : "Duet · " + s.project;
 }
 const effortName = (e) => e || "None";
+// The skills the log put on a row's calls, without their plugin names. A row with several is one group of its own,
+// so the groups still add up to the meter. A routine's run logs no skills either way.
+const skillsOf = (e) => (e.routine ? "Not recorded" : [...new Set(e.skills.map((k) => k.slice(k.indexOf(":") + 1)))].sort().join(" + ") || "No skill");
 // A call's prompt size in bands of 100k tokens (0-99k, 100-199k, ...). The collector files calls by band, so a row's
 // largest size says which; a row from before sizes were collected has none.
 const BAND = 100000, NO_BAND = "Not recorded";
@@ -248,6 +251,7 @@ function keyOf(e, dim) {
     case "parent": return e.parent;
     case "project": return s ? projectOf(s) : "No project";
     case "repo": return s ? repoOf(s) : "No repo";
+    case "skill": return skillsOf(e);
     case "sched": return e.routine || s.scheduled || e.parent === "routine" ? "Scheduled" : e.parent === "headless" ? "Script-run, unknown" : "On demand";
     case "where": return e.routine ? "Cloud" : named(PLACES, s.root);
     // A turn no person started was not driven from anywhere, whatever the last prompt came from.
@@ -1190,7 +1194,7 @@ function draw() {
     `<details${state.about ? " open" : ""}><summary data-about="1">About these numbers</summary>
       <p class="sub">The red line is the account meter. Tokens, models, effort and titles come from session logs. Percent of week is estimated with weights measured on one account (${esc(doc.weights || "?")}), then scaled to fit the meter: ×${m.scale.toFixed(2)} this week, applied to every logged figure.</p>
       <p class="sub">Confidence is about the percent of week, not the token counts. <span class="conf high">high</span> under 25% of the estimate rests on assumed weights · <span class="conf medium">medium</span> 25% to under 75%, or priced from a routine’s cost · <span class="conf low">low</span> 75% or more, no weight, or inferred from the meter</p>
-      <p class="sub">“Inferred” is meter rise that no log within six hours can cover. Dashed line: even pace. Dotted line: Fable. “Driven from” is the client a person’s prompt came from; turns nothing human started read “No person”. Codex and claude.ai chats leave no log, so they are not shown.</p></details>` + sheet(m);
+      <p class="sub">“Inferred” is meter rise that no log within six hours can cover. Dashed line: even pace. Dotted line: Fable. “Driven from” is the client a person’s prompt came from; turns nothing human started read “No person”. “Skill” is the one the log puts on a call, counted for the five minutes of that session, agent, model, effort and prompt size it falls in, not the whole session; two or more together are a group of their own. Codex and claude.ai chats leave no log, so they are not shown.</p></details>` + sheet(m);
 }
 
 // ---------- the model ----------
