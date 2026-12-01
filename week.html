@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-p7qNoLEC1uCNaV2bq6a/fnJ/9JK2eJsMjwLxDE3ylAo=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-TzZbScUBkcFLcgtKKVLZiVfH9+OvyRAl6v81uaRvO4M=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -210,7 +210,7 @@ const SURFACES = [
 const SURFACE = new Map(SURFACES.map(([k, label, c]) => [k, { label, color: `var(--c${c})` }]));
 const KINDS = { "Project thread": "thread", "Project coordinator": "coordinator", "Claude Duet": "duet", Routine: "routine", iPhone: "mobile", Android: "mobile", Web: "mobile", Desktop: "desktop", "Claude Code": "cli" };
 // What the week can be sliced by. "surface" counts subagents on their own; "parent" counts them with their session.
-const DIMS = [["surface", "Surface"], ["parent", "Parent surface"], ["project", "Project"], ["repo", "Repo"], ["skill", "Skill"], ["client", "Driven from"], ["trigger", "Started by"], ["app", "App"], ["where", "Ran on"], ["sched", "Scheduled"], ["model", "Model"], ["effort", "Effort"], ["conf", "Confidence"], ["band", "Prompt size"]];
+const DIMS = [["surface", "Surface"], ["parent", "Parent surface"], ["project", "Project"], ["repo", "Repo"], ["skill", "Skill"], ["client", "Driven from"], ["trigger", "Started by"], ["app", "App"], ["where", "Ran on"], ["sched", "Scheduled"], ["model", "Model"], ["effort", "Effort"], ["conf", "Confidence"], ["band", "Prompt size"], ["cost", "Cost per call"]];
 // Use the meter shows that no log explains is grouped the same way however the rest is sliced.
 const GUESS = "~cloud", NONE = "~none";
 
@@ -240,6 +240,12 @@ const skillsOf = (e) => (e.routine ? "Not recorded" : [...new Set(e.skills.map((
 // largest size says which; a row from before sizes were collected has none.
 const BAND = 100000, NO_BAND = "Not recorded";
 const bandName = (ctx) => { const n = Math.floor(ctx / BAND); return `${n * 100}-${n * 100 + 99}k`; };
+// What a call cost, in dollars at the weights' dollars for 1% of the week, in bands that each span about five times
+// the one before. The collector sums calls into rows (one piece of work's calls on one model, at one effort and prompt
+// size, in five minutes), so it is the row's average; a routine's run, or a model with no weight, has none.
+const COSTS = [[0.01, "Under 1¢"], [0.05, "1¢ to 5¢"], [0.25, "5¢ to 25¢"], [1, "25¢ to $1"], [5, "$1 to $5"], [Infinity, "$5 or more"]];
+const NO_COST = "Not recorded";
+const costName = (usd) => (usd == null ? NO_COST : COSTS.find(([under]) => usd < under)[1]);
 // The log's own labels, in words. A label this page does not know is shown as it is.
 const CLIENTS = { ios: "iPhone app", android: "Android app", desktop_app: "Desktop app", web_claude_ai: "Browser", web: "Browser", "claude-in-hearth": "Project chat", terminal: "Terminal", cli: "Terminal" };
 const TRIGGERS = { human: "A person", scheduled: "A schedule", task_notification: "Background task", "task-notification": "Background task", peer: "Another session", sdk: "Script", system: "The system" };
@@ -277,6 +283,7 @@ function keyOf(e, dim) {
     case "model": return modelName(e.model);
     case "effort": return effortName(e.effort);
     case "band": return e.ctx > 0 ? bandName(e.ctx) : NO_BAND;
+    case "cost": return costName(e.cost);
     default: return e.confidence;
   }
 }
@@ -293,6 +300,12 @@ function groups(dim, all) {
     for (const e of all) if (!e.inferred) seen.add(keyOf(e, dim));
     const order = [...seen].sort((a, b) => (a === NO_BAND) - (b === NO_BAND) || parseInt(a) - parseInt(b));
     named = order.map((k, i) => [k, k, k === NO_BAND || i >= 8 ? "var(--other)" : `var(--c${i})`]);
+  }
+  else if (dim === "cost") {
+    // Cheapest first, and a band keeps its color whichever others are on record.
+    const seen = new Set();
+    for (const e of all) if (!e.inferred) seen.add(keyOf(e, dim));
+    named = COSTS.map(([, k], i) => [k, k, `var(--c${i})`]).concat([[NO_COST, NO_COST, "var(--other)"]]).filter(([k]) => seen.has(k));
   }
   else if (Object.hasOwn(FIXED, dim)) named = FIXED[dim].map((k, i) => [k, k[0].toUpperCase() + k.slice(1), `var(--c${[0, 1, 4][i]})`]);
   else {
@@ -371,7 +384,8 @@ function entries(doc) {
     const parent = surfaceOf(s);
     return { t: r[0], surface: a ? "subagent" : parent, parent, session: s, agent: a, lane: `${r[1]}/${r[2]}`,
       model: doc.models[r[3]], effort: doc.efforts[r[4]], calls: r[5], input: r[6], write: r[7] + r[8], read: r[9], output: r[10],
-      points: r[11] ?? 0, weighted: r[11] != null, confidence: rowConfidence(r[11], r[12] ?? 1), assumed: r[11] == null ? null : r[12] ?? 1, tools: r[13], skills: r[14] || [], client: r[15] || "", trigger: r[16] || "", ctx: r[17] || 0, ctxLast: r[18] || 0 };
+      points: r[11] ?? 0, weighted: r[11] != null, confidence: rowConfidence(r[11], r[12] ?? 1), assumed: r[11] == null ? null : r[12] ?? 1, tools: r[13], skills: r[14] || [], client: r[15] || "", trigger: r[16] || "", ctx: r[17] || 0, ctxLast: r[18] || 0,
+      cost: r[11] != null && r[5] > 0 ? (r[11] / r[5]) * doc.usd_per_point : null };
   });
   doc.routines.forEach(([start, end, name, model, usd], i) => {
     const first = floorTo(start, BUCKET), n = Math.min(288, Math.max(1, Math.ceil((end - first) / BUCKET)));
@@ -1227,6 +1241,7 @@ function draw() {
     `<details${state.about ? " open" : ""}><summary data-about="1">About these numbers</summary>
       <p class="sub">The red line is the account meter. Tokens, models, effort and titles come from session logs. Percent of week is estimated with weights measured on one account (${esc(doc.weights || "?")}), then scaled to fit the meter: ×${m.scale.toFixed(2)} this week, applied to every logged figure.</p>
       <p class="sub">Confidence is about the percent of week, not the token counts. <span class="conf high">high</span> under 25% of the estimate rests on assumed weights · <span class="conf medium">medium</span> 25% to under 75%, or priced from a routine’s cost · <span class="conf low">low</span> 75% or more, no weight, or inferred from the meter</p>
+      <p class="sub">Cost per call is the estimate before that scaling, in dollars at $${doc.usd_per_point.toFixed(2)} for 1% of the week, averaged over the calls one piece of work made on one model, at one effort and prompt size, in five minutes.</p>
       <p class="sub">“Inferred” is meter rise that no log within six hours can cover. Dashed line: even pace. Dotted line: Fable. “Driven from” is the client a person’s prompt came from; turns nothing human started read “No person”. “Skill” is the one the log puts on a call, counted for the five minutes of that session, agent, model, effort and prompt size it falls in, not the whole session; two or more together are a group of their own. Codex and claude.ai chats leave no log, so they are not shown.</p></details>` + sheet(m);
 }
 

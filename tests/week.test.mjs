@@ -852,3 +852,26 @@ test("a stack's blocks add up to its total on the model's scale, however many ti
   assert.ok(Math.abs(top(low) - 0.03) < 1e-9 && Math.abs(low[0][1] - 3 * low[1][1]) < 1e-9);
   assert.deepEqual(place([0, 0]), [[0, 0], [0, 0]]);
 });
+
+test("cost per call is a slice: dollar bands cheapest first, from the estimate before it is scaled to the meter", async () => {
+  const t = Math.floor((T - 2 * H) / 300) * 300;
+  // usd_per_point is 10: a row's points over its calls, times 10, is its dollars a call.
+  const calls = (at, points, n) => { const r = row(at, points); r[5] = n; return r; };
+  const rows = [calls(t, 20, 1), calls(t + 300, 0.3, 100), calls(t + 600, 0.0009, 1), calls(t + 900, 0.5, 5), calls(t + 1200, null, 1)];
+  const p = await boot({ file: seal(doc({ rows, routines: [[t, t + 300, "Sample routine", "claude-opus-5-5", 3]] })) });
+  click(p, { dim: "cost" });
+  assert.deepEqual(plain(p.run("state.groups.filter((g) => !g.hatch).map((g) => [g.label, g.color])")),
+    [["Under 1¢", "var(--c0)"], ["1¢ to 5¢", "var(--c1)"], ["$1 to $5", "var(--c4)"], ["$5 or more", "var(--c5)"], ["Not recorded", "var(--other)"]]);
+  assert.deepEqual(plain(p.run("[0, 0.0099, 0.01, 0.05, 0.25, 1, 4.99, 5, 1e9, null, undefined].map((c) => keyOf({ cost: c, session: {} }, 'cost'))")),
+    ["Under 1¢", "Under 1¢", "1¢ to 5¢", "5¢ to 25¢", "25¢ to $1", "$1 to $5", "$1 to $5", "$5 or more", "$5 or more", "Not recorded", "Not recorded"]);
+  // The meter holds 5 points and the rows estimate more, so every figure is scaled down; the bands are not.
+  assert.ok(p.run("state.model.scale") < 1);
+  assert.deepEqual(plain(p.run("state.all.filter((e) => e.t === input).map((e) => keyOf(e, 'cost'))", t)), ["$5 or more", "Not recorded"]);
+  click(p, { only: "$5 or more" });
+  assert.deepEqual(plain(p.run("state.filters")), { cost: "$5 or more" });
+  assert.deepEqual(plain(p.run("[...new Set(shownOnly(meterParts(state.model)).map((e) => e.cost))]")), [200]);
+  click(p, { drop: "" });
+  p.listeners.change({ target: { dataset: { cross: "" }, value: "model" } });
+  assert.match(p.app(), /data-cell="\$5 or more" data-col="opus-5-5"/);
+  assert.match(p.app(), /in dollars at \$10\.00 for 1% of the week/);
+});
