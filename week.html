@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-TzZbScUBkcFLcgtKKVLZiVfH9+OvyRAl6v81uaRvO4M=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ICw8UrT7LENnRokWXB97PslsJuAtZeL7rLbzIDZYB0c=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -129,6 +129,7 @@ svg text.what{font:italic 12px var(--text);paint-order:stroke;stroke:var(--sheet
 .lane[aria-pressed="true"]{background:var(--rule2);color:var(--ink);box-shadow:inset 3px 0 0 var(--zoom);padding-left:6px}
 .lane .name{grid-area:name;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lane.child .name{padding-left:14px;color:var(--ink2);font-style:italic}
+.lane.deep .name{padding-left:28px}
 .lane .num{grid-area:num;font:12px var(--mono);text-align:right}
 .lane svg{grid-area:strip;height:12px}
 .lane svg.fill{grid-area:fill;height:30px;margin-top:3px;touch-action:pan-y}
@@ -1072,7 +1073,7 @@ function zoom(m) {
     return `<svg class="fill" viewBox="0 0 1000 24" preserveAspectRatio="none" aria-hidden="true">${grid}${across(1, "grid")}${across(0.5, "grid")}<path d="${area}" class="area"/>${across(0, "floor")}${across(NEAR_FULL, "near")}<path d="${d}" fill="none" class="line"/><g class="dots">${dots}</g><line class="at" x1="0" x2="0" y1="${ys(1)}" y2="${ys(0)}" visibility="hidden"/></svg><span class="scale" data-top="${size(f.window)}" aria-hidden="true"><b>${size(f.window)}</b><b>0</b></span>`;
   };
   const about = (f) => (f ? ` title="Context ${share(f.now.last)} of ${size(f.window)} at ${esc(fTime(f.now.t))}, peak ${share(f.peak)}"` : "");
-  const lane = (l, child) => `<button class="lane${child ? " child" : ""}" data-lane="${esc(l.e.lane)}" aria-pressed="${state.lane === l.e.lane}"${about(full.get(l.e.lane))}><span class="name">${child ? "↳ " : ""}${esc(title(l.e))}</span><span class="num">${pts(l.total)}%</span>${strip(l)}${fill(full.get(l.e.lane))}</button>`;
+  const lane = (l, depth) => `<button class="lane${depth ? " child" : ""}${depth > 1 ? " deep" : ""}" data-lane="${esc(l.e.lane)}" aria-pressed="${state.lane === l.e.lane}"${about(full.get(l.e.lane))}><span class="name">${depth ? "↳ " : ""}${esc(title(l.e))}</span><span class="num">${pts(l.total)}%</span>${strip(l)}${fill(full.get(l.e.lane))}</button>`;
   const share = ctxShare, size = ctxSize;
   const fullItem = (l, v, extra) => `<button class="ctxrow${v >= NEAR_FULL ? " hot" : ""}" data-lane="${esc(l.e.lane)}" aria-pressed="${state.lane === l.e.lane}"><span class="name">${esc(title(l.e))}</span><span class="num">${share(v)}</span><span class="share"><i style="width:${Math.min(100, v * 100).toFixed(1)}%"></i></span><span class="meta">${v >= NEAR_FULL ? "near full · " : ""}of ${size(l.window)}${l.drops ? ` · compacted ${l.drops}×` : ""}${extra}</span></button>`;
   const fullest = (by, extra) => [...full.values()].sort((a, b) => by(b) - by(a)).slice(0, 5).map((l) => fullItem(l, by(l), extra(l))).join("");
@@ -1081,17 +1082,25 @@ function zoom(m) {
     <h3>Fullest at the end of this window</h3><div class="fulls">${fullest((l) => l.now.last, (l) => ` · as of ${esc(fTime(l.now.t))}`)}</div>
     <h3>Peak in this window</h3><div class="fulls">${fullest((l) => l.peak, () => "")}</div>` : "";
   const all = [...lanes.values()], byTotal = (a, b) => b.total - a.total;
+  // Sliced by parent surface, a project's threads are listed under its coordinator when that coordinator ran in this
+  // stretch too (the biggest one, when a project has had several). Duet's channels are matched apart from projects.
+  const chan = (e) => (e.session && e.session.project ? (e.session.surface === "duet" ? "duet:" : "") + e.session.project : null);
+  const boss = new Map();
+  if (state.dim === "parent") for (const l of [...all].sort(byTotal)) { const k = chan(l.e); if (k && !l.e.agent && l.e.parent === "coordinator" && !boss.has(k)) boss.set(k, l); }
   // A subagent in another group than its session (by model, say) is listed under its own.
   const under = new Map(), roots = [];
   for (const l of all) {
-    const parent = l.e.agent ? all.find((p) => p.e.session === l.e.session && !p.e.agent && keyOf(p.e, state.dim) === keyOf(l.e, state.dim)) : null;
+    let parent = null;
+    if (l.e.agent) parent = all.find((p) => p.e.session === l.e.session && !p.e.agent && keyOf(p.e, state.dim) === keyOf(l.e, state.dim)) || null;
+    else if (l.e.parent === "thread" && boss.size) parent = boss.get(chan(l.e)) || null;
     if (parent) under.set(parent, (under.get(parent) || []).concat(l)); else roots.push(l);
   }
+  const tree = (l, depth) => lane(l, depth) + (under.get(l) || []).sort(byTotal).map((k) => tree(k, depth + 1)).join("");
   let body = "";
   for (const grp of state.groups) {
     const mine = roots.filter((l) => keyOf(l.e, state.dim) === grp.key).sort(byTotal);
     if (!mine.length) continue;
-    body += `<div class="group">${sw(grp)}${esc(grp.label)}</div>` + mine.map((l) => lane(l) + (under.get(l) || []).sort(byTotal).map((k) => lane(k, true)).join("")).join("");
+    body += `<div class="group">${sw(grp)}${esc(grp.label)}</div>` + mine.map((l) => tree(l, 0)).join("");
   }
 
   return `<section class="zoom" id="drill">
