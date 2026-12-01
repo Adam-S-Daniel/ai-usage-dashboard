@@ -889,6 +889,9 @@ test("sliced by parent surface, a project's threads (and their subagents) are li
   // The coordinator is followed by Project A's thread and that thread's subagent; the laptop thread is not a root.
   assert.deepEqual(order.slice(at, at + 3), ["Coord A", "  Laptop thread", "  Look around"]);
   assert.match(zoom, /class="lane child deep"/);
+  // The coordinator (0.75) and its thread (2 + the thread's subagent 0.25) in one number; the thread itself has none.
+  assert.match(zoom, /class="lane rolled"[^>]*><span class="name">Coord A<\/span><span class="num">[\d.]+%<\/span><span class="with">with threads [\d.]+%<\/span>/);
+  assert.equal((zoom.match(/class="with"/g) || []).length, 1);
   // Project B's thread is not taken by a Duet channel of the same name: it stays a root, in its own group.
   assert.ok(order.indexOf("Cloud thread") < at && order.includes("Duet coord"));
 });
