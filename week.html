@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ICw8UrT7LENnRokWXB97PslsJuAtZeL7rLbzIDZYB0c=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-sAJRnIOR+8imuE6QxfHfvJw7Dou7Xblkdq0yp+B/Rj8=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -130,6 +130,8 @@ svg text.what{font:italic 12px var(--text);paint-order:stroke;stroke:var(--sheet
 .lane .name{grid-area:name;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lane.child .name{padding-left:14px;color:var(--ink2);font-style:italic}
 .lane.deep .name{padding-left:28px}
+.lane.rolled{grid-template-areas:"name num" "with ." "strip ." "fill scale"}
+.lane .with{grid-area:with;font:12px var(--mono);color:var(--ink2)}
 .lane .num{grid-area:num;font:12px var(--mono);text-align:right}
 .lane svg{grid-area:strip;height:12px}
 .lane svg.fill{grid-area:fill;height:30px;margin-top:3px;touch-action:pan-y}
@@ -1073,7 +1075,10 @@ function zoom(m) {
     return `<svg class="fill" viewBox="0 0 1000 24" preserveAspectRatio="none" aria-hidden="true">${grid}${across(1, "grid")}${across(0.5, "grid")}<path d="${area}" class="area"/>${across(0, "floor")}${across(NEAR_FULL, "near")}<path d="${d}" fill="none" class="line"/><g class="dots">${dots}</g><line class="at" x1="0" x2="0" y1="${ys(1)}" y2="${ys(0)}" visibility="hidden"/></svg><span class="scale" data-top="${size(f.window)}" aria-hidden="true"><b>${size(f.window)}</b><b>0</b></span>`;
   };
   const about = (f) => (f ? ` title="Context ${share(f.now.last)} of ${size(f.window)} at ${esc(fTime(f.now.t))}, peak ${share(f.peak)}"` : "");
-  const lane = (l, depth) => `<button class="lane${depth ? " child" : ""}${depth > 1 ? " deep" : ""}" data-lane="${esc(l.e.lane)}" aria-pressed="${state.lane === l.e.lane}"${about(full.get(l.e.lane))}><span class="name">${depth ? "↳ " : ""}${esc(title(l.e))}</span><span class="num">${pts(l.total)}%</span>${strip(l)}${fill(full.get(l.e.lane))}</button>`;
+  // A coordinator with threads listed under it also says what it and they used together.
+  const sum = (l) => l.total + (under.get(l) || []).reduce((t, k) => t + sum(k), 0);
+  const rolled = (l) => (under.get(l) || []).some((k) => !k.e.agent && k.e.parent === "thread") ? `<span class="with">with threads ${pts(sum(l))}%</span>` : "";
+  const lane = (l, depth) => `<button class="lane${depth ? " child" : ""}${depth > 1 ? " deep" : ""}${rolled(l) ? " rolled" : ""}" data-lane="${esc(l.e.lane)}" aria-pressed="${state.lane === l.e.lane}"${about(full.get(l.e.lane))}><span class="name">${depth ? "↳ " : ""}${esc(title(l.e))}</span><span class="num">${pts(l.total)}%</span>${rolled(l)}${strip(l)}${fill(full.get(l.e.lane))}</button>`;
   const share = ctxShare, size = ctxSize;
   const fullItem = (l, v, extra) => `<button class="ctxrow${v >= NEAR_FULL ? " hot" : ""}" data-lane="${esc(l.e.lane)}" aria-pressed="${state.lane === l.e.lane}"><span class="name">${esc(title(l.e))}</span><span class="num">${share(v)}</span><span class="share"><i style="width:${Math.min(100, v * 100).toFixed(1)}%"></i></span><span class="meta">${v >= NEAR_FULL ? "near full · " : ""}of ${size(l.window)}${l.drops ? ` · compacted ${l.drops}×` : ""}${extra}</span></button>`;
   const fullest = (by, extra) => [...full.values()].sort((a, b) => by(b) - by(a)).slice(0, 5).map((l) => fullItem(l, by(l), extra(l))).join("");
