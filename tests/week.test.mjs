@@ -875,3 +875,20 @@ test("cost per call is a slice: dollar bands cheapest first, from the estimate b
   assert.match(p.app(), /data-cell="\$5 or more" data-col="opus-5-5"/);
   assert.match(p.app(), /in dollars at \$10\.00 for 1% of the week/);
 });
+
+test("sliced by parent surface, a project's threads (and their subagents) are listed under its coordinator", async () => {
+  const d = mixed();
+  d.sessions.push({ id: "k", title: "Coord A", surface: "cloud", kind: "Project coordinator", repo: "repos", root: "cloud", prs: [], project: "Project A" });
+  d.sessions.push({ id: "u", title: "Duet coord", surface: "duet", kind: "Claude Duet", repo: "repos", root: "cloud", prs: [], project: "Project B" });
+  const r = row(T - 2 * H + 300, 0.75); r[1] = 3; d.rows.push(r);
+  const r2 = row(T - 2 * H + 300, 0.5); r2[1] = 4; d.rows.push(r2);
+  const { zoom } = await zoomOf(d);
+  const order = [...zoom.matchAll(/<span class="name">(↳ )?([^<]*)<\/span>/g)].map((m) => (m[1] ? "  " : "") + m[2]);
+  const at = order.indexOf("Coord A");
+  assert.ok(at >= 0);
+  // The coordinator is followed by Project A's thread and that thread's subagent; the laptop thread is not a root.
+  assert.deepEqual(order.slice(at, at + 3), ["Coord A", "  Laptop thread", "  Look around"]);
+  assert.match(zoom, /class="lane child deep"/);
+  // Project B's thread is not taken by a Duet channel of the same name: it stays a root, in its own group.
+  assert.ok(order.indexOf("Cloud thread") < at && order.includes("Duet coord"));
+});
