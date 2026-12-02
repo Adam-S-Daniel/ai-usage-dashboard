@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-sAJRnIOR+8imuE6QxfHfvJw7Dou7Xblkdq0yp+B/Rj8=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-uq9Zl4SFNZdXZwfOnpbkrYUJ3E3q5QXzQiM+Q/h2xB8=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -267,6 +267,51 @@ function appOf(e) {
 const PLACES = { windows: "Windows", wsl: "WSL", linux: "Linux", cowork: "Cowork", cloud: "Cloud" };
 const modelName = (m) => (m || "").replace(/^claude-/, "") || "Unknown";
 
+// ---------- the one order (the same lines in index.html and week.html; a test compares them) ----------
+// Every list of a dimension's values is put in order here: first the values with a place of their own (`known`), then
+// the others (by `rest`), then the buckets that stand for no value (`last`), in the order those are given.
+const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+function inOrder(keys, { known = [], rest = compareText, last = [] } = {}) {
+  const place = (k) => (last.includes(k) ? [2, last.indexOf(k)] : known.includes(k) ? [0, known.indexOf(k)] : [1, 0]);
+  return [...keys].sort((a, b) => {
+    const [g, i] = place(a), [h, j] = place(b);
+    return g - h || i - j || (g === 1 ? rest(a, b) || compareText(a, b) : 0);
+  });
+}
+// Models by size, and within a size from older to newer. The version is the name's short numbers; a date is not one.
+const MODEL_TIERS = ["haiku", "sonnet", "opus", "fable"];
+function compareModels(a, b) {
+  const read = (name) => {
+    const parts = String(name).toLowerCase().split(/[^a-z0-9]+/), tier = MODEL_TIERS.findIndex((t) => parts.includes(t));
+    return { tier: tier < 0 ? MODEL_TIERS.length : tier, version: tier < 0 ? [] : parts.filter((p) => /^\d{1,3}$/.test(p)).map(Number) };
+  };
+  const x = read(a), y = read(b);
+  if (x.tier !== y.tier) return x.tier - y.tier;
+  for (let i = 0; i < Math.max(x.version.length, y.version.length); i++) {
+    const d = (x.version[i] ?? -1) - (y.version[i] ?? -1);
+    if (d) return d;
+  }
+  return compareText(a, b);
+}
+// ---------- end of the one order ----------
+
+// Where each dimension's values stand. A dimension not named here (project, repo, skill and so on) has no order of its
+// own: its groups run by use over everything on record, ahead of the ones that say there is nothing to name.
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"], CONFIDENCE = ["low", "medium", "high"];
+const SCHEDULED = ["On demand", "Scheduled", "Script-run, unknown"];
+const NOTHING = ["No project", "No repo", "No skill", "No person", "Not recorded"];
+const ORDERS = {
+  surface: { known: SURFACES.map(([k]) => k) },
+  parent: { known: SURFACES.map(([k]) => k) },
+  model: { rest: compareModels, last: ["Unknown"] },
+  effort: { known: EFFORTS, last: ["None"] },
+  conf: { known: CONFIDENCE },
+  sched: { known: SCHEDULED },
+  where: { known: Object.values(PLACES), last: NOTHING },
+  band: { rest: (a, b) => parseInt(a) - parseInt(b), last: [NO_BAND] },
+  cost: { known: COSTS.map(([, k]) => k), last: [NO_COST] },
+};
+
 // The group an entry falls in under one dimension.
 function keyOf(e, dim) {
   if (e.inferred) return e.surface === "guess" ? GUESS : NONE;
@@ -291,34 +336,42 @@ function keyOf(e, dim) {
   }
 }
 
-// Groups of one dimension in drawing order, each with its label and color. Color goes with the name (ranked by use over
-// everything on record), so a filter, a zoom or another week never repaints a group.
-const FIXED = { sched: ["On demand", "Scheduled", "Script-run, unknown"], conf: ["high", "medium", "low"] };
+// Groups of one dimension in their one order, each with its label and color. Every chart, table, legend and list of
+// groups takes its order from here. Color goes with the name, not its place: a fixed color for a fixed value, else by
+// use over everything on record, so a filter, a zoom or another week never repaints a group.
+// Worked out once for each list of entries: sorting asks again and again, and a new load brings a new list.
+const GROUPS = new WeakMap();
 function groups(dim, all) {
+  if (!GROUPS.has(all)) GROUPS.set(all, new Map());
+  const made = GROUPS.get(all);
+  if (!made.has(dim)) made.set(dim, makeGroups(dim, all));
+  return made.get(dim);
+}
+function makeGroups(dim, all) {
+  const order = Object.hasOwn(ORDERS, dim) ? ORDERS[dim] : null;
+  const total = new Map();
+  for (const e of all) if (!e.inferred) { const k = keyOf(e, dim); total.set(k, (total.get(k) || 0) + e.points); }
+  const byUse = [...total].sort((a, b) => b[1] - a[1] || compareText(a[0], b[0])).map(([k]) => k);
+  const nth = (i) => (i >= 0 && i < 8 ? `var(--c${i})` : "var(--other)");
   let named;
   if (dim === "surface" || dim === "parent") named = SURFACES.map(([k]) => [k, SURFACE.get(k).label, SURFACE.get(k).color]);
-  else if (dim === "band") {
-    // In size order, not by use, with a color for each of the first eight bands.
-    const seen = new Set();
-    for (const e of all) if (!e.inferred) seen.add(keyOf(e, dim));
-    const order = [...seen].sort((a, b) => (a === NO_BAND) - (b === NO_BAND) || parseInt(a) - parseInt(b));
-    named = order.map((k, i) => [k, k, k === NO_BAND || i >= 8 ? "var(--other)" : `var(--c${i})`]);
+  else if (dim === "conf" || dim === "sched") {
+    const color = dim === "conf" ? { high: 0, medium: 1, low: 4 } : { "On demand": 0, Scheduled: 1, "Script-run, unknown": 4 };
+    named = order.known.map((k) => [k, k[0].toUpperCase() + k.slice(1), `var(--c${color[k]})`]);
   }
-  else if (dim === "cost") {
-    // Cheapest first, and a band keeps its color whichever others are on record.
-    const seen = new Set();
-    for (const e of all) if (!e.inferred) seen.add(keyOf(e, dim));
-    named = COSTS.map(([, k], i) => [k, k, `var(--c${i})`]).concat([[NO_COST, NO_COST, "var(--other)"]]).filter(([k]) => seen.has(k));
-  }
-  else if (Object.hasOwn(FIXED, dim)) named = FIXED[dim].map((k, i) => [k, k[0].toUpperCase() + k.slice(1), `var(--c${[0, 1, 4][i]})`]);
+  // A color for each of the first eight bands by size.
+  else if (dim === "band") named = inOrder(total.keys(), order).map((k, i) => [k, k, k === NO_BAND ? "var(--other)" : nth(i)]);
+  // A cost band keeps its color whichever others are on record.
+  else if (dim === "cost") named = inOrder(total.keys(), order).map((k) => [k, k, k === NO_COST ? "var(--other)" : `var(--c${order.known.indexOf(k)})`]);
   else {
-    const total = new Map();
-    for (const e of all) if (!e.inferred) { const k = keyOf(e, dim); total.set(k, (total.get(k) || 0) + e.points); }
-    named = [...total].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([k], i) => [k, k, /^No[t ]/.test(k) ? "var(--other)" : i < 8 ? `var(--c${i})` : "var(--other)"]);
+    const keys = order ? inOrder(byUse, order) : inOrder(byUse, { rest: (a, b) => byUse.indexOf(a) - byUse.indexOf(b), last: NOTHING });
+    named = keys.map((k) => [k, k, /^No[t ]/.test(k) ? "var(--other)" : nth(byUse.indexOf(k))]);
   }
   return named.map(([key, label, color]) => ({ key, label, color })).concat(
     { key: GUESS, label: "Cloud, inferred", color: "var(--c5)", hatch: true }, { key: NONE, label: "Not logged", color: "var(--other)", hatch: true });
 }
+// Some of one dimension's keys, put in the order of its groups.
+const sortKeys = (dim, keys, all = state.all) => inOrder(keys, { known: groups(dim, all).filter((g) => !g.hatch).map((g) => g.key), last: [GUESS, NONE] });
 
 // A queued estimate that the meter has not shown within this long is dropped (the meter moves in whole points).
 const CREDIT_SECONDS = 3 * HOUR;
@@ -908,8 +961,9 @@ function filterBar() {
     `<button data-drop="${esc(dim)}">${esc(dimName(dim))}: ${esc(labelIn(dim, key, state.all))} ✕</button>`).join("")}</div>`;
 }
 
-// One slice against another: every cell, and each row's and column's total, largest first.
-function crossed(parts, downDim, acrossDim) {
+// One slice against another: every cell, and each row's and column's total. The rows and columns to show are the
+// largest ones, up to the limits, each side in its dimension's own order.
+function crossed(parts, downDim, acrossDim, maxDown = Infinity, maxAcross = Infinity) {
   const cells = new Map(), rows = new Map(), cols = new Map();
   for (const e of parts) {
     const r = keyOf(e, downDim), c = keyOf(e, acrossDim), k = r + "\u0000" + c;
@@ -917,8 +971,9 @@ function crossed(parts, downDim, acrossDim) {
     rows.set(r, (rows.get(r) || 0) + e.points);
     cols.set(c, (cols.get(c) || 0) + e.points);
   }
-  const order = (map) => [...map].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([k]) => k);
-  return { cells, rows, cols, down: order(rows), across: order(cols) };
+  const used = (map) => [...map].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([k]) => k);
+  const r = used(rows), c = used(cols);
+  return { cells, rows, cols, down: sortKeys(downDim, r.slice(0, maxDown)), across: sortKeys(acrossDim, c.slice(0, maxAcross)), cut: r.length > maxDown || c.length > maxAcross };
 }
 const named_ = (list, k) => list.find((g) => g.key === k) || { key: k, label: k, color: "var(--other)" };
 
@@ -926,8 +981,7 @@ const named_ = (list, k) => list.find((g) => g.key === k) || { key: k, label: k,
 // row and column add up to the table's cell. A phone has room for fewer stacks; past eight groups the rest are one.
 const REST = "~rest", MAX_LAYERS = 8;
 function cube(m, maxDown = 12, maxAcross = 10) {
-  const parts = meterParts(m), x = crossed(parts, state.dim, state.cross);
-  const down = x.down.slice(0, maxDown), across = x.across.slice(0, maxAcross);
+  const parts = meterParts(m), x = crossed(parts, state.dim, state.cross, maxDown, maxAcross), { down, across } = x;
   const at = new Map(), sum = new Map();
   for (const e of parts) {
     const r = down.indexOf(keyOf(e, state.dim)), c = across.indexOf(keyOf(e, state.cross));
@@ -950,7 +1004,7 @@ function cube(m, maxDown = 12, maxAcross = 10) {
   });
   const rowGroups = groups(state.dim, state.all), colGroups = groups(state.cross, state.all);
   return { rows: down.map((k) => ({ key: k, label: named_(rowGroups, k).label })), cols: across.map((k) => ({ key: k, label: named_(colGroups, k).label })),
-    layers, towers, cut: x.down.length > down.length || x.across.length > across.length };
+    layers, towers, cut: x.cut };
 }
 
 // What a tapped block says, under the model.
@@ -982,8 +1036,7 @@ function cubeView(m) {
 function crossTab(m) {
   if (state.cross === state.dim) state.cross = state.dim === "where" ? "project" : "where";
   if (state.depth === state.dim || state.depth === state.cross) state.depth = null;
-  const { cells, rows, down: allDown, across: allAcross } = crossed(meterParts(m), state.dim, state.cross);
-  const down = allDown.slice(0, 12), across = allAcross.slice(0, 10);
+  const { cells, rows, down, across } = crossed(meterParts(m), state.dim, state.cross, 12, 10);
   const rowGroups = groups(state.dim, state.all), colGroups = groups(state.cross, state.all);
   const name = named_, top = Math.max(1e-9, ...cells.values());
   const picker = `<select data-cross aria-label="Cross with">${DIMS.filter(([k]) => k !== state.dim).map(([k, n]) => `<option value="${k}"${k === state.cross ? " selected" : ""}>${n}</option>`).join("")}</select>`;
@@ -997,14 +1050,14 @@ function crossTab(m) {
   }).join("")}</tr>`).join("")}</table></div>`;
 }
 
-// Totals by group: tap one to see only it everywhere.
+// Totals by group, the twelve largest in their order: tap one to see only it everywhere.
 function totals(list) {
   const sum = new Map();
   for (const e of list) { const k = keyOf(e, state.dim); sum.set(k, (sum.get(k) || 0) + e.points); }
   const rows = [...sum].sort((a, b) => b[1] - a[1]).filter(([, v]) => v > 0);
   if (!rows.length) return '<p class="sub">Nothing recorded.</p>';
-  const max = rows[0][1];
-  return `<ul class="bars">${rows.slice(0, 12).map(([k, v]) => { const g = groupOf(k); return `<li><button data-only="${esc(k)}" aria-pressed="${picked_() === k}"><span class="what">${sw(g)}${esc(g.label)}</span><span class="share"><i style="width:${(v / max) * 100}%;background:${g.color}"></i></span><span class="num">${pts(v)}%</span></button></li>`; }).join("")}</ul>`;
+  const max = rows[0][1], top = new Map(rows.slice(0, 12));
+  return `<ul class="bars">${sortKeys(state.dim, top.keys()).map((k) => [k, top.get(k)]).map(([k, v]) => { const g = groupOf(k); return `<li><button data-only="${esc(k)}" aria-pressed="${picked_() === k}"><span class="what">${sw(g)}${esc(g.label)}</span><span class="share"><i style="width:${(v / max) * 100}%;background:${g.color}"></i></span><span class="num">${pts(v)}%</span></button></li>`; }).join("")}</ul>`;
 }
 
 function topList(m) {
@@ -1015,7 +1068,7 @@ function topList(m) {
   return `<h2>Top work <span class="sub">week</span></h2><ul class="bars">${top.map((w, i) => {
     const by = new Map();
     for (const e of w.parts) { const k = keyOf(e, state.dim); by.set(k, (by.get(k) || 0) + e.points); }
-    return `<li><button data-top="${i}"><span class="what">${esc(w.name)}</span><span class="share">${[...by].map(([k, v]) => `<i style="width:${(v / max) * 100}%;background:${groupOf(k).color}"></i>`).join("")}</span><span class="num">${pts(w.points)}%</span></button></li>`;
+    return `<li><button data-top="${i}"><span class="what">${esc(w.name)}</span><span class="share">${sortKeys(state.dim, by.keys()).map((k) => [k, by.get(k)]).map(([k, v]) => `<i style="width:${(v / max) * 100}%;background:${groupOf(k).color}"></i>`).join("")}</span><span class="num">${pts(w.points)}%</span></button></li>`;
   }).join("")}</ul>`;
 }
 
@@ -1579,7 +1632,7 @@ function pickHour(svg, clientX) {
   return h.slots[Math.max(0, Math.min(h.slots.length - 1, Math.floor(part * h.slots.length)))];
 }
 // What is under the finger or pointer, written under its chart: nothing floats over a phone screen.
-const slotText = (s) => [s.total > 0 ? `${pts(s.total)}%` : "nothing", ...state.groups.filter((g) => s.by[g.key] > 0).sort((a, b) => s.by[b.key] - s.by[a.key]).map((g) => `${g.label} ${pts(s.by[g.key])}`)].join(" · ");
+const slotText = (s) => [s.total > 0 ? `${pts(s.total)}%` : "nothing", ...state.groups.filter((g) => s.by[g.key] > 0).map((g) => `${g.label} ${pts(s.by[g.key])}`)].join(" · ");
 function readout(svg, s) {
   const out = svg.parentElement && svg.parentElement.querySelector(".readout");
   if (!out) return;
