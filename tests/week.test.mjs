@@ -357,7 +357,7 @@ test("a third slice turns each cell of the table into a stack whose blocks add u
   assert.match(offered(), /<option value="">Flat<\/option>/);
   assert.match(p.app(), /class="cross"/);
   const cb = plain(p.run("state.cube"));
-  assert.deepEqual(cb.rows.map((r) => r.label), ["Project A", "Not logged", "Project B", "No project"]);
+  assert.deepEqual(cb.rows.map((r) => r.label), ["Project A", "Project B", "No project", "Not logged"]);
   assert.deepEqual(cb.layers.map((l) => l.label), ["Project threads", "Subagents", "Headless", "Not logged"]);
   // Project A on WSL is a thread with its subagent on top, in the surface slice's own order and colors.
   const stack = cb.towers.find((t) => cb.rows[t.r].key === "Project A" && cb.cols[t.c].key === "WSL");
@@ -894,4 +894,53 @@ test("sliced by parent surface, a project's threads (and their subagents) are li
   assert.equal((zoom.match(/class="with"/g) || []).length, 1);
   // Project B's thread is not taken by a Duet channel of the same name: it stays a root, in its own group.
   assert.ok(order.indexOf("Cloud thread") < at && order.includes("Duet coord"));
+});
+
+test("index.html and week.html carry the same ordering lines", () => {
+  const index = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8").replace(/\r\n?/g, "\n");
+  const block = (text) => text.slice(text.indexOf("// ---------- the one order"), text.indexOf("// ---------- end of the one order"));
+  assert.match(block(html), /function inOrder\([\s\S]*function compareModels\(/);
+  assert.equal(block(index), block(html));
+});
+
+test("known values come first in their order, then the others by name, then the buckets for no value", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const run = (code, input) => plain(p.run(code, input));
+  assert.deepEqual(run("inOrder(input, ORDERS.effort)", ["None", "zeta", "max", "high", "alpha", "xhigh", "low", "medium"]),
+    ["low", "medium", "high", "xhigh", "max", "alpha", "zeta", "None"]);
+  assert.deepEqual(run("inOrder(input, ORDERS.model)", ["Unknown", "fable-5-2", "opus-5-5", "mystery", "sonnet-5-5", "opus-4-10", "haiku-5-5", "opus-5", "opus-4-8", "haiku-4-5-20251001", "3-5-sonnet-20241022"]),
+    ["haiku-4-5-20251001", "haiku-5-5", "3-5-sonnet-20241022", "sonnet-5-5", "opus-4-8", "opus-4-10", "opus-5", "opus-5-5", "fable-5-2", "mystery", "Unknown"]);
+  assert.deepEqual(run("inOrder(input, ORDERS.conf)", ["high", "low", "medium"]), ["low", "medium", "high"]);
+  assert.deepEqual(run("inOrder(input, ORDERS.where)", ["Not recorded", "Cloud", "WSL", "Windows"]), ["Windows", "WSL", "Cloud", "Not recorded"]);
+  // A key with no group of its own still comes before the buckets for what was not logged.
+  assert.deepEqual(run("sortKeys('surface', input)", ["~none", "~cloud", "teams", "cli"]), ["cli", "teams", "~cloud", "~none"]);
+});
+
+test("the legend, totals, two-way table, model and top work all list a dimension's values in one order", async () => {
+  const t = Math.floor((T - 2 * H) / 300) * 300;
+  // Use runs against the order: the top of each scale used most.
+  const models = ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"], efforts = ["max", "high", "low", "medium"];
+  const rows = models.map((_, i) => { const r = row(t + 300 * i, 2 - 0.4 * i); r[3] = i; r[4] = i; return r; });
+  const p = await boot({ file: seal(doc({ rows, models, efforts, meter: [[T - 3 * H, 0, 0, RESET], [T - H, 15, 1, RESET]] })) });
+  click(p, { dim: "model" });
+  p.listeners.change({ target: { dataset: { cross: "" }, value: "effort" } });
+  const wantModels = ["haiku-5-5", "sonnet-5-5", "opus-5-5", "fable-5-2"], wantEfforts = ["low", "medium", "high", "max"];
+  const all = (re) => [...p.app().matchAll(re)].map((m) => m[1]).filter((k) => !k.startsWith("~"));
+  const legend = p.app().match(/<div class="legend" role="group" aria-label="Show only">([\s\S]*?)<\/div>/)[1];
+  assert.deepEqual([...legend.matchAll(/data-only="([^"]*)"/g)].map((m) => m[1]).filter((k) => !k.startsWith("~")), wantModels);
+  assert.deepEqual(all(/<button data-only="([^"]*)" aria-pressed="false"><span class="what">/g).slice(0, 4), wantModels);
+  const crossedKeys = plain(p.run("(({ down, across }) => ({ down, across }))(crossed(meterParts(state.model), 'model', 'effort'))"));
+  assert.deepEqual(crossedKeys.down.filter((k) => !k.startsWith("~")), wantModels);
+  assert.deepEqual(crossedKeys.across.filter((k) => !k.startsWith("~")), wantEfforts);
+  assert.deepEqual(crossedKeys.down, plain(p.run("sortKeys('model', input)", crossedKeys.down)));
+  // The largest are the ones kept, and they still read in order.
+  assert.deepEqual(plain(p.run("crossed(meterParts(state.model).filter((e) => !e.inferred), 'model', 'effort', 2, 2).down")), ["opus-5-5", "fable-5-2"]);
+  pick(p, { depth: "" }, "conf");
+  assert.deepEqual(plain(p.run("state.cube.rows.map((r) => r.key).filter((k) => !k.startsWith('~'))")), wantModels);
+  assert.deepEqual(plain(p.run("state.cube.cols.map((r) => r.key).filter((k) => !k.startsWith('~'))")), wantEfforts);
+  const bar = p.app().match(/<button data-top="0">[\s\S]*?<span class="share">([\s\S]*?)<\/span>/)[1];
+  const colors = plain(p.run("groups('model', state.all).filter((g) => !g.hatch).map((g) => g.color)"));
+  assert.deepEqual([...bar.matchAll(/background:([^"]*)"/g)].map((m) => m[1]), colors);
+  // Color still goes by use, not by place: the model used most has the first one.
+  assert.deepEqual(colors, ["var(--c3)", "var(--c2)", "var(--c1)", "var(--c0)"]);
 });

@@ -70,6 +70,10 @@ Workflows name actions by release tag; [`.github/workflows/actions.lock`](.githu
 
 `vendor/three.module.js` and `vendor/three.core.js` are the two build files of the npm package `three`, byte for byte (`.gitattributes` turns off line-ending conversion there). `week.html` imports them only when a third slice is added to its table, and its content security policy allows `'self'` scripts for that alone. Dependabot does not see them. To update: take the newest release at least 7 days old, copy `build/three.module.js`, `build/three.core.js` and `LICENSE` from `npm pack three@<version>`, and change the version and both SHA-256 values in the test "the three.js files are the ones three@... published" in `tests/week.test.mjs`, then look at the model in a browser (`week.html#demo`), since no test draws it.
 
+### One order for every dimension
+
+A list of a dimension's values (axis, table, legend, totals, stack, readout) takes its order from `groups()` or `sortKeys()` in `week.html`, never from its own sort; sorting by use only chooses which values to keep. Fixed orders are in `ORDERS`. The lines between the `the one order` markers are the same in `index.html` and `week.html` (a test compares them): each page is one inline script under a CSP hash, so change both and update both hashes.
+
 ### The installed checkout is live
 
 `Install.ps1` registers the scheduled task against `collector/Collect.ps1` in the checkout it ran from, every 5 minutes. Switching that checkout's branch, or editing files in it, changes what runs and publishes. Develop in another clone.

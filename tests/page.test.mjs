@@ -1034,3 +1034,15 @@ test("fmtTok: a count that rounds up to the next unit is promoted, never shown a
   assert.doesNotMatch(p.app(), /1000\.\d+[kMB]/);
   assert.match(p.app(), /<td>1\.0M<\/td><td>1\.00B<\/td><td>1\.00B<\/td><td>999<\/td>/);
 });
+
+test("platform models are listed and stacked by size, colored by cost", async () => {
+  const p = await boot({ hash: "#demo" });
+  const names = ["claude-fable-5-2", "claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5"];
+  p.ctx.src = { ok: true, usage: [], costs: names.map((model, i) => ({ date: day(0), model, usd: [9, 1, 5, 3][i] })) };
+  const out = vm.runInContext("platformCard(src)", p.ctx);
+  const want = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"];
+  assert.deepEqual([...out.matchAll(/<tr><td>(claude-[^<]*)<\/td>/g)].map((m) => m[1]), want);
+  assert.deepEqual([...out.matchAll(/background:var\(--s(\d)\)"><\/span>(claude-[^<]*)</g)].map((m) => [m[2], m[1]]),
+    want.map((n, i) => [n, ["4", "3", "2", "1"][i]]));
+  assert.deepEqual([...out.matchAll(/<rect x="[^>]*fill="var\(--s(\d)\)"/g)].map((m) => m[1]), ["4", "3", "2", "1"]);
+});
