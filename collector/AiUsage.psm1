@@ -477,9 +477,9 @@ function Update-ClaudeLogin {
     if ($code -ne 0) { "$(ConvertTo-IsoUtc $Now) claude login renewal failed (exit $code)" | Add-Content (Join-Path $ConfigDir 'error.log') }
 }
 
-# A read-only GET with the login, for the timeline's cloud sessions. Returns $null when there is no usable login:
-# like the usage reading, this never refreshes one.
-function Get-ClaudeSessionFetch([datetimeoffset]$Now) {
+# The headers of a read-only GET with the login, for the timeline's cloud sessions. $null when there is no usable
+# login: like the usage reading, this never refreshes one.
+function Get-ClaudeSessionHeaders([datetimeoffset]$Now) {
     $cred = Select-ClaudeCredential -JsonCandidates (Get-ClaudeCredentialCandidates)
     if (-not $cred -or [long]$cred.expiresAt -lt $Now.ToUnixTimeMilliseconds()) { return $null }
     $org = $null
@@ -494,13 +494,56 @@ function Get-ClaudeSessionFetch([datetimeoffset]$Now) {
         if ($found -match '^[0-9a-f-]{36}$') { $org = $found; break }
     }
     if (-not $org) { return $null }
-    $headers = @{ Authorization = "Bearer $($cred.accessToken)"; 'anthropic-version' = '2023-06-01'; 'x-organization-uuid' = $org; 'User-Agent' = 'ai-usage-collector/1' }
+    @{ Authorization = "Bearer $($cred.accessToken)"; 'anthropic-version' = '2023-06-01'; 'x-organization-uuid' = $org; 'User-Agent' = 'ai-usage-collector/1' }
+}
+
+# One read-only GET. Returns $null when there is no usable login.
+function Get-ClaudeSessionFetch([datetimeoffset]$Now, $Headers = (Get-ClaudeSessionHeaders $Now)) {
+    $headers = $Headers
+    if (-not $headers) { return $null }
     {
         param([string]$Path)
         # The host is fixed here; a redirect is not followed, so the login goes nowhere else.
         $r = Invoke-WebRequest -Method Get -Uri "https://api.anthropic.com/$Path" -Headers $headers -TimeoutSec 20 -SkipHttpErrorCheck -MaximumRedirection 0
         $body = if ($r.StatusCode -eq 200) { $r.Content | ConvertFrom-Json -AsHashtable -Depth 100 }
         @{ status = [int]$r.StatusCode; body = $body }
+    }.GetNewClosure()
+}
+
+# Several of those GETs at once: paths in, their answers out in the same order. The requests are sent together and
+# only waited for here, so nothing else runs beside the collector's one thread. A request that fails or times out
+# answers with status 0 and is asked again on a later run. At most $Limit are in flight at a time.
+function Get-ClaudeSessionFetchMany([datetimeoffset]$Now, $Headers = (Get-ClaudeSessionHeaders $Now), [int]$Limit = 16) {
+    $headers = $Headers
+    if (-not $headers) { return $null }
+    {
+        param([string[]]$Paths)
+        # The host is fixed here; a redirect is not followed, so the login goes nowhere else.
+        $handler = [Net.Http.SocketsHttpHandler]::new()
+        $handler.AllowAutoRedirect = $false
+        $client = [Net.Http.HttpClient]::new($handler, $true)
+        try {
+            $client.Timeout = [timespan]::FromSeconds(20)
+            foreach ($name in $headers.Keys) { $null = $client.DefaultRequestHeaders.TryAddWithoutValidation($name, [string]$headers[$name]) }
+            $answers = [object[]]::new($Paths.Count)
+            for ($from = 0; $from -lt $Paths.Count; $from += $Limit) {
+                $last = [Math]::Min($Paths.Count, $from + $Limit) - 1
+                $tasks = @(foreach ($i in $from..$last) { $client.GetAsync("https://api.anthropic.com/$($Paths[$i])") })
+                foreach ($i in $from..$last) {
+                    $answers[$i] = @{ status = 0; body = $null }
+                    try {
+                        $r = $tasks[$i - $from].GetAwaiter().GetResult()
+                        $answers[$i].status = [int]$r.StatusCode
+                        if ($answers[$i].status -eq 200) { $answers[$i].body = $r.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json -AsHashtable -Depth 100 }
+                        $r.Dispose()
+                    }
+                    # Named by type only: the message could quote the address or a response.
+                    catch { $answers[$i] = @{ status = 0; body = $null }; Write-Verbose "one cloud request failed ($($_.Exception.GetType().Name))" }
+                }
+            }
+            $answers
+        }
+        finally { $client.Dispose() }
     }.GetNewClosure()
 }
 
@@ -682,8 +725,10 @@ function Invoke-AiUsageCollect {
             Import-Module (Join-Path $PSScriptRoot 'Timeline.psm1')
             # The task is killed at 3 minutes; what the sources above took comes out of the timeline's time.
             $left = 140 - ([datetimeoffset]::UtcNow - $now).TotalSeconds
-            $fetch = Get-ClaudeSessionFetch $now
-            Invoke-AiUsageTimeline -ConfigDir $ConfigDir -Config $config -ClaudeSource $sources['claude'] -Now $now -NoPublish:$NoPublish -MaxSeconds $left -CloudFetch $fetch -WarningVariable notes
+            $headers = Get-ClaudeSessionHeaders $now
+            $fetch = Get-ClaudeSessionFetch $now $headers
+            $fetchMany = Get-ClaudeSessionFetchMany $now $headers
+            Invoke-AiUsageTimeline -ConfigDir $ConfigDir -Config $config -ClaudeSource $sources['claude'] -Now $now -NoPublish:$NoPublish -MaxSeconds $left -CloudFetch $fetch -CloudFetchMany $fetchMany -WarningVariable notes
             foreach ($note in $notes) { if ("$note" -like 'timeline: *') { "$(ConvertTo-IsoUtc $now) $note" | Add-Content (Join-Path $ConfigDir 'error.log') } }
         }
         catch {

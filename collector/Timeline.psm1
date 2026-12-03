@@ -338,7 +338,7 @@ function Get-UsageTokens($Usage) {
     , [long[]]@([long](Get-Key $Usage 'input_tokens'), $w5, $w1, [long](Get-Key $Usage 'cache_read_input_tokens'), [long](Get-Key $Usage 'output_tokens'))
 }
 
-function Add-AssistantEntry($State, $Entry, [string]$FileId, [string]$SessionId, [string]$AgentId) {
+function Add-AssistantEntry($State, $Entry, [string]$FileId, [string]$SessionId, [string]$AgentId, $Source) {
     $msg = Get-Key $Entry 'message'
     $usage = Get-Key $msg 'usage'
     $model = [string](Get-Key $msg 'model')
@@ -352,7 +352,8 @@ function Add-AssistantEntry($State, $Entry, [string]$FileId, [string]$SessionId,
     # and a forked or resumed session copies lines into a second file. So: counted once, by the file that had it first,
     # and only the growth in output tokens is added afterward.
     $seen = $State.seen[$id]
-    if ($seen -and $seen.f -ne $FileId) { return }
+    # A source that repeats another's request is marked: its own rows no longer add up to all it did (see Update-ServiceGaps).
+    if ($seen -and $seen.f -ne $FileId) { if ($Source) { $Source['shared'] = $true }; return }
     if (-not $seen) {
         $bucket = $at - ($at % $script:BucketSeconds)
         $effort = [string](Get-Key $Entry 'effort')
@@ -490,7 +491,7 @@ function Add-TranscriptEntry {
                     Set-SessionTitle $s (Get-Key (Get-Key $block 'input') 'title') 5
                 }
             }
-            Add-AssistantEntry $State $e $Source.id $SessionId $AgentId
+            Add-AssistantEntry $State $e $Source.id $SessionId $AgentId $Source
         }
     }
 }
@@ -549,8 +550,18 @@ function Get-CloudSessionList {
 # Reads what one session's log gained since last time. The log is two streams: the main loop, and (with
 # subagents=true) its subagents. The cursor of each stream's last page is kept, so a later read starts there; requests
 # already counted are skipped by their ids.
+# The request for one page of a session's log: the main loop's stream, or its subagents'.
+function Get-CloudLogPath([string]$Id, [bool]$Side, [string]$Cursor, [bool]$FromFirst = $true) {
+    $path = "v1/code/sessions/$Id/teleport-events?limit=1000"
+    if ($Side) { $path += '&subagents=true' }
+    if ($Cursor) { $path += "&cursor=$([uri]::EscapeDataString($Cursor))" }
+    elseif ($FromFirst) { $path += '&from_first_event=true' }
+    $path
+}
+
+# $Ready holds pages fetched ahead of time, by their request path (see Update-TimelineCloud); each is used once.
 function Update-FromCloudSession {
-    param($State, $Session, $Record, [scriptblock]$Fetch, [int]$MaxPages = 20)
+    param($State, $Session, $Record, [scriptblock]$Fetch, [int]$MaxPages = 20, $Ready = @{})
     $id = $Session.id
     $more = $false
     foreach ($side in $false, $true) {
@@ -558,11 +569,9 @@ function Update-FromCloudSession {
         $cursor = Get-Key $Record $slot
         $first = $true
         for ($page = 0; $page -lt $MaxPages; $page++) {
-            $path = "v1/code/sessions/$id/teleport-events?limit=1000"
-            if ($side) { $path += '&subagents=true' }
-            if ($cursor) { $path += "&cursor=$([uri]::EscapeDataString($cursor))" }
-            elseif ($first) { $path += '&from_first_event=true' }
-            $r = & $Fetch $path
+            $path = Get-CloudLogPath $id $side $cursor $first
+            $r = if ($Ready.Contains($path)) { $Ready[$path] } else { & $Fetch $path }
+            $Ready.Remove($path)
             if ($r.status -eq 400 -and -not $cursor -and $first) { $first = $false; $page--; continue }
             if ($r.status -eq 400 -and $cursor) { $cursor = $null; $Record[$slot] = $null; continue }
             if ($r.status -ne 200) { return $r.status }
@@ -630,10 +639,119 @@ function Get-RoutineSessions {
     }
 }
 
-# Newest first, a limited number of sessions a run, saved along the way. Returns $true when every recent session has
-# been read up to its latest activity.
+# What the session list says about one session, onto its record.
+function Set-CloudSessionFacts($Session, $Listed) {
+    $item = $Listed.item
+    $Session['kind'] = Get-CloudKind $item
+    Set-RoutineFacts $Session $Listed
+    $Session['origin'] = ([string](Get-Key (Get-Key $item 'config') 'origin')) -replace '[^A-Za-z_-]', ''
+    Set-SessionTitle $Session (Get-Key $item 'title') 4
+    foreach ($o in @(Get-Key (Get-Key $item 'config') 'outcomes')) {
+        $repo = [string](Get-Key (Get-Key $o 'git_info') 'repo')
+        if ($repo -and -not $Session.repo) { $Session.repo = ($repo -split '/')[-1] }
+    }
+}
+
+# ---------- usage the service counted that a log does not show ----------
+# The session list carries the service's own running total of each session's tokens (external_metadata.usage). Where
+# that total is more than the session's log added up to, the difference is use by that one session that no log line
+# shows: a log not read yet, a log that cannot be read, or calls the service makes beside the transcript. Measured
+# 2026-12-03 on the live account: of 1,277 cloud sessions read to the end, 1,119 matched their log to the token, 152
+# had more on the service's side, 5 less.
+#
+# The rule (the page's `infer` applies the other half): the difference belongs to that session and to no other, so its
+# project, repository, kind and routine are certain. What is not known is when in the session it was used, so each
+# growth of the difference is kept with the span it happened in (from the session's activity the last time it was
+# looked at, or its start, to its activity now) and only a span of GapSpanSeconds or less is kept as a segment the page
+# may use; a longer one is remembered (`base`) so it is never counted later, and stays inferred. When a log read later
+# covers the difference, the segments shrink again, newest first. A session is left out altogether, and its use stays
+# inferred, when its numbers cannot be trusted to add up: it started before the rows on record do, one of its requests
+# was first counted from another log (`shared`), or it has advisor calls (counted beside the request's own usage).
+$script:GapSpanSeconds = 6 * 3600
+
+# input, cache write, cache read, output; $null unless all four are whole numbers.
+function Get-ServiceUsage($Item) {
+    $usage = Get-Key (Get-Key $Item 'external_metadata') 'usage'
+    if ($null -eq $usage) { return $null }
+    $out = [long[]]::new(4); $i = 0
+    foreach ($name in 'input_tokens', 'cache_write_tokens', 'cache_read_tokens', 'output_tokens') {
+        $n = 0L
+        if (-not [long]::TryParse([string](Get-Key $usage $name), [Globalization.NumberStyles]::None, [cultureinfo]::InvariantCulture, [ref]$n)) { return $null }
+        $out[$i++] = $n
+    }
+    , $out
+}
+
+function Update-ServiceGaps {
+    param($State, [object[]]$Listed, [Collections.Generic.HashSet[string]]$Here, [long]$Now)
+    # While rows are being rebuilt they do not add up to anything yet.
+    if (Get-Key $State 'rows_prev') { return }
+    if (-not $State.Contains('gaps')) { $State['gaps'] = @{} }
+    $logged = @{}
+    $advised = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($key in $State.rows.Keys) {
+        $p = $key.Split('|')
+        if (-not $p[1].StartsWith('cse_')) { continue }
+        if ($p[4] -eq 'advisor') { $null = $advised.Add($p[1]); continue }
+        $k = $State.rows[$key].k
+        $l = $logged[$p[1]]
+        if (-not $l) { $l = [long[]]::new(4); $logged[$p[1]] = $l }
+        $l[0] += [long]$k[0]; $l[1] += [long]$k[1] + [long]$k[2]; $l[2] += [long]$k[3]; $l[3] += [long]$k[4]
+    }
+    # Rows older than KeepDays are dropped, so a session that began before then no longer adds up.
+    $oldest = $Now - ($script:KeepDays - 1) * 86400
+    foreach ($session in $Listed) {
+        $id = $session.id; $item = $session.item
+        if ($Here.Contains($id) -or ([string](Get-Key $item 'environment_kind')) -match 'bridge') { continue }
+        $service = Get-ServiceUsage $item
+        $created = ConvertTo-Epoch (Get-Key $item 'created_at')
+        if ($null -eq $service -or $null -eq $created) { continue }
+        if ($created -lt $oldest -or $advised.Contains($id) -or (Get-Key $State.cloud[$id] 'shared')) { $State.gaps.Remove($id); continue }
+        $g = $State.gaps[$id]
+        if (-not $g) { $g = @{ at = $created; base = @(0, 0, 0, 0); segs = @() }; $State.gaps[$id] = $g }
+        $l = $logged[$id] ?? [long[]]::new(4)
+        $segs = [Collections.Generic.List[object]]::new()
+        foreach ($seg in @($g.segs)) { $segs.Add($seg) }
+        $up = [long[]]::new(4); $grew = $false
+        for ($k = 0; $k -lt 4; $k++) {
+            $have = [long]$g.base[$k]
+            foreach ($seg in $segs) { $have += [long]$seg[$k + 2] }
+            $change = [Math]::Max(0L, $service[$k] - $l[$k]) - $have
+            if ($change -gt 0) { $up[$k] = $change; $grew = $true }
+            # The log caught up: taken back from the newest segment first, then from what was never placed.
+            for ($j = $segs.Count - 1; $j -ge 0 -and $change -lt 0; $j--) {
+                $take = [Math]::Min(-$change, [long]$segs[$j][$k + 2])
+                $segs[$j][$k + 2] = [long]$segs[$j][$k + 2] - $take; $change += $take
+            }
+            if ($change -lt 0) { $g.base[$k] = [Math]::Max(0L, [long]$g.base[$k] + $change) }
+        }
+        $to = [Math]::Max([long]$g.at, [long]$session.at)
+        if ($grew) {
+            if ($to - [long]$g.at -le $script:GapSpanSeconds) { $segs.Add(@([long]$g.at, $to, $up[0], $up[1], $up[2], $up[3])) }
+            else { for ($k = 0; $k -lt 4; $k++) { $g.base[$k] = [long]$g.base[$k] + $up[$k] } }
+        }
+        $kept = [Collections.Generic.List[object]]::new()
+        foreach ($seg in $segs) { if ([long]$seg[2] + [long]$seg[3] + [long]$seg[4] + [long]$seg[5] -gt 0) { $kept.Add($seg) } }
+        $g.segs = $kept.ToArray()
+        $g.at = $to
+        $external = Get-Key $item 'external_metadata'
+        $g['model'] = ([string]((Get-Key $external 'last_served_model') ?? (Get-Key (Get-Key $item 'config') 'model'))) -replace '[^A-Za-z0-9._\[\]-]', ''
+        # A session whose log gave nothing still needs a record to be named by.
+        if ($kept.Count -and -not $State.sessions.Contains($id)) {
+            $s = Get-SessionRecord $State $id
+            $s.root = 'cloud'
+            Set-CloudSessionFacts $s $session
+        }
+    }
+}
+
+# Newest first, as many sessions as the time allows, saved along the way. Returns $true when every recent session has
+# been read up to its latest activity. With $FetchMany (paths in, their responses out in the same order) the first
+# page of both streams of $Batch sessions is asked for at once: the requests are what a read waits on (measured
+# 2026-12-03: 0.39 s each one after another, 0.12 s each sixteen at a time), and everything after them is done in turn.
 function Update-TimelineCloud {
-    param($State, [scriptblock]$Fetch, [datetimeoffset]$Now, [int]$Days, [double]$BudgetSeconds = 30, [int]$MaxSessions = 80, [scriptblock]$Checkpoint, [object[]]$Runs = @())
+    param($State, [scriptblock]$Fetch, [datetimeoffset]$Now, [int]$Days, [double]$BudgetSeconds = 30, [int]$MaxSessions = 600, [scriptblock]$Checkpoint, [object[]]$Runs = @(),
+        [scriptblock]$FetchMany, [int]$Batch = 8)
     $watch = [Diagnostics.Stopwatch]::StartNew()
     if (-not $State.Contains('cloud')) { $State['cloud'] = @{} }
     $since = $Now.ToUnixTimeSeconds() - $Days * 86400
@@ -672,37 +790,44 @@ function Update-TimelineCloud {
         $asked++
     }
     $done = 0
-    $State['cloud_pending'] = @($todo).Count
-    foreach ($session in @($todo)) {
-        if ($done -ge $MaxSessions -or $watch.Elapsed.TotalSeconds -ge $BudgetSeconds) { return $false }
+    $queue = @($todo)
+    $State['cloud_pending'] = $queue.Count
+    $ready = @{}
+    for ($i = 0; $i -lt $queue.Count; $i++) {
+        $session = $queue[$i]
+        # Out of time: what the list says of the sessions still unread is noted all the same, so the page can say so.
+        if ($done -ge $MaxSessions -or $watch.Elapsed.TotalSeconds -ge $BudgetSeconds) {
+            Update-ServiceGaps -State $State -Listed $listed -Here $here -Now $Now.ToUnixTimeSeconds()
+            return $false
+        }
         $record = $State.cloud[$session.id]
         if (-not $record) {
             $State.next_file++
             $record = @{ id = "$($State.next_file)"; first = $false; cursor = $null; sub_cursor = $null; at = 0 }
             $State.cloud[$session.id] = $record
         }
-        $item = $session.item
-        $status = Update-FromCloudSession -State $State -Session $session -Record $record -Fetch $Fetch
+        if ($FetchMany -and $Batch -gt 1 -and $i % $Batch -eq 0) {
+            $ready = @{}
+            $paths = @(foreach ($ahead in $queue[$i..([Math]::Min($queue.Count, $i + $Batch) - 1)]) {
+                    $known = $State.cloud[$ahead.id]
+                    Get-CloudLogPath $ahead.id $false ([string](Get-Key $known 'cursor'))
+                    Get-CloudLogPath $ahead.id $true ([string](Get-Key $known 'sub_cursor'))
+                })
+            $got = @(& $FetchMany $paths)
+            if ($got.Count -eq $paths.Count) { for ($j = 0; $j -lt $paths.Count; $j++) { if ($null -ne $got[$j]) { $ready[$paths[$j]] = $got[$j] } } }
+        }
+        $status = Update-FromCloudSession -State $State -Session $session -Record $record -Fetch $Fetch -Ready $ready
         # Signed out or told to slow down: nothing else will work this run.
         if ($status -in 401, 429) { throw "timeline: cloud session log failed (HTTP $status)" }
         # Read to the end, or refused for good (a session bound to another device, say): not asked for again until it
         # moves. A server error or a log with pages left is taken up again next run.
         if ($status -in 200, 403, 404) { $record.at = $session.at; $record['facts'] = 3 }
         $done++
-        if ($State.sessions.Contains($session.id)) {
-            $s = $State.sessions[$session.id]
-            $s['kind'] = Get-CloudKind $item
-            Set-RoutineFacts $s $session
-            $s['origin'] = ([string](Get-Key (Get-Key $item 'config') 'origin')) -replace '[^A-Za-z_-]', ''
-            Set-SessionTitle $s (Get-Key $item 'title') 4
-            foreach ($o in @(Get-Key (Get-Key $item 'config') 'outcomes')) {
-                $repo = [string](Get-Key (Get-Key $o 'git_info') 'repo')
-                if ($repo -and -not $s.repo) { $s.repo = ($repo -split '/')[-1] }
-            }
-        }
+        if ($State.sessions.Contains($session.id)) { Set-CloudSessionFacts $State.sessions[$session.id] $session }
         if ($status -in 200, 403, 404) { $State['cloud_pending']-- }
         if ($Checkpoint -and $done % 20 -eq 0) { & $Checkpoint }
     }
+    Update-ServiceGaps -State $State -Listed $listed -Here $here -Now $Now.ToUnixTimeSeconds()
     $State['cloud_pending'] -eq 0
 }
 
@@ -773,11 +898,13 @@ function Update-TimelineTranscripts {
         catch { $root.ok = $false; $complete = $false }
     }
     $saved = 0.0
+    # How many transcripts have lines not read yet, for the page to say so.
+    $State['files_pending'] = @($todo).Count
     foreach ($t in @($todo | Sort-Object written -Descending)) {
         if ($watch.Elapsed.TotalSeconds -ge $BudgetSeconds) { return $false }
         # The scheduled task is killed at its time limit: what has been read is saved along the way.
         if ($Checkpoint -and $watch.Elapsed.TotalSeconds - $saved -ge $CheckpointSeconds) { & $Checkpoint; $saved = $watch.Elapsed.TotalSeconds }
-        try { Update-FromTranscript -State $State -Path $t.path -Root $t.root }
+        try { Update-FromTranscript -State $State -Path $t.path -Root $t.root; $State['files_pending']-- }
         catch { $complete = $false; Write-Warning "timeline: one transcript could not be read ($($_.Exception.GetType().Name))" }
     }
     foreach ($path in @($State.files.Keys | Where-Object { [int](Get-Key $State.files[$_] 'facts') -lt 3 -and $_ -notmatch '[\\/]subagents[\\/]' })) {
@@ -800,6 +927,7 @@ function Remove-OldTimelineData($State, [datetimeoffset]$Now) {
         $live = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         $liveAgents = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         foreach ($k in @($State.rows.Keys) + @(if (Get-Key $State 'rows_prev') { $State.rows_prev.Keys })) { $p = $k.Split('|'); [void]$live.Add($p[1]); [void]$liveAgents.Add($p[2]) }
+        foreach ($id in @(if (Get-Key $State 'gaps') { $State.gaps.Keys })) { if ([long]$State.gaps[$id].at -ge $cut) { [void]$live.Add($id) } }
         foreach ($sid in @($State.sessions.Keys)) { if (-not $live.Contains($sid)) { $State.sessions.Remove($sid) } }
         foreach ($a in @($State.agents.Keys)) { if (-not $liveAgents.Contains($a)) { $State.agents.Remove($a) } }
     }
@@ -807,6 +935,8 @@ function Remove-OldTimelineData($State, [datetimeoffset]$Now) {
     foreach ($p in @($State.files.Keys)) { if ([long]$State.files[$p].at -lt $cut) { $State.files.Remove($p) } }
     foreach ($t in @($State.meter.Keys)) { if ([long]$t -lt $cut) { $State.meter.Remove($t) } }
     if ($State.Contains('cloud')) { foreach ($id in @($State.cloud.Keys)) { if ([long]$State.cloud[$id].at -lt $cut) { $State.cloud.Remove($id) } } }
+    # Whole sessions only: a session's segments are what its difference was added up from (see Update-ServiceGaps).
+    if (Get-Key $State 'gaps') { foreach ($id in @($State.gaps.Keys)) { if ([long]$State.gaps[$id].at -lt $cut) { $State.gaps.Remove($id) } } }
 }
 
 # ---------- meter ----------
@@ -944,9 +1074,16 @@ function Get-SessionSurface($Session) {
     switch -Wildcard ([string]$Session.entrypoint) {
         'claude-desktop*' { return 'desktop' }
         'cli' { return 'cli' }
-        'sdk*' { return 'headless' }
-        default { return 'other' }
+        # Anything else is named by its own entrypoint label, which the page reads from `entry`: `sdk-cli` stays
+        # `sdk-cli`, and a session with no label is shown as having none.
+        default { return 'entrypoint' }
     }
+}
+
+# The log's entrypoint label as it is published: one line, 80 characters at most.
+function Format-Entrypoint([string]$Label) {
+    $l = ($Label -replace '\s+', ' ').Trim()
+    if ($l.Length -gt 80) { $l.Substring(0, 80) } else { $l }
 }
 
 # Rows keep their numbers unrounded; the page rounds for display.
@@ -962,12 +1099,9 @@ function ConvertTo-TimelineDocument {
     $rows = [Collections.Generic.List[object]]::new()
     $marks = @{}
     $routineNames = Get-RoutineNames $State $Cloud
-    foreach ($key in @($State.rows.Keys | Sort-Object)) {
-        $p = $key.Split('|')
-        $t = [long]$p[0]
-        if ($t -lt $from) { continue }
-        $r = $State.rows[$key]
-        $sid = $p[1]; $aid = $p[2]
+    # A session's place in the document's table, added the first time something names it.
+    $place = {
+        param([string]$sid)
         if (-not $sessionIndex.Contains($sid)) {
             $s = $State.sessions[$sid]
             $sessionIndex[$sid] = $sessions.Count
@@ -977,10 +1111,19 @@ function ConvertTo-TimelineDocument {
                     key = Get-ShortHash $sid; id = $sid.Substring([Math]::Max(0, $sid.Length - 8)); title = $title; from_task = [bool]($title -and $s.title_rank -eq 0)
                     surface = Get-SessionSurface $s; kind = (Get-Key $s 'kind')
                     project = (Get-ProjectOf $State $s); scheduled = [bool](Get-Key $s 'scheduled'); routine = $routineNames.sessions[$sid]
-                    entry = (Get-Key $s 'entrypoint'); origin = (Get-Key $s 'origin')
+                    entry = (Format-Entrypoint ([string](Get-Key $s 'entrypoint'))); origin = (Get-Key $s 'origin')
                     repo = $s.repo; branch = (Get-Key $s 'branch'); root = $s.root; remote = [bool]$s.remote; prs = @($s.prs)
                 })
         }
+        $sessionIndex[$sid]
+    }
+    foreach ($key in @($State.rows.Keys | Sort-Object)) {
+        $p = $key.Split('|')
+        $t = [long]$p[0]
+        if ($t -lt $from) { continue }
+        $r = $State.rows[$key]
+        $sid = $p[1]; $aid = $p[2]
+        $null = & $place $sid
         $ai = -1
         if ($aid) {
             if (-not $agentIndex.Contains($aid)) {
@@ -1014,6 +1157,22 @@ function ConvertTo-TimelineDocument {
                 $tokens[0], $tokens[1], $tokens[2], $tokens[3], $tokens[4], $points.points, $points.assumed, $tools, @(Get-Key $r 'skills' | Where-Object { $_ }), $client, $trigger,
                 [long](Get-Key $r 'cx'), [long](Get-Key $r 'cl')))
     }
+    # Use the service counted for one session beyond its log (see Update-ServiceGaps): [from, to, session, points,
+    # input, cache write, cache read, output]. The points are the most the page may put down to the session in that
+    # span: the tokens at the weights of the model the list names for the session, cache writes at the 5-minute weight
+    # (the service does not say which kind they were). Without a weight there is no such limit, so nothing is published.
+    $gaps = [Collections.Generic.List[object]]::new()
+    $known = Get-Key $State 'gaps'
+    foreach ($sid in @(if ($known) { $known.Keys | Sort-Object })) {
+        if (-not $State.sessions.Contains($sid)) { continue }
+        $g = $known[$sid]
+        foreach ($seg in @($g.segs)) {
+            if ([long]$seg[1] -lt $from) { continue }
+            $points = (Get-CallPoints -Weights $Weights -Model ([string](Get-Key $g 'model')) -Tokens ([long[]]@([long]$seg[2], [long]$seg[3], 0, [long]$seg[4], [long]$seg[5]))).points
+            if ($null -eq $points -or $points -le 0) { continue }
+            $gaps.Add(@([long]$seg[0], [long]$seg[1], (& $place $sid), $points, [long]$seg[2], [long]$seg[3], [long]$seg[4], [long]$seg[5]))
+        }
+    }
     # Meter: a reading is kept when it differs from a neighbor, and at least every half hour, so gaps stay visible.
     $times = @($State.meter.Keys | ForEach-Object { [long]$_ } | Where-Object { $_ -ge $from } | Sort-Object)
     $meter = [Collections.Generic.List[object]]::new()
@@ -1030,11 +1189,12 @@ function ConvertTo-TimelineDocument {
     }
     [ordered]@{
         schema = 1; generated_at = $Now.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); from = $from
-        pending_cloud = [int](Get-Key $State 'cloud_pending')
+        pending_cloud = [int](Get-Key $State 'cloud_pending'); pending_files = [int](Get-Key $State 'files_pending')
         weights = $Weights.id; usd_per_point = $Weights.usd_per_point; complete = $Complete
         roots = @($Roots | ForEach-Object { [ordered]@{ name = $_.name; ok = [bool]$_.ok } })
         meter = @($meter); sessions = @($sessions); agents = @($agents); models = @($models); efforts = @($efforts); rows = @($rows)
         context_windows = $ContextWindows
+        gaps = @($gaps)
         cloud = @($Cloud.sessions | Where-Object { $_.times.Max -ge $from } |
                 ForEach-Object { , @($_.surface, @($_.times | Where-Object { $_ -ge $from }), @($_.skills | Select-Object -First 5), $_.id) })
         routines = @($Cloud.routines | Where-Object { $_.end -ge $from -and -not ($_.id -and $sessionIndex.Contains($_.id)) } | ForEach-Object { , @($_.start, $_.end, ($routineNames.triggers[[string](Get-Key $_ 'trigger')] ?? $_.name), $_.model, $_.usd) })
@@ -1133,7 +1293,7 @@ function Split-TimelineDocument($Doc) {
             $days[$name] = @{
                 at = $t - ($t % 86400)
                 meter = [Collections.Generic.List[object]]::new(); rows = [Collections.Generic.List[object]]::new()
-                cloud = [Collections.Generic.List[object]]::new(); routines = [Collections.Generic.List[object]]::new()
+                cloud = [Collections.Generic.List[object]]::new(); routines = [Collections.Generic.List[object]]::new(); gaps = [Collections.Generic.List[object]]::new()
                 sessions = [Collections.Generic.List[object]]::new(); agents = [Collections.Generic.List[object]]::new()
                 models = [Collections.Generic.List[string]]::new(); efforts = [Collections.Generic.List[string]]::new()
                 sessionAt = @{}; agentAt = @{}
@@ -1166,6 +1326,14 @@ function Split-TimelineDocument($Doc) {
         }
     }
     foreach ($x in $Doc.routines) { (& $part $x[0]).routines.Add($x) }
+    # A span is filed under the day it began on.
+    foreach ($x in @(Get-Key $Doc 'gaps')) {
+        if ($null -eq $x) { continue }
+        $d = & $part $x[0]
+        $gap = @($x)
+        $gap[2] = & $place $d.sessions $d.sessionAt $x[2] $Doc.sessions[$x[2]]
+        $d.gaps.Add($gap)
+    }
     $out = [ordered]@{}
     foreach ($name in $days.Keys) {
         $d = $days[$name]
@@ -1176,7 +1344,7 @@ function Split-TimelineDocument($Doc) {
             usd_per_point = $Doc.usd_per_point; weights = $Doc.weights; roots = @()
             meter = @($d.meter); sessions = @($d.sessions); agents = @($d.agents); models = @($d.models); efforts = @($d.efforts); rows = @($d.rows)
             context_windows = (Get-Key $Doc 'context_windows')
-            cloud = @(& $stable $d.cloud); routines = @(& $stable $d.routines)
+            cloud = @(& $stable $d.cloud); routines = @(& $stable $d.routines); gaps = @(& $stable $d.gaps)
         }
     }
     $out
@@ -1210,9 +1378,10 @@ function Send-Timeline {
     foreach ($name in @($sent.Keys)) { if (-not $hashes.Contains($name)) { $files[$name] = $null } }
     $index = [ordered]@{
         schema = 1; index = $true; generated_at = $Doc.generated_at; from = $Doc.from; complete = $Doc.complete
-        roots = @($Doc.roots); days = @($parts.Keys); pending_cloud = $Doc.pending_cloud
+        roots = @($Doc.roots); days = @($parts.Keys); pending_cloud = $Doc.pending_cloud; pending_files = (Get-Key $Doc 'pending_files')
     }
-    $core = Get-ShortHash ($index.complete, $index.roots, $index.days | ConvertTo-Json -Depth 4 -Compress)
+    # How much is unread is part of what the index says: the page's notice follows it.
+    $core = Get-ShortHash ($index.complete, $index.roots, $index.days, [int]$index.pending_cloud, [int]$index.pending_files | ConvertTo-Json -Depth 4 -Compress)
     # The index also goes out hourly with nothing new, so the page can tell an idle machine from a stopped one.
     $quiet = -not $files.Count -and (Get-Key $State 'last_hash') -eq $core
     $sentAt = ConvertTo-Epoch (Get-Key $State 'last_publish')
@@ -1243,9 +1412,10 @@ function Get-ContextWindows($Settings) {
 function Invoke-AiUsageTimeline {
     [CmdletBinding()]
     param([string]$ConfigDir, $Config, $ClaudeSource, [datetimeoffset]$Now, [switch]$NoPublish,
-        [object[]]$Roots, [double]$MaxSeconds = 150, [scriptblock]$CloudFetch, [scriptblock]$Publish = { param($Id, $Files) Publish-TimelineGist -GistId $Id -Files $Files })
+        [object[]]$Roots, [double]$MaxSeconds = 150, [scriptblock]$CloudFetch, [scriptblock]$CloudFetchMany, [scriptblock]$Publish = { param($Id, $Files) Publish-TimelineGist -GistId $Id -Files $Files })
     $settings = Get-Key $Config 'timeline'
     if ($null -eq $settings) { return }
+    $spent = [Diagnostics.Stopwatch]::StartNew()
     $int = { param($name, $default, $max) $n = 0; if ([int]::TryParse([string](Get-Key $settings $name), [ref]$n) -and $n -gt 0) { [Math]::Min($n, $max) } else { $default } }
     $days = & $int 'days' 21 28
     $every = & $int 'publishEveryMinutes' 30 1440
@@ -1264,8 +1434,11 @@ function Invoke-AiUsageTimeline {
     if ($CloudFetch -and (Get-Key $settings 'cloud') -ne $false) {
         $cloudRoot = @{ name = 'cloud sessions'; ok = $true }
         try {
-            $left = [Math]::Max(5, [Math]::Min(40, $MaxSeconds - $budget))
-            if (-not (Update-TimelineCloud -State $state -Fetch $CloudFetch -Now $Now -Days $days -BudgetSeconds $left -Runs $cloud.routines -Checkpoint { Save-TimelineState $state $statePath })) { $complete = $false }
+            # The cloud logs get the time the transcripts did not use, less what making and sending the document takes
+            # (about 15 s, measured 2026-12-03), and never more than 90 s: the task is stopped at 3 minutes, so a run
+            # ends well before the next one starts, and Task Scheduler starts no second one beside it (IgnoreNew).
+            $left = [Math]::Max(5, [Math]::Min(90, $MaxSeconds - $spent.Elapsed.TotalSeconds - 30))
+            if (-not (Update-TimelineCloud -State $state -Fetch $CloudFetch -FetchMany $CloudFetchMany -Now $Now -Days $days -BudgetSeconds $left -Runs $cloud.routines -Checkpoint { Save-TimelineState $state $statePath })) { $complete = $false }
         }
         catch {
             $cloudRoot.ok = $false
@@ -1303,5 +1476,5 @@ function Invoke-AiUsageTimeline {
 }
 
 Export-ModuleMember -Function Invoke-AiUsageTimeline, New-TimelineState, Read-TimelineState, Save-TimelineState, Update-FromTranscript,
-    Update-TimelineTranscripts, Remove-OldTimelineData, Update-TimelineMeter, Get-CloudActivity, Get-CallPoints, Get-TimelineWeights,
+    Update-TimelineTranscripts, Remove-OldTimelineData, Update-ServiceGaps, Get-ServiceUsage, Send-Timeline, Update-TimelineMeter, Get-CloudActivity, Get-CallPoints, Get-TimelineWeights,
     ConvertTo-TimelineDocument, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Format-TaskLine, Update-TaskLines, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows, Start-ContextRebuild, Get-TimelineView

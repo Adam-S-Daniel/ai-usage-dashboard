@@ -209,7 +209,7 @@ test("what may also have been running is listed with how likely it was", async (
   assert.match(p.app(), />likely</);
 });
 
-// Two threads, one run on the laptop and one in the cloud, in different projects, plus a scheduled headless run.
+// Two threads, one run on the laptop and one in the cloud, in different projects, plus a scheduled script's run.
 const mixed = () => {
   const d = doc();
   d.sessions = [
@@ -230,12 +230,13 @@ const mixed = () => {
 test("project threads count as project threads wherever they ran, and where they ran is its own slice", async () => {
   const p = await boot({ file: seal(mixed()) });
   const by = (dim) => plain(p.run("(() => { const o = {}; for (const e of state.all) if (!e.inferred) { const k = keyOf(e, input); o[k] = (o[k] || 0) + e.points; } return o; })()", dim));
-  assert.deepEqual(by("parent"), { thread: 3.25, headless: 0.5 });
-  assert.deepEqual(by("surface"), { thread: 3, headless: 0.5, subagent: 0.25 });
+  assert.deepEqual(by("parent"), { thread: 3.25, "entry:sdk-cli": 0.5 });
+  assert.deepEqual(by("surface"), { thread: 3, "entry:sdk-cli": 0.5, subagent: 0.25 });
   assert.deepEqual(by("where"), { WSL: 2.25, Cloud: 1, Windows: 0.5 });
   assert.deepEqual(by("client"), { "iPhone app": 2.25, "No person": 0.5, "Not recorded": 1 });
   assert.deepEqual(by("trigger"), { "A person": 2.25, "A schedule": 0.5, "Not recorded": 1 });
-  assert.deepEqual(by("app"), { "Project thread runner": 2.25, "Cloud container": 1, "Headless": 0.5 });
+  // The program is named by its own entrypoint label, whatever it ran.
+  assert.deepEqual(by("app"), { "sdk-cli": 2.75, "Cloud container": 1 });
   assert.deepEqual(by("project"), { "Project A": 2.25, "Project B": 1, "No project": 0.5 });
   assert.deepEqual(by("repo"), { alpha: 2.25, beta: 1, gamma: 0.5 });
   assert.deepEqual(by("sched"), { "On demand": 3.25, Scheduled: 0.5 });
@@ -271,7 +272,7 @@ test("a coordinator is its own surface, apart from project threads", async () =>
   const d = mixed();
   d.sessions[1].kind = "Project coordinator";
   const p = await boot({ file: seal(d) });
-  assert.deepEqual(plain(p.run("[...new Set(state.all.filter((e) => !e.inferred).map((e) => keyOf(e, 'parent')))].sort()")), ["coordinator", "headless", "thread"]);
+  assert.deepEqual(plain(p.run("[...new Set(state.all.filter((e) => !e.inferred).map((e) => keyOf(e, 'parent')))].sort()")), ["coordinator", "entry:sdk-cli", "thread"]);
 });
 
 test("on a narrow screen each numbered rise on the chart is described under it", async () => {
@@ -364,7 +365,7 @@ test("a third slice turns each cell of the table into a stack whose blocks add u
   assert.match(p.app(), /class="cross"/);
   const cb = plain(p.run("state.cube"));
   assert.deepEqual(cb.rows.map((r) => r.label), ["Project A", "Project B", "No project", "Not logged"]);
-  assert.deepEqual(cb.layers.map((l) => l.label), ["Project threads", "Subagents", "Headless", "Not logged"]);
+  assert.deepEqual(cb.layers.map((l) => l.label), ["Project threads", "Subagents", "sdk-cli", "Not logged"]);
   // Project A on WSL is a thread with its subagent on top, in the surface slice's own order and colors.
   const stack = cb.towers.find((t) => cb.rows[t.r].key === "Project A" && cb.cols[t.c].key === "WSL");
   assert.deepEqual(stack.parts.map((x) => x.k), ["thread", "subagent"]);
@@ -699,7 +700,7 @@ test("a cloud session split across daily files is counted once, and the backfill
   const one = doc({ cloud: [["remote_projects", [T - 2 * H + 300], [], "c1"]] }), two = doc({ meter: [], rows: [], cloud: [["remote_projects", [T - H], [], "c1"]] });
   const p = await boot({ file: seal(doc({ complete: false }), KEY, [one, two]) });
   assert.equal(p.run("state.doc.cloud.length"), 1);
-  assert.match(p.app(), /Still reading older logs/);
+  assert.match(p.app(), /^<p class="warn behind" role="status">▲ Still processing: some session logs are not read yet\. Numbers such as “Cloud, inferred” may shift until they are\.<\/p>/);
 });
 
 test("#demo draws sample data without fetching", async () => {
@@ -1146,7 +1147,7 @@ test("totals nest in the order: a line opens to the next level's groups, which a
   click(p, { openall: "w" });
   assert.match(weekTotals(p), /<button data-openall="w">Close all<\/button>/);
   const lines = outlineOf(p);
-  assert.deepEqual(lines.map((l) => [l.level, l.key]), [[1, "Project A"], [2, "WSL"], [3, "thread"], [3, "subagent"], [1, "Project B"], [2, "Cloud"], [3, "thread"], [1, "No project"], [2, "Windows"], [3, "headless"], [1, "~none"]]);
+  assert.deepEqual(lines.map((l) => [l.level, l.key]), [[1, "Project A"], [2, "WSL"], [3, "thread"], [3, "subagent"], [1, "Project B"], [2, "Cloud"], [3, "thread"], [1, "No project"], [2, "Windows"], [3, "entry:sdk-cli"], [1, "~none"]]);
   assert.equal((weekTotals(p).match(/<li /g) || []).length, lines.length);
   // Every line's children add up to it, and a child's bar is on level 1's scale in its top line's color.
   const top = Math.max(...lines.filter((l) => l.level === 1).map((l) => l.value));
@@ -1427,14 +1428,15 @@ const sumBy = (p, dim) => plain(p.run("(() => { const o = {}; for (const e of me
 test("routine is a slice: a ledger run, a logged session a routine started, ordinary work and inferred use each fall in their group", async () => {
   const p = await boot({ file: seal(routined()) });
   // A ledger run and the logged session of the same routine are one group; a subagent counts with its session.
-  assert.deepEqual(sumBy(p, "routine"), { "Morning digest": 1.5, "Dependency watch": 0.5, "Ledger named": 0.25, "Unnamed routine": 0.5, "Not a routine": 1.75, "~none": 0.5 });
+  assert.deepEqual(sumBy(p, "routine"), { "Morning digest": 1.5, "Dependency watch": 0.5, "Ledger named": 0.25, "Unnamed routine": 0.5, "sdk-cli": 0.25, "Not a routine": 1.5, "~none": 0.5 });
   const one = (code) => plain(p.run(`state.all.filter((e) => ${code}).map((e) => keyOf(e, "routine"))`));
   assert.deepEqual(one("e.routine"), ["Morning digest", "Unnamed routine"]);
   assert.deepEqual([...new Set(one('e.session && e.session.id === "r1"'))], ["Morning digest"]);
   assert.deepEqual(one("e.agent"), ["Morning digest"]);
   assert.deepEqual(one('e.session && e.session.id === "o"'), ["Not a routine"]);
-  // A script's run is not known to be a routine, and a scheduled run with no name on record says so.
-  assert.deepEqual(one('e.session && e.session.id === "h"'), ["Not a routine"]);
+  // A script's run is not known to be a routine or not: it stands under its own entrypoint label. A scheduled run with
+  // no name on record says so.
+  assert.deepEqual(one('e.session && e.session.id === "h"'), ["sdk-cli"]);
   assert.deepEqual(one('e.session && e.session.id === "u"'), ["Unnamed routine"]);
   assert.deepEqual([...new Set(one("e.inferred"))], ["~none"]);
   // Work a routine is named for was scheduled, whatever else is on record about it.
@@ -1444,13 +1446,13 @@ test("routine is a slice: a ledger run, a logged session a routine started, ordi
   assert.deepEqual(Object.keys(sumBy(q, "routine")).sort(), ["~cloud", "~none"]);
 });
 
-test("routines stand by use over everything on record, then the unnamed ones, then work no routine started", async () => {
+test("routines stand by use over everything on record, then entrypoint labels, the unnamed ones, and work no routine started", async () => {
   const p = await boot({ file: seal(routined()) });
   const made = plain(p.run("groups('routine', state.all)"));
-  assert.deepEqual(made.map((g) => g.key), ["Morning digest", "Dependency watch", "Ledger named", "Unnamed routine", "Not a routine", "~cloud", "~none"]);
-  assert.deepEqual(made.map((g) => g.label), ["Morning digest", "Dependency watch", "Ledger named", "Unnamed routine", "Not a routine", "Cloud, inferred", "Not logged"]);
+  assert.deepEqual(made.map((g) => g.key), ["Morning digest", "Dependency watch", "Ledger named", "sdk-cli", "Unnamed routine", "Not a routine", "~cloud", "~none"]);
+  assert.deepEqual(made.map((g) => g.label), ["Morning digest", "Dependency watch", "Ledger named", "sdk-cli", "Unnamed routine", "Not a routine", "Cloud, inferred", "Not logged"]);
   // A routine keeps the color of its place by use, the unnamed ones together too; work no routine started is the neutral one.
-  assert.deepEqual(made.slice(0, 5).map((g) => g.color), ["var(--c1)", "var(--c2)", "var(--c4)", "var(--c3)", "var(--other)"]);
+  assert.deepEqual(made.slice(0, 6).map((g) => g.color), ["var(--c0)", "var(--c2)", "var(--c4)", "var(--c5)", "var(--c3)", "var(--other)"]);
   assert.deepEqual(plain(p.run("sortKeys('routine', input)", ["~none", "Not a routine", "Unnamed routine", "Ledger named", "~cloud", "Morning digest"])),
     ["Morning digest", "Ledger named", "Unnamed routine", "Not a routine", "~cloud", "~none"]);
   // The chip comes right after Scheduled, and choosing it lists the groups in that order everywhere.
@@ -1458,7 +1460,7 @@ test("routines stand by use over everything on record, then the unnamed ones, th
   click(p, { dim: "routine" });
   assert.match(p.app(), /<button data-dim="routine" aria-pressed="true">Routine<\/button>/);
   const legend = p.app().match(/<div class="legend" role="group" aria-label="Show only">([\s\S]*?)<\/div>/)[1];
-  const want = ["Morning digest", "Dependency watch", "Ledger named", "Unnamed routine", "Not a routine", "~none"];
+  const want = ["Morning digest", "Dependency watch", "Ledger named", "sdk-cli", "Unnamed routine", "Not a routine", "~none"];
   assert.deepEqual([...legend.matchAll(/data-only="([^"]*)"/g)].map((m) => m[1]), want);
   assert.deepEqual(outlineOf(p, false).map((l) => l.key), want);
   assert.deepEqual(plain(p.run("crossed(meterParts(state.model), 'routine', 'where').down")), want);
@@ -1477,7 +1479,7 @@ test("routine nests with other categories, crosses, stacks, filters and is undon
   // Under another category the routines keep their one order, whichever was used most there.
   p.run("setOrder(['model', 'routine']); render()");
   assert.deepEqual(outlineOf(p).filter((l) => !l.key.startsWith("~")).map((l) => [l.level, l.key]),
-    [[1, "sonnet-5-5"], [2, "Morning digest"], [2, "Dependency watch"], [2, "Unnamed routine"], [1, "opus-5-5"], [2, "Morning digest"], [2, "Ledger named"], [2, "Unnamed routine"], [2, "Not a routine"]]);
+    [[1, "sonnet-5-5"], [2, "Morning digest"], [2, "Dependency watch"], [2, "Unnamed routine"], [1, "opus-5-5"], [2, "Morning digest"], [2, "Ledger named"], [2, "sdk-cli"], [2, "Unnamed routine"], [2, "Not a routine"]]);
   // The table reads it against a second category, and a third makes it the model's layers.
   const table = () => p.app().slice(p.app().indexOf('class="cross"'), p.app().indexOf("</table>"));
   assert.match(table(), /data-cell="sonnet-5-5" data-col="Dependency watch"/);
@@ -1485,7 +1487,7 @@ test("routine nests with other categories, crosses, stacks, filters and is undon
   p.run("setOrder(['where', 'model', 'routine']); render()");
   await settle();
   const cb = plain(p.run("state.cube"));
-  assert.deepEqual(cb.layers.map((l) => l.key), ["Morning digest", "Dependency watch", "Ledger named", "Unnamed routine", "Not a routine", "~none"]);
+  assert.deepEqual(cb.layers.map((l) => l.key), ["Morning digest", "Dependency watch", "Ledger named", "sdk-cli", "Unnamed routine", "Not a routine", "~none"]);
   // A tap on a routine shows only it; the filter stays when the slice changes; Undo and Back take it off.
   p.run("setOrder(['routine', 'where']); render()");
   click(p, { only: "Morning digest" });
@@ -1508,7 +1510,7 @@ test("routine nests with other categories, crosses, stacks, filters and is undon
   click(p, { dim: "routine" });
   assert.match(p.app(), /<h2>Totals <span class="sub">zoom<\/span><\/h2>/);
   assert.deepEqual(plain(p.run("topWork(state.model.list, 20).map((w) => keyOf(w.e, 'routine'))")).sort(),
-    ["Dependency watch", "Ledger named", "Morning digest", "Morning digest", "Not a routine", "Not a routine", "Unnamed routine", "Unnamed routine"]);
+    ["Dependency watch", "Ledger named", "Morning digest", "Morning digest", "Not a routine", "Unnamed routine", "Unnamed routine", "sdk-cli"]);
   // The order with it in is kept on the device and read back.
   assert.equal(p.store.get("sliceOrder"), '["routine","where"]');
   const again = await boot({ saved: { sliceOrder: '["model","routine","sched"]' }, file: seal(routined()) });
@@ -1548,7 +1550,7 @@ test("a timeline from before routines were named still opens, with its scheduled
   for (const s of old.sessions) delete s.routine;
   const p = await boot({ file: seal(old) });
   // The ledger's runs were always named; the sessions were only known to be scheduled, or not.
-  assert.deepEqual(sumBy(p, "routine"), { "Morning digest": 0.5, "Unnamed routine": 2, "Not a routine": 2, "~none": 0.5 });
+  assert.deepEqual(sumBy(p, "routine"), { "Morning digest": 0.5, "Unnamed routine": 2, "sdk-cli": 0.25, "Not a routine": 1.75, "~none": 0.5 });
   click(p, { dim: "routine" });
   assert.match(p.app(), /data-only="Unnamed routine"/);
   // Daily files from before and after are joined: a session takes the name its later day has.
@@ -1564,4 +1566,187 @@ test("#demo has named routines: logged sessions two of them started, and a run o
   const p = await boot({ hash: "#demo" });
   const seen = plain(p.run("(() => { const o = {}; for (const e of state.all) if (!e.inferred) { const k = keyOf(e, 'routine'); (o[k] ||= new Set()).add(e.routine ? 'ledger' : 'logged'); } return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, [...v].sort()])); })()"));
   assert.deepEqual(seen, { "Sample: morning digest": ["ledger", "logged"], "Sample: dependency watch": ["logged"], "Sample: weekly report": ["ledger"], "Unnamed routine": ["logged"], "Not a routine": ["logged"] });
+});
+
+// ---------- entrypoint labels ----------
+
+// Six sessions that are none of the named surfaces: two labels the log wrote, one this page has never seen, one with
+// no label at all, and the two values older collectors published for such sessions.
+const labeled = () => {
+  const d = doc();
+  const s = (id, surface, entry) => ({ id, title: "Run " + id, surface, root: "wsl", prs: [], scheduled: false, ...(entry === undefined ? {} : { entry }) });
+  d.sessions = [s("a", "entrypoint", "sdk-cli"), s("b", "entrypoint", "sdk-ts"), s("c", "entrypoint", '<img src=x onerror=1>"&'), s("d", "entrypoint", ""), s("e", "headless", "sdk-py"), s("f", "other"),
+    { id: "t", title: "A thread", surface: "thread", root: "wsl", prs: [], entry: "sdk-cli" }, { id: "k", title: "Typed", surface: "cli", root: "wsl", prs: [], entry: "cli" }];
+  d.rows = d.sessions.map((_, i) => { const r = row(T - 2 * H + 300, 0.25); r[1] = i; return r; });
+  return d;
+};
+
+test("a session that is no named surface is shown by its own entrypoint label, and a missing label says so", async () => {
+  const p = await boot({ file: seal(labeled()) });
+  const keys = (dim) => plain(p.run("state.all.filter((e) => !e.inferred).map((e) => keyOf(e, input))", dim));
+  assert.deepEqual(keys("parent"), ["entry:sdk-cli", "entry:sdk-ts", 'entry:<img src=x onerror=1>"&', "entry:", "entry:sdk-py", "entry:", "thread", "cli"]);
+  // Nothing is folded into a group of the page's own making.
+  assert.ok(!plain(p.run("DIMS.flatMap(([dim]) => state.all.filter((e) => !e.inferred).map((e) => keyOf(e, dim)))")).some((k) => /headless/i.test(k)));
+  // After the named surfaces: the labels in the order of their text, the missing one last, and use with no log after that.
+  const made = plain(p.run("groups('parent', state.all)"));
+  assert.deepEqual(made.slice(-7).map((g) => [g.key, g.label]), [["entry:<img src=x onerror=1>\"&", "<img src=x onerror=1>\"&"], ["entry:sdk-cli", "sdk-cli"], ["entry:sdk-py", "sdk-py"], ["entry:sdk-ts", "sdk-ts"],
+    ["entry:", "No entrypoint label"], ["~cloud", "Cloud, inferred"], ["~none", "Not logged"]]);
+  assert.deepEqual(made.slice(0, -7).map((g) => g.key), plain(p.run("SURFACES.map(([k]) => k)")));
+  assert.deepEqual(plain(p.run("sortKeys('parent', input)", ["~none", "entry:", "entry:sdk-ts", "cli", "~cloud", "entry:sdk-cli", "thread"])), ["thread", "cli", "entry:sdk-cli", "entry:sdk-ts", "entry:", "~cloud", "~none"]);
+  assert.deepEqual(plain(p.run("['entry:sdk-cli', 'entry:', 'thread', 'entry:x'].map(surfaceLabel)")), ["sdk-cli", "No entrypoint label", "Project threads", "x"]);
+  // The program and the routine slices use the same words.
+  assert.deepEqual(keys("app"), ["sdk-cli", "sdk-ts", '<img src=x onerror=1>"&', "No entrypoint label", "sdk-py", "No entrypoint label", "sdk-cli", "Terminal"]);
+  assert.deepEqual(keys("routine"), ["sdk-cli", "sdk-ts", '<img src=x onerror=1>"&', "No entrypoint label", "sdk-py", "No entrypoint label", "Not a routine", "Not a routine"]);
+  assert.deepEqual(plain(p.run("groups('routine', state.all).map((g) => g.key)")), ['<img src=x onerror=1>"&', "sdk-cli", "sdk-py", "sdk-ts", "Not a routine", "No entrypoint label", "~cloud", "~none"]);
+  assert.deepEqual(plain(p.run("groups('app', state.all).map((g) => g.key)")).slice(-3), ["No entrypoint label", "~cloud", "~none"]);
+  assert.deepEqual([...new Set(keys("sched"))], ["Script-run, unknown", "On demand"]);
+});
+
+test("an entrypoint label is drawn as text wherever it appears", async () => {
+  const p = await boot({ file: seal(labeled()) });
+  for (const order of [["parent", "app", "routine"], ["routine", "surface"], ["app", "parent"]]) {
+    p.run("setOrder(input); render()", order);
+    await settle();
+    click(p, { openall: "w" });
+    click(p, { openall: "z" });
+    assert.doesNotMatch(p.app(), /<img/, order.join());
+    assert.match(p.app(), /&lt;img src=x onerror=1&gt;&quot;&amp;/, order.join());
+    assert.match(p.app(), /No entrypoint label/, order.join());
+  }
+  p.run("setOrder(['parent', 'where']); render()");
+  assert.match(p.app(), /<button data-only="entry:sdk-cli" aria-pressed="false" class="">(?:<span[^>]*><\/span>)?sdk-cli<\/button>/);
+  assert.match(p.app(), /<button data-only="entry:" aria-pressed="false" class="">(?:<span[^>]*><\/span>)?No entrypoint label<\/button>/);
+  click(p, { only: 'entry:<img src=x onerror=1>"&' });
+  assert.deepEqual(plain(p.run("state.filters")), { parent: 'entry:<img src=x onerror=1>"&' });
+  assert.doesNotMatch(p.app(), /<img/);
+  // A card names the session by its label too.
+  assert.match(plain(p.run("card(merge(state.model.list.filter((e) => e.session && e.session.id === 'a'), 0, Infinity)[0])")), /<span class="meta">sdk-cli · opus-5-5/);
+  // A label that is not a short string is refused.
+  for (const bad of [5, ["sdk-cli"], "x".repeat(201)]) {
+    const b = labeled();
+    b.sessions[0].entry = bad;
+    assert.match((await boot({ file: seal(b) })).app(), /timeline\.json is malformed: sessions\[0\]/);
+  }
+});
+
+// ---------- tracing inferred use to a session ----------
+
+// The meter rose 5 points; the one logged row explains 2. A cloud session, read or not, is on the list too.
+const gapped = (gaps, over = {}) => {
+  const d = doc(over);
+  d.sessions.push({ id: "g", title: "Cloud work", surface: "cloud", kind: "Project thread", root: "cloud", repo: "gamma", prs: [], project: "Project G", scheduled: false },
+    { id: "r", title: "⚡ Digest", surface: "cloud", kind: "Routine", root: "cloud", prs: [], scheduled: true, routine: "Digest" });
+  d.gaps = gaps;
+  return d;
+};
+
+test("unexplained rise is put down to the one session the service counted more for, up to that difference", async () => {
+  const p = await boot({ file: seal(gapped([[T - 2 * H, T - H, 1, 2, 10, 20, 3000, 40]])) });
+  assert.deepEqual(sumBy(p, "parent"), { thread: 4, "~none": 1 });
+  assert.deepEqual(sumBy(p, "project"), { "No project": 2, "Project G": 2, "~none": 1 });
+  assert.deepEqual(sumBy(p, "repo"), { "sample-repo": 2, gamma: 2, "~none": 1 });
+  assert.deepEqual(sumBy(p, "where"), { WSL: 2, Cloud: 2, "~none": 1 });
+  // What the log would have said is not known, and reads so.
+  const traced = "state.all.filter((e) => e.traced)";
+  assert.deepEqual(plain(p.run(`[...new Set(${traced}.flatMap((e) => ['model', 'effort', 'skill', 'client', 'trigger', 'band', 'cost', 'conf', 'app', 'routine', 'sched'].map((d) => keyOf(e, d))))]`)),
+    ["Unknown", "None", "Not recorded", "low", "Cloud container", "Not a routine", "On demand"]);
+  // The meter's 5 points are all still there, and nothing logged was rescaled to make room.
+  assert.equal(+p.run("meterParts(state.model).reduce((t, e) => t + e.points, 0)").toFixed(9), 5);
+  const m = plain(p.run("({ scale: state.model.scale, estimated: state.model.estimated, traced: state.model.traced, inferred: state.model.inferred })"));
+  assert.deepEqual({ ...m, traced: +m.traced.toFixed(9), inferred: +m.inferred.toFixed(9) }, { scale: 1, estimated: 2, traced: 2, inferred: 1 });
+  assert.match(p.app(), /<span>Logged <b>≈2\.0%<\/b><\/span><span>Traced <b>≈2\.0%<\/b><\/span><span>Inferred <b>≈1\.00%<\/b><\/span>/);
+  // In the earliest five minutes first, never more in one than the meter rose there.
+  const at = plain(p.run(`${traced}.map((e) => [e.t, +e.points.toFixed(9)])`));
+  assert.equal(at.length, 8);
+  assert.ok(at.every(([t, points], i) => t === T - 2 * H + 300 * (i + 1) && points <= +(3 / 11).toFixed(9)));
+  // Its card says where the figure comes from, and claims no calls or tokens.
+  const card = plain(p.run(`card(merge(${traced}, 0, Infinity)[0])`));
+  assert.match(card, /Cloud work/);
+  assert.match(card, /Counted by the service for this session but not in its log; sized by the meter/);
+  assert.match(card, /low confidence/);
+  assert.doesNotMatch(card, /\d+ calls?\b| in · /);
+  // Under Routine, a traced routine session is its routine.
+  const q = await boot({ file: seal(gapped([[T - 2 * H, T - H, 2, 9]])) });
+  assert.deepEqual(sumBy(q, "routine"), { Digest: 3, "Not a routine": 2 });
+  assert.doesNotMatch(q.app(), /<span>Inferred <b>≈[1-9]/);
+});
+
+test("with two candidate sessions, or none near, the rise stays inferred", async () => {
+  // Two sessions with a difference in the same hour: never shared out between them.
+  const two = await boot({ file: seal(gapped([[T - 2 * H, T - H, 1, 2], [T - 2 * H, T - H, 2, 2]])) });
+  assert.deepEqual(sumBy(two, "parent"), { thread: 2, "~none": 3 });
+  assert.equal(two.run("state.split.traced.length"), 0);
+  assert.doesNotMatch(two.app(), /<span>Traced/);
+  // A difference that arose more than fifteen minutes from any unexplained five minutes.
+  const far = await boot({ file: seal(gapped([[T - 9 * H, T - 8 * H, 1, 2]])) });
+  assert.deepEqual(sumBy(far, "parent"), { thread: 2, "~none": 3 });
+  // Within fifteen minutes of the last of them is near enough for that one alone.
+  const near = await boot({ file: seal(gapped([[T - H + 600, T - H + 900, 1, 2]])) });
+  assert.deepEqual(plain(near.run("state.split.traced.map((e) => e.t)")), [T - H - 300]);
+  // One candidate in the first half hour, two in the second: only the first half is traced.
+  const mixedGaps = await boot({ file: seal(gapped([[T - 2 * H, T - H - 1800 - 900 - 300, 1, 9], [T - H - 900, T - H, 1, 9], [T - H - 900, T - H, 2, 9]])) });
+  assert.ok(mixedGaps.run("state.split.traced.length") > 0);
+  assert.ok(plain(mixedGaps.run("state.split.traced.map((e) => e.t)")).every((t) => t < T - H - 1800));
+  assert.ok(plain(mixedGaps.run("state.split.extra.map((e) => e.t)")).some((t) => t >= T - H - 1800));
+  assert.equal(+mixedGaps.run("meterParts(state.model).reduce((t, e) => t + e.points, 0)").toFixed(9), 5);
+  // No gaps at all, as in every document made before they were collected.
+  const none = gapped([]);
+  delete none.gaps;
+  assert.deepEqual(sumBy(await boot({ file: seal(none) }), "parent"), { thread: 2, "~none": 3 });
+});
+
+test("a log read later takes the rise back from the trace: logged use covers it first", async () => {
+  // The same week once the session's log is read: its rows explain the rise, and the difference is gone.
+  const d = gapped([]);
+  const late = row(T - 2 * H + 600, 3); late[1] = 1;
+  d.rows.push(late);
+  const p = await boot({ file: seal(d) });
+  assert.deepEqual(sumBy(p, "project"), { "No project": 2, "Project G": 3 });
+  assert.equal(p.run("state.split.traced.length"), 0);
+  // And while both are on record, logged use is matched before anything is traced.
+  d.gaps = [[T - 2 * H, T - H, 2, 9]];
+  const q = await boot({ file: seal(d) });
+  assert.equal(q.run("state.split.traced.length"), 0);
+});
+
+test("differences in daily files are joined with their sessions, and a malformed one is refused", async () => {
+  const one = gapped([[T - 2 * H, T - H, 1, 2]]), two = doc({ meter: [], rows: [] });
+  // The second day's table has the same session at another place.
+  two.sessions = [{ ...one.sessions[1] }];
+  two.gaps = [[T - H, T - H + 300, 0, 0.5]];
+  for (const d of [one, two]) for (const s of d.sessions) s.key = "key-" + s.id;
+  const p = await boot({ file: seal(one, KEY, [one, two]) });
+  assert.deepEqual(plain(p.run("state.doc.gaps.map((g) => [state.doc.sessions[g[2]].id, g[3]])")), [["g", 2], ["g", 0.5]]);
+  // Two differences of the one session count as one candidate where they meet, each used up to its own limit.
+  assert.deepEqual(sumBy(p, "project"), { "No project": 2, "Project G": 2.5, "~none": 0.5 });
+  for (const bad of [[[T, T, 9, 1]], [[T, T - 1, 1, 1]], [[T, T, 1, -1]], [[T, T, 1, "1"]], [["x", T, 1, 1]], [[T, T, 1.5, 1]], "none", [5]]) {
+    assert.match((await boot({ file: seal(gapped(bad)) })).app(), /timeline\.json is malformed: gaps/, JSON.stringify(bad));
+  }
+});
+
+// ---------- the notice when processing is behind ----------
+
+test("a notice leads the page while session logs are unread, and nothing is said once they are read", async () => {
+  const files = (over) => { const d = doc(over), f = seal(d); return f; };
+  const withIndex = (over) => {
+    const d = doc(over);
+    const f = seal(d);
+    f["timeline.json"] = sealOne({ schema: 1, index: true, generated_at: d.generated_at, complete: d.complete, roots: d.roots, days: ["timeline-2026-10-01.json"], pending_cloud: over.pending_cloud, pending_files: over.pending_files }, KEY);
+    return f;
+  };
+  const both = await boot({ file: withIndex({ complete: false, pending_cloud: 12, pending_files: 3 }) });
+  assert.match(both.app(), /^<p class="warn behind" role="status">▲ Still processing: 15 session logs not read yet \(12 in the cloud, 3 on this machine\)\. Numbers such as “Cloud, inferred” may shift until they are\.<\/p><div class="slicer">/);
+  const cloud = await boot({ file: withIndex({ complete: false, pending_cloud: 1 }) });
+  assert.match(cloud.app(), /^<p class="warn behind" role="status">▲ Still processing: 1 session log not read yet \(1 in the cloud\)\. /);
+  const local = await boot({ file: withIndex({ complete: false, pending_cloud: 0, pending_files: 2 }) });
+  assert.match(local.app(), /^<p class="warn behind" role="status">▲ Still processing: 2 session logs not read yet \(2 on this machine\)\. /);
+  // Caught up: the page opens with its controls, and the words are nowhere on it.
+  for (const over of [{ complete: true, pending_cloud: 0, pending_files: 0 }, { complete: true }]) {
+    const done = await boot({ file: withIndex(over) });
+    assert.match(done.app(), /^<div class="slicer">/);
+    assert.doesNotMatch(done.app(), /Still processing|not read yet|class="warn behind"/);
+  }
+  assert.doesNotMatch((await boot({ file: files({ complete: true }) })).app(), /Still processing/);
+  // A count that is not a number is refused.
+  assert.match((await boot({ file: withIndex({ complete: false, pending_cloud: 1, pending_files: "3" }) })).app(), /timeline\.json is malformed: pending_files/);
 });

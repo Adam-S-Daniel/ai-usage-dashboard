@@ -785,3 +785,306 @@ Describe 'Invoke-AiUsageTimeline' {
         $sent.Count | Should -Be 0
     }
 }
+
+Describe 'Entrypoint labels' {
+    It 'names a session that is no known surface by its own entrypoint label, and says when there is none' {
+        Get-SessionSurface @{ root = 'wsl'; thread = $false; entrypoint = 'sdk-cli' } | Should -Be 'entrypoint'
+        Get-SessionSurface @{ root = 'wsl'; thread = $false; entrypoint = 'sdk-ts' } | Should -Be 'entrypoint'
+        Get-SessionSurface @{ root = 'wsl'; thread = $false; entrypoint = 'something-new' } | Should -Be 'entrypoint'
+        Get-SessionSurface @{ root = 'wsl'; thread = $false; entrypoint = $null } | Should -Be 'entrypoint'
+        Get-SessionSurface @{ root = 'wsl'; thread = $false; entrypoint = 'cli' } | Should -Be 'cli'
+        Get-SessionSurface @{ root = 'windows'; thread = $false; entrypoint = 'claude-desktop' } | Should -Be 'desktop'
+        Get-SessionSurface @{ root = 'wsl'; thread = $true; entrypoint = 'sdk-cli' } | Should -Be 'thread'
+    }
+    It 'publishes the label as the log wrote it, one line of 80 characters at most' {
+        $dir = New-Dir
+        $long = 'sdk-' + ('x' * 200)
+        Write-Lines (Join-Path $dir 'a.jsonl') (New-Call -Session 's-sdk' -Request 'a' -Entrypoint 'sdk-cli')
+        Write-Lines (Join-Path $dir 'b.jsonl') (New-Call -Session 's-none' -Request 'b' -Entrypoint $null)
+        Write-Lines (Join-Path $dir 'c.jsonl') (New-Call -Session 's-long' -Request 'c' -Entrypoint $long)
+        Write-Lines (Join-Path $dir 'd.jsonl') (New-Call -Session 's-odd' -Request 'd' -Entrypoint '<b>new</b>')
+        $st = New-TimelineState
+        foreach ($name in 'a', 'b', 'c', 'd') { Update-FromTranscript -State $st -Path (Join-Path $dir "$name.jsonl") -Root 'wsl' }
+        $doc = ConvertTo-TimelineDocument -State $st -Weights (Get-TimelineWeights) -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now $script:Now
+        $by = @{}; foreach ($s in $doc.sessions) { $by[$s.id] = $s }
+        $by['s-sdk'].surface | Should -Be 'entrypoint'
+        $by['s-sdk'].entry | Should -Be 'sdk-cli'
+        $by['s-none'].surface | Should -Be 'entrypoint'
+        [string]$by['s-none'].entry | Should -Be ''
+        $by['s-long'].entry | Should -Be $long.Substring(0, 80)
+        # Not rewritten here: the page escapes it where it is drawn.
+        $by['s-odd'].entry | Should -Be '<b>new</b>'
+    }
+}
+
+Describe 'Use the service counted beyond a log' {
+    BeforeAll {
+        # One listed session: started $Start, last active $At, with the service's own token totals.
+        function New-Listed {
+            param([string]$Id = 'cse_g1', [string]$Start = '2026-10-04T09:00:00Z', [string]$At = '2026-10-04T11:00:00Z', $Usage = @(100, 200, 3000, 40), [string]$Kind = 'anthropic_cloud', [string]$Model = 'claude-opus-5-5')
+            $item = @{ id = $Id; created_at = $Start; last_event_at = $At; title = "Title of $Id"; environment_kind = $Kind; tags = @('hearth-thread')
+                config = @{ origin = 'claude-in-hearth'; outcomes = @(@{ git_info = @{ repo = 'example/sample-repo' } }) }; external_metadata = @{ last_served_model = $Model } }
+            if ($null -ne $Usage) { $item.external_metadata.usage = @{ input_tokens = $Usage[0]; cache_write_tokens = $Usage[1]; cache_read_tokens = $Usage[2]; output_tokens = $Usage[3]; cost_usd = 1.5 } }
+            @{ id = $Id; at = (ConvertTo-Epoch $At); item = $item; routine = $false }
+        }
+        # Rows that add up to input, cache write (both kinds together), cache read, output for one session.
+        function Add-Logged($State, [string]$Id, [long[]]$Tokens, [string]$Effort = 'high') {
+            $State.rows["$((ConvertTo-Epoch '2026-10-04T10:00:00Z'))|$Id||claude-opus-5-5|$Effort|0"] = @{ n = 1; k = @($Tokens[0], $Tokens[1], 0, $Tokens[2], $Tokens[3]); tools = @{}; skills = @() }
+        }
+        function Update-Gaps($State, $Listed, [string[]]$Here = @()) {
+            $set = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            foreach ($id in $Here) { $null = $set.Add($id) }
+            Update-ServiceGaps -State $State -Listed @($Listed) -Here $set -Now $script:Now.ToUnixTimeSeconds()
+        }
+        function Get-Segments($State, [string]$Id = 'cse_g1') { , @($State.gaps[$Id].segs | ForEach-Object { , $_ }) }
+        $script:Start = ConvertTo-Epoch '2026-10-04T09:00:00Z'
+        $script:End = ConvertTo-Epoch '2026-10-04T11:00:00Z'
+    }
+    It 'reads the four totals, and nothing from a count that is not a whole number' {
+        (Get-ServiceUsage (New-Listed).item) -join ',' | Should -Be '100,200,3000,40'
+        Get-ServiceUsage (New-Listed -Usage $null).item | Should -Be $null
+        foreach ($bad in -1, 'many', 1.5, $null) { Get-ServiceUsage (New-Listed -Usage @(100, $bad, 3000, 40)).item | Should -Be $null }
+    }
+    It 'keeps nothing when the log adds up to what the service counted' {
+        $st = New-TimelineState
+        Add-Logged $st 'cse_g1' 100, 200, 3000, 40
+        Update-Gaps $st (New-Listed)
+        (Get-Segments $st).Count | Should -Be 0
+    }
+    It 'keeps the difference with the span it arose in, once, and takes it back when the log catches up' {
+        $st = New-TimelineState
+        Add-Logged $st 'cse_g1' 60, 200, 1000, 40
+        Update-Gaps $st (New-Listed)
+        $segs = Get-Segments $st
+        $segs.Count | Should -Be 1
+        ($segs[0] -join ',') | Should -Be "$script:Start,$script:End,40,0,2000,0"
+        $st.gaps['cse_g1'].model | Should -Be 'claude-opus-5-5'
+        # Looked at again with nothing new: the same segment, not a second one.
+        Update-Gaps $st (New-Listed)
+        (Get-Segments $st).Count | Should -Be 1
+        # It survives the state file.
+        $path = Join-Path (New-Dir) 'state.json'
+        Save-TimelineState $st $path
+        $st = Read-TimelineState $path
+        Update-Gaps $st (New-Listed)
+        ((Get-Segments $st)[0] -join ',') | Should -Be "$script:Start,$script:End,40,0,2000,0"
+        # More use, of which the log shows part: only the growth is added, in the span since the last look.
+        $later = New-Listed -At '2026-10-04T11:30:00Z' -Usage @(100, 200, 3500, 90)
+        Update-Gaps $st $later
+        $segs = Get-Segments $st
+        ($segs[1] -join ',') | Should -Be "$script:End,$($script:End + 1800),0,0,500,50"
+        # A log read later covers all of the cache reads and the output: the newest segment is taken back first.
+        Add-Logged $st 'cse_g1' 60, 200, 3500, 90
+        Update-Gaps $st $later
+        $segs = Get-Segments $st
+        $segs.Count | Should -Be 1
+        ($segs[0] -join ',') | Should -Be "$script:Start,$script:End,40,0,0,0"
+        Add-Logged $st 'cse_g1' 100, 200, 3500, 90
+        Update-Gaps $st $later
+        (Get-Segments $st).Count | Should -Be 0
+    }
+    It 'never places a difference whose time is not known to within six hours, and still counts growth after it' {
+        $st = New-TimelineState
+        Add-Logged $st 'cse_g1' 60, 200, 1000, 40
+        Update-Gaps $st (New-Listed -Start '2026-10-03T09:00:00Z')
+        (Get-Segments $st).Count | Should -Be 0
+        ($st.gaps['cse_g1'].base -join ',') | Should -Be '40,0,2000,0'
+        Update-Gaps $st (New-Listed -Start '2026-10-03T09:00:00Z' -At '2026-10-04T11:05:00Z' -Usage @(100, 200, 3000, 45))
+        $segs = Get-Segments $st
+        $segs.Count | Should -Be 1
+        ($segs[0] -join ',') | Should -Be "$script:End,$($script:End + 300),0,0,0,5"
+        # Exactly six hours is still placed.
+        $edge = New-TimelineState
+        Update-Gaps $edge (New-Listed -Start '2026-10-04T05:00:00Z')
+        (Get-Segments $edge).Count | Should -Be 1
+    }
+    It 'counts a session whose log is unread or unreadable, and gives it a record to be named by' {
+        $st = New-TimelineState
+        Update-Gaps $st (New-Listed)
+        ((Get-Segments $st)[0] -join ',') | Should -Be "$script:Start,$script:End,100,200,3000,40"
+        $s = $st.sessions['cse_g1']
+        $s.root | Should -Be 'cloud'
+        $s.kind | Should -Be 'Project thread'
+        $s.title | Should -Be 'Title of cse_g1'
+        $s.repo | Should -Be 'sample-repo'
+        Get-SessionSurface $s | Should -Be 'cloud'
+    }
+    It 'leaves out a session whose numbers cannot be trusted to add up' {
+        # Runs on this machine, by its id or by its kind: read from the transcript here.
+        $st = New-TimelineState
+        Update-Gaps $st (New-Listed) -Here 'cse_g1'
+        $st.gaps.Count | Should -Be 0
+        Update-Gaps $st (New-Listed -Kind 'bridge')
+        $st.gaps.Count | Should -Be 0
+        # No totals on the list.
+        Update-Gaps $st (New-Listed -Usage $null)
+        $st.gaps.Count | Should -Be 0
+        # Started before the rows on record do (rows are kept 35 days).
+        Update-Gaps $st (New-Listed -Start '2026-08-30T09:00:00Z' -At '2026-08-30T10:00:00Z')
+        $st.gaps.Count | Should -Be 0
+        # One of its requests was first counted from another log.
+        $st.cloud['cse_g1'] = @{ id = '7'; at = 0; shared = $true }
+        Update-Gaps $st (New-Listed)
+        $st.gaps.Count | Should -Be 0
+        # Advisor calls ride beside the request's own usage.
+        $st = New-TimelineState
+        Add-Logged $st 'cse_g1' 60, 200, 1000, 40
+        Add-Logged $st 'cse_g1' 1, 1, 1, 1 'advisor'
+        Update-Gaps $st (New-Listed)
+        $st.gaps.Count | Should -Be 0
+        # While rows are being rebuilt nothing adds up yet.
+        $st = New-TimelineState
+        $st['rows_prev'] = @{ x = 1 }
+        Update-Gaps $st (New-Listed)
+        $st.Contains('gaps') | Should -Be $false
+    }
+    It 'marks a log that repeats a request another log had first' {
+        $dir = New-Dir; $file = Join-Path $dir 'session-aaaa.jsonl'
+        Write-Lines $file (New-Call -Request 'req_same')
+        $st = New-TimelineState
+        Update-FromTranscript -State $st -Path $file -Root 'windows'
+        $fetch = {
+            param($Path)
+            if ($Path -like 'v1/code/sessions[?]*') { return @{ status = 200; body = @{ data = @(@{ id = 'cse_copy'; created_at = '2026-10-04T09:00:00Z'; last_event_at = '2026-10-04T11:00:00Z'
+                                external_metadata = @{ usage = @{ input_tokens = 10; cache_write_tokens = 50; cache_read_tokens = 1000; output_tokens = 100 } } }) } } }
+            if ($Path -like '*subagents=true*') { return @{ status = 200; body = @{ data = @() } } }
+            @{ status = 200; body = @{ data = @(@{ created_at = '2026-10-04T10:00:00Z'; payload = @{ type = 'assistant'; requestId = 'req_same'; message = @{ model = 'claude-opus-5-5'; usage = @{ output_tokens = 100 } } } }) } }
+        }
+        $null = Update-TimelineCloud -State $st -Fetch $fetch -Now $script:Now -Days 7
+        $st.cloud['cse_copy'].shared | Should -Be $true
+        $st.gaps.Contains('cse_copy') | Should -Be $false
+    }
+    It 'publishes each segment with its session and the most it can come to, filed under the day it began' {
+        $st = New-TimelineState
+        Add-Logged $st 'cse_g1' 60, 200, 1000, 40
+        Update-Gaps $st (New-Listed), (New-Listed -Id 'cse_g2' -Start '2026-10-03T22:00:00Z' -At '2026-10-04T01:00:00Z' -Usage @(0, 0, 1000000, 0)), (New-Listed -Id 'cse_g3' -Model 'model-without-weights')
+        $weights = Get-TimelineWeights
+        $doc = ConvertTo-TimelineDocument -State $st -Weights $weights -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now $script:Now
+        # No weight for the third session's model: no limit can be given, so it is not published.
+        $doc.gaps.Count | Should -Be 2
+        $first = $doc.gaps | Where-Object { $doc.sessions[$_[2]].id -eq 'cse_g1' }
+        ($first[0, 1] -join ',') | Should -Be "$script:Start,$script:End"
+        $want = (Get-CallPoints -Weights $weights -Model 'claude-opus-5-5' -Tokens ([long[]]@(40, 0, 0, 2000, 0))).points
+        $first[3] | Should -Be $want
+        ($first[4..7] -join ',') | Should -Be '40,0,2000,0'
+        $second = $doc.gaps | Where-Object { $doc.sessions[$_[2]].id -eq 'cse_g2' }
+        $second[3] | Should -Be ($weights.models['claude-opus-5-5'].cache_read.point)
+        $doc.sessions[$second[2]].kind | Should -Be 'Project thread'
+        $parts = Split-TimelineDocument $doc
+        (@($parts.Keys) -join ',') | Should -Be 'timeline-2026-10-03.json,timeline-2026-10-04.json'
+        $day = $parts['timeline-2026-10-03.json']
+        $day.gaps.Count | Should -Be 1
+        $day.sessions[$day.gaps[0][2]].id | Should -Be 'cse_g2'
+        $day = $parts['timeline-2026-10-04.json']
+        $day.gaps.Count | Should -Be 1
+        $day.sessions[$day.gaps[0][2]].id | Should -Be 'cse_g1'
+        # A document made before gaps were collected still splits.
+        $doc.Remove('gaps')
+        (@((Split-TimelineDocument $doc).Keys) -join ',') | Should -Be 'timeline-2026-10-04.json'
+    }
+    It 'keeps a session only a segment names when old rows leave, and drops it with its segments by age' {
+        $st = New-TimelineState
+        $st.rows["$((ConvertTo-Epoch '2026-08-01T10:00:00Z'))|old||claude-opus-5-5|high|0"] = @{ n = 1; k = @(1, 1, 1, 1, 1); tools = @{}; skills = @() }
+        $st.sessions['old'] = @{ title = 'Old'; prs = @() }
+        Update-Gaps $st (New-Listed)
+        Remove-OldTimelineData $st $script:Now
+        $st.sessions.Contains('old') | Should -Be $false
+        $st.sessions.Contains('cse_g1') | Should -Be $true
+        Remove-OldTimelineData $st $script:Now.AddDays(40)
+        $st.gaps.Count | Should -Be 0
+    }
+    It 'updates the differences on a run that ends early too' {
+        $fetch = {
+            param($Path)
+            if ($Path -like 'v1/code/sessions[?]*') { return @{ status = 200; body = @{ data = @(@{ id = 'cse_g1'; created_at = '2026-10-04T09:00:00Z'; last_event_at = '2026-10-04T11:00:00Z'
+                                external_metadata = @{ last_served_model = 'claude-opus-5-5'; usage = @{ input_tokens = 1; cache_write_tokens = 2; cache_read_tokens = 3; output_tokens = 4 } } }) } } }
+            @{ status = 200; body = @{ data = @() } }
+        }
+        $st = New-TimelineState
+        Update-TimelineCloud -State $st -Fetch $fetch -Now $script:Now -Days 7 -BudgetSeconds 0 | Should -Be $false
+        $st.cloud_pending | Should -Be 1
+        ($st.gaps['cse_g1'].segs[0][2..5] -join ',') | Should -Be '1,2,3,4'
+    }
+}
+
+Describe 'Keeping up' {
+    BeforeAll {
+        # Twenty sessions, each with one call in its main stream and none in its subagents'.
+        function New-ManyFetch($Asked, [int]$Count = 20) {
+            $list = @(1..$Count | ForEach-Object { @{ id = "cse_m$_"; last_event_at = '2026-10-04T11:00:00Z' } })
+            {
+                param($Path)
+                $Asked.Add($Path)
+                if ($Path -like 'v1/code/sessions[?]*') { return @{ status = 200; body = @{ data = $list } } }
+                if ($Path -like '*subagents=true*') { return @{ status = 200; body = @{ data = @() } } }
+                $id = ($Path -split '/')[3]
+                @{ status = 200; body = @{ data = @(@{ created_at = '2026-10-04T10:00:00Z'; payload = @{ type = 'assistant'; requestId = "req_$id"; message = @{ model = 'claude-opus-5-5'; usage = @{ output_tokens = 7 } } } }) } }
+            }.GetNewClosure()
+        }
+    }
+    It 'asks for several sessions'' first pages at once and reads the same as one at a time' {
+        $one = [Collections.Generic.List[string]]::new(); $plain = New-TimelineState
+        Update-TimelineCloud -State $plain -Fetch (New-ManyFetch $one) -Now $script:Now -Days 7 | Should -Be $true
+        $asked = [Collections.Generic.List[string]]::new(); $batches = [Collections.Generic.List[int]]::new()
+        $fetch = New-ManyFetch $asked
+        $many = { param([string[]]$Paths) $batches.Add($Paths.Count); foreach ($p in $Paths) { & $fetch $p } }.GetNewClosure()
+        $st = New-TimelineState
+        Update-TimelineCloud -State $st -Fetch $fetch -FetchMany $many -Now $script:Now -Days 7 -Batch 8 | Should -Be $true
+        # Twenty sessions, two streams each, eight sessions at a time.
+        ($batches -join ',') | Should -Be '16,16,8'
+        # Every page was asked for once, and none of them one by one.
+        @($asked | Where-Object { $_ -like '*teleport-events*' }).Count | Should -Be 40
+        @($asked | Where-Object { $_ -like '*teleport-events*' } | Group-Object | Where-Object Count -GT 1).Count | Should -Be 0
+        $st.rows.Count | Should -Be 20
+        (@($st.rows.Keys | Sort-Object) -join ' ') | Should -Be (@($plain.rows.Keys | Sort-Object) -join ' ')
+        $st.cloud_pending | Should -Be 0
+    }
+    It 'leaves a session whose request failed for a later run, and says how many are unread' {
+        $asked = [Collections.Generic.List[string]]::new()
+        $fetch = New-ManyFetch $asked 3
+        $many = { param([string[]]$Paths) foreach ($p in $Paths) { if ($p -like '*cse_m2/*') { @{ status = 0; body = $null } } else { & $fetch $p } } }.GetNewClosure()
+        $st = New-TimelineState
+        Update-TimelineCloud -State $st -Fetch $fetch -FetchMany $many -Now $script:Now -Days 7 | Should -Be $false
+        $st.cloud_pending | Should -Be 1
+        $st.cloud['cse_m2'].at | Should -Be 0
+        $st.rows.Count | Should -Be 2
+        # The next run reads it.
+        Update-TimelineCloud -State $st -Fetch $fetch -FetchMany ({ param([string[]]$Paths) foreach ($p in $Paths) { & $fetch $p } }.GetNewClosure()) -Now $script:Now -Days 7 | Should -Be $true
+        $st.rows.Count | Should -Be 3
+        $st.cloud_pending | Should -Be 0
+    }
+    It 'falls back to one request at a time when the answers do not match the questions' {
+        $asked = [Collections.Generic.List[string]]::new()
+        $st = New-TimelineState
+        Update-TimelineCloud -State $st -Fetch (New-ManyFetch $asked 3) -FetchMany { param([string[]]$Paths) $null = $Paths; @{ status = 200; body = @{ data = @() } } } -Now $script:Now -Days 7 | Should -Be $true
+        $st.rows.Count | Should -Be 3
+    }
+    It 'counts the transcripts still unread when the time runs out, and none when all are read' {
+        $dir = New-Dir; Write-Lines (Join-Path $dir 'a.jsonl') (New-Call); Write-Lines (Join-Path $dir 'b.jsonl') (New-Call -Request 'req_2')
+        $roots = @(@{ name = 'windows'; path = $dir; ok = $true })
+        $st = New-TimelineState
+        Update-TimelineTranscripts -State $st -Roots $roots -Now $script:Now -Days 7 -BudgetSeconds 0 | Should -Be $false
+        $st.files_pending | Should -Be 2
+        Update-TimelineTranscripts -State $st -Roots $roots -Now $script:Now -Days 7 | Should -Be $true
+        $st.files_pending | Should -Be 0
+        $doc = ConvertTo-TimelineDocument -State $st -Weights (Get-TimelineWeights) -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now $script:Now
+        $doc.pending_files | Should -Be 0
+        $doc.pending_cloud | Should -Be 0
+    }
+    It 'puts both counts in the index, and sends the index again when they change' {
+        $st = New-TimelineState
+        $sent = [Collections.Generic.List[object]]::new()
+        $publish = { param($Id, $Files) $sent.Add($Files) }.GetNewClosure()
+        $doc = [ordered]@{ generated_at = '2026-10-04T12:00:00Z'; from = 0; complete = $false; roots = @(); pending_cloud = 3; pending_files = 2; rows = @(); meter = @(); cloud = @(); routines = @(); gaps = @(); sessions = @(); agents = @(); models = @(); efforts = @() }
+        Send-Timeline -State $st -Doc $doc -Key ('A' * 43) -GistId 'abc' -Publish $publish | Should -Be $true
+        $st.last_publish = '2026-10-04T12:00:00Z'
+        # Nothing changed within the hour: not sent.
+        $doc.generated_at = '2026-10-04T12:05:00Z'
+        Send-Timeline -State $st -Doc $doc -Key ('A' * 43) -GistId 'abc' -Publish $publish | Should -Be $false
+        # One fewer unread: sent, though no day changed.
+        $doc.pending_cloud = 2
+        Send-Timeline -State $st -Doc $doc -Key ('A' * 43) -GistId 'abc' -Publish $publish | Should -Be $true
+        $sent.Count | Should -Be 2
+        (@($sent[1].Keys) -join ',') | Should -Be 'timeline.json'
+    }
+}
