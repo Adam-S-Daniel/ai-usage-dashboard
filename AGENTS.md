@@ -85,3 +85,15 @@ The `routine` on a session of the timeline is worked out in `Get-RoutineNames` (
 ### The installed checkout is live
 
 `Install.ps1` registers the scheduled task against `collector/Collect.ps1` in the checkout it ran from, every 5 minutes. Switching that checkout's branch, or editing files in it, changes what runs and publishes. Develop in another clone.
+
+### Labels come from the data, never from a catch-all
+
+A session no named surface covers is shown under its transcript's own `entrypoint` value, word for word (`Format-Entrypoint` in `collector/Timeline.psm1` keeps it to one line; `surfaceOf`, `appOf` and `routineOf` in `week.html` show it), and one with no value is "No entrypoint label". Do not bring back a lumped name such as "headless" or "other". These groups sort after the named ones (`last: [ENTRY]` in `ORDERS`), and the text is escaped where it meets HTML. Measured 2026-12-03 over 21 days: local transcripts carry `claude-desktop`, `sdk-cli`, `cli` and `local-agent`; cloud session logs carry no entrypoint at all, so cloud sessions are named by what the session list says about them.
+
+### What may move out of "Cloud, inferred"
+
+A rise of the meter beyond the logs is put down to a session only by the rule in `trace()` (`week.html`), fed by `Update-ServiceGaps` (`collector/Timeline.psm1`): the session list gives each cloud session the service's own token totals; where those exceed what the session's log adds up to, the difference is kept with the time span it arose in (at most six hours, else it is never placed); a rise goes to a session only when that session is the single one with such a difference within 15 minutes of it, and only up to what the missing tokens can come to at the weights. Several candidates, or none, leave the rise inferred. Never split a rise by share, proportion or likelihood. The page works this out from the document on every load, so late-read logs and old weeks are attributed again without a migration. Measured 2026-12-03: 1,119 of 1,277 sessions' logs matched the service exactly and 152 fell short; the rule placed about a third of the current week's inferred rise and almost none of earlier weeks', whose differences predate the collection of spans. The rest is not unread backlog: it is use with no log anywhere, or error in the weights.
+
+### Keeping up, and saying so when not
+
+One collector run must finish inside the scheduled task's 3-minute limit, and the task never overlaps itself (`MultipleInstances IgnoreNew`). Cloud logs are fetched 16 at a time (`Get-ClaudeSessionFetchMany`, read-only GETs) within what is left of the run's time; local transcripts within `budgetSeconds`. The document carries `pending_cloud` and `pending_files`, and `week.html` shows a notice above everything while either is above zero or `complete` is false, and nothing when caught up. Any new reader of logs must count what it left unread into one of those. Nothing here may call a model or spend allowance.
