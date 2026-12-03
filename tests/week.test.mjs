@@ -40,6 +40,12 @@ function fakeHistory(listeners) {
 async function boot({ hash = "#" + A + "." + KEY, saved = {}, file, status = 200, truncated } = {}) {
   const els = {}, fetched = [], warned = [], store = new Map(Object.entries(saved)), listeners = {};
   const el = () => ({ textContent: "", innerHTML: "", disabled: false, style: {}, clientWidth: 900, addEventListener(t, f) { this["on" + t] = f; } });
+  // The first draw is the first time the page puts anything in #app. Reading and decrypting finish off the event loop,
+  // so no count of turns covers them: wait for the draw itself. A page that never draws leaves the promise pending,
+  // which node:test reports as a failure.
+  let drew, appHtml = "";
+  const firstDraw = new Promise((r) => (drew = r));
+  els["#app"] = Object.defineProperty(el(), "innerHTML", { get: () => appHtml, set(v) { appHtml = v; if (v) drew(); } });
   const ctx = {
     document: { querySelector: (s) => (els[s] ||= el()), querySelectorAll: () => [], addEventListener(t, f) { listeners[t] = f; }, hidden: false },
     addEventListener(t, f) { listeners["win:" + t] = f; }, history: fakeHistory(listeners), setInterval() {}, setTimeout, clearTimeout, console: { ...console, warn: (...a) => warned.push(a) }, Date: FakeDate, Intl, atob, TextDecoder, Response, DecompressionStream,
@@ -55,7 +61,7 @@ async function boot({ hash = "#" + A + "." + KEY, saved = {}, file, status = 200
   vm.createContext(ctx);
   vm.runInContext(script, ctx);
   const text = () => els["#app"]?.innerHTML ?? "";
-  for (let i = 0; i < 20000 && !text(); i++) await new Promise((r) => setImmediate(r));
+  await firstDraw;
   // Test data goes into the page as a value, never as source text.
   const run = (code, input) => { ctx.input = input; return vm.runInContext(code, ctx); };
   return { ctx, els, fetched, warned, store, listeners, app: text, run };

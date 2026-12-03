@@ -38,7 +38,10 @@ async function boot({ hash = "", saved = {}, gists = {}, failOn = null, wait = t
   const el = () => ({ textContent: "", innerHTML: "", disabled: false, handlers: {}, addEventListener(t, f) { this.handlers[t] = f; } });
   const app = el();
   let html_ = "";
-  Object.defineProperty(app, "innerHTML", { get: () => html_, set(v) { if (failOn && String(v).includes(failOn)) throw new Error("boom"); html_ = v; } });
+  // The first draw is the first time the page puts anything in #app.
+  let drew;
+  const firstDraw = new Promise((r) => (drew = r));
+  Object.defineProperty(app, "innerHTML", { get: () => html_, set(v) { if (failOn && String(v).includes(failOn)) throw new Error("boom"); html_ = v; if (v) drew(); } });
   els["#app"] = app;
   const listeners = {};
   const ctx = {
@@ -63,7 +66,9 @@ async function boot({ hash = "", saved = {}, gists = {}, failOn = null, wait = t
   const settle = async (wait = true) => {
     for (let i = 0; i < 20 || (wait && els["#refresh"]?.disabled && i < 50000); i++) await new Promise((r) => setImmediate(r));
   };
-  await settle(wait);
+  // Fetching and WebCrypto resolve off the event loop, so no count of turns covers the first load: wait for its draw.
+  // The page's own code after the draw runs in the same turn. wait = false for a load a test holds pending.
+  if (wait) await firstDraw;
   return { ctx, els, fetched, store, app: () => els["#app"].innerHTML, settle, hash: async (h, w = true) => { ctx.location.hash = h; const r = ctx.listeners.hashchange(); if (w) await r; await settle(w); } };
 }
 
