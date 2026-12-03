@@ -677,10 +677,17 @@ Describe 'Meter history' {
             git init -q --bare $remote
             git -C $seed init -q -b data; git -C $seed config user.email 'test@example.com'; git -C $seed config user.name test
             New-Item -ItemType Directory -Path (Join-Path $seed 'spend') | Out-Null
-            Set-Content -LiteralPath (Join-Path $seed 'spend/meter.csv') -Value 'ts_utc,meter_name,percent,resets_at' -Encoding utf8NoBOM
-            git -C $seed add -A; git -C $seed commit -q -m seed; git -C $seed push -q $remote data
-            git clone -q -b data $remote $clone 2>$null
+            # The seed is LF whatever this machine's git settings say. The clone converts to CRLF on checkout, as a Git for
+            # Windows install does by default, and its file is made older than the index so git takes it as unchanged:
+            # otherwise whether `reset --hard` rewrites it depends on how fast the test ran.
+            [IO.File]::WriteAllText((Join-Path $seed 'spend/meter.csv'), "ts_utc,meter_name,percent,resets_at`n")
+            git -C $seed -c core.autocrlf=false add -A; git -C $seed commit -q -m seed; git -C $seed push -q $remote data
+            git clone -q -c core.autocrlf=true -b data $remote $clone 2>$null
             git -C $clone config user.email 'test@example.com'; git -C $clone config user.name test
+            $held = Join-Path $clone 'spend/meter.csv'
+            [IO.File]::ReadAllText($held) | Should -Be "ts_utc,meter_name,percent,resets_at`r`n"
+            (Get-Item -LiteralPath $held).LastWriteTimeUtc = [datetime]::new(2020, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+            git -C $clone update-index -q --refresh
             $settings = [pscustomobject]@{ meterHistory = [pscustomobject]@{ clone = $clone; branch = 'data'; path = 'spend/meter.csv'; pushEveryMinutes = 60 } }
             $now = [datetimeoffset]'2026-11-15T12:01:00Z'
             Invoke-MeterHistory -ConfigDir $config -Config $settings -ClaudeSource $script:Source -Now $now -Wait {}
@@ -707,7 +714,11 @@ Describe 'Meter history' {
             Set-Content -LiteralPath (Join-Path $config 'meter-state.json') -Value '{"last_'
             Invoke-MeterHistory -ConfigDir $config -Config $settings -ClaudeSource $next -Now $now.AddMinutes(200) -Wait {}
             @((git -C $remote show 'data:spend/meter.csv') | Where-Object { $_ }).Count | Should -Be 7
-            (git -C $remote show 'data:spend/meter.csv' | Out-String) -match "`r" | Should -Be $false
+            # The pushed bytes, not `git show` output: PowerShell splits that into lines and rejoins them with the
+            # platform's newline, which on Windows is CRLF.
+            $check = Join-Path $root 'check'
+            git clone -q -c core.autocrlf=false -b data $remote $check 2>$null
+            [IO.File]::ReadAllText((Join-Path $check 'spend/meter.csv')).Contains("`r") | Should -Be $false
         }
         finally { Remove-Item -Recurse -Force -LiteralPath $root -ErrorAction SilentlyContinue }
     }

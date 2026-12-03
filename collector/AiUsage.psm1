@@ -736,6 +736,9 @@ function Push-MeterRows {
     for ($n = 1; $n -le $Tries; $n++) {
         try {
             Invoke-Git $Clone fetch -q origin $Branch | Out-Null
+            # A checkout made under core.autocrlf=true holds CRLF, and git leaves a file it takes for unchanged as it is.
+            # Remove it, so the reset writes the committed bytes and the commit below cannot rewrite every line ending.
+            Remove-Item -LiteralPath (Join-Path $Clone $Path) -Force -ErrorAction SilentlyContinue
             Invoke-Git $Clone reset -q --hard | Out-Null
             Invoke-Git $Clone clean -fdq | Out-Null
             Invoke-Git $Clone checkout -q -B $Branch "origin/$Branch" | Out-Null
