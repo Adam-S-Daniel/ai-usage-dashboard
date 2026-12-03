@@ -1519,14 +1519,16 @@ test("a hostile routine name is escaped wherever it is drawn, and a name that is
   await settle();
   click(p, { openall: "w" });
   click(p, { openall: "z" });
-  assert.doesNotMatch(p.app(), /<img|<script|onerror=1>'/);
+  assert.doesNotMatch(p.app(), /<img|onerror=1>'/);
+  assert.ok(!p.app().toLowerCase().includes("<script"));
   assert.match(p.app(), /<span class="what">(?:<span[^>]*><\/span>)?&quot;&gt;&lt;img src=x onerror=1&gt;&#39;&amp;<\/span>/);
   assert.match(p.app(), /data-only="&quot;&gt;&lt;img src=x onerror=1&gt;&#39;&amp;"/);
   assert.match(p.app(), /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   click(p, { only: evil });
   assert.deepEqual(plain(p.run("state.filters")), { routine: evil });
   assert.match(p.app(), /data-drop="routine">Routine: &quot;&gt;&lt;img src=x onerror=1&gt;&#39;&amp; ✕/);
-  assert.doesNotMatch(p.app(), /<img|<script/);
+  assert.doesNotMatch(p.app(), /<img/);
+  assert.ok(!p.app().toLowerCase().includes("<script"));
   assert.equal(+p.run("meterParts(state.model).reduce((t, e) => t + e.points, 0)").toFixed(9), 1.5);
   for (const bad of [5, ["Morning digest"], { name: "x" }, "x".repeat(201), true]) {
     const b = routined();
