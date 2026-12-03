@@ -78,6 +78,10 @@ A list of a dimension's values (axis, table, legend, totals and every level nest
 
 `state.order` in `week.html` is the one list of categories the page is read by: level 1 slices everything, level 2 is the table's columns, level 3 the model's third slice, and Totals nest through all of them (`outline()`). `state.dim`, `state.cross` and `state.depth` are read from it and cannot be assigned. Change the order only with `setOrder()` and one of the `ORDER` changes, which every control (strip, order row, the table's two selects) goes through; `validOrder()` checks what `localStorage` gives back. A redraw waits while a chip of the order row is held (`hold` in `render()`), because redrawing replaces the row.
 
+### Where a routine's name comes from
+
+The `routine` on a session of the timeline is worked out in `Get-RoutineNames` (`collector/Timeline.psm1`), from what the service says and never from a prompt's words. A cloud run: the session list gives each session a trigger started its `trigger_id`, and titles it with a lightning mark and the routine's name; every session of one trigger takes the name its latest run is titled with, so a renamed routine stays one group and a session someone retitled keeps its routine. Measured 2026-12-03 on the live account: 848 trigger sessions in 21 days, 18 triggers, every one with a trigger id and exactly one title per trigger. A scheduled task on this machine: the `name` attribute of the `<scheduled-task>` tag that opens its first prompt. The fire ledger (`spend/routine-fires.jsonl`) is the last resort: it covered 10 of those 18 triggers and spells five of them more than one way. Names are personal data: they go into the encrypted document only, never into a log, a test fixture or a report.
+
 ### The installed checkout is live
 
 `Install.ps1` registers the scheduled task against `collector/Collect.ps1` in the checkout it ran from, every 5 minutes. Switching that checkout's branch, or editing files in it, changes what runs and publishes. Develop in another clone.
