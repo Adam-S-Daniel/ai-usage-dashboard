@@ -558,6 +558,113 @@ Describe 'Update-TimelineCloud' {
     }
 }
 
+Describe 'Routine names' {
+    BeforeAll {
+        # A session list: $Fired holds the sessions a trigger started, $Plain the others. Every session's log has one call.
+        function New-RoutineFetch($Fired, $Plain = @()) {
+            {
+                param($Path)
+                if ($Path -like '*only_trigger_sessions=true*') { return @{ status = 200; body = @{ data = @($Fired) } } }
+                if ($Path -like 'v1/code/sessions[?]limit=100') { return @{ status = 200; body = @{ data = @($Plain) } } }
+                if ($Path -like 'v1/code/sessions[?]*') { return @{ status = 200; body = @{ data = @() } } }
+                if ($Path -notlike '*teleport-events*') { return @{ status = 404 } }
+                @{ status = 200; body = @{ data = @(@{ created_at = '2026-10-04T10:00:00Z'; payload = @{ type = 'assistant'; requestId = [guid]::NewGuid().ToString(); message = @{ model = 'claude-sonnet-5-5'; usage = @{ output_tokens = 1 } } } }) } }
+            }.GetNewClosure()
+        }
+        function New-Fired($Id, $Trigger, $Title, $At = '2026-10-04T11:00:00Z') { @{ id = $Id; trigger_id = $Trigger; title = $Title; last_event_at = $At; config = @{ origin = 'fire_routine' } } }
+        function Get-Routines($State, $Runs = @()) {
+            $doc = ConvertTo-TimelineDocument -State $State -Weights (Get-TimelineWeights) -Cloud @{ sessions = @(); routines = @($Runs) } -Roots @() -Complete $true -Now $script:Now
+            $by = @{}
+            foreach ($s in $doc.sessions) { $by[$s.id] = $s.routine }
+            @{ doc = $doc; by = $by }
+        }
+        $script:Bolt = [string][char]0x26A1
+    }
+    It 'gives every run of a trigger the name its latest run is titled with' {
+        $fired = @(
+            (New-Fired 'cse_a' 'trig_1' "$script:Bolt Old name" '2026-10-04T09:00:00Z'), (New-Fired 'cse_b' 'trig_1' "$script:Bolt Sample digest" '2026-10-04T11:00:00Z'),
+            (New-Fired 'cse_c' 'trig_1' 'Renamed by hand' '2026-10-04T10:00:00Z'), (New-Fired 'cse_d' 'trig_2' "$script:Bolt  Other    routine " '2026-10-04T08:00:00Z'))
+        # A lightning mark alone does not make a routine: the session list has to say a trigger started it.
+        $plain = @(@{ id = 'cse_e'; title = "$script:Bolt Looks like one"; last_event_at = '2026-10-04T11:00:00Z' })
+        $st = New-TimelineState
+        $out = & { Update-TimelineCloud -State $st -Fetch (New-RoutineFetch $fired $plain) -Now $script:Now -Days 7 } *>&1
+        $st.sessions['cse_a'].trigger | Should -Be 'trig_1'
+        $st.sessions['cse_a'].scheduled | Should -Be $true
+        $r = Get-Routines $st
+        "$($r.by['cse_a'])|$($r.by['cse_b'])|$($r.by['cse_c'])|$($r.by['cse_d'])" | Should -Be 'Sample digest|Sample digest|Sample digest|Other routine'
+        $r.by['cse_e'] | Should -Be $null
+        # Names go into the document and nowhere else: nothing is written to any stream.
+        (($out | Out-String) -match 'digest|routine|name') | Should -Be $false
+        # A session read before triggers were kept still has the name in its own title.
+        $st.sessions['cse_d'].Remove('trigger')
+        (Get-Routines $st).by['cse_d'] | Should -Be 'Other routine'
+    }
+    It 'keeps only a trigger id and a name of the expected shape' {
+        $long = 'n' * 200
+        $fired = @((New-Fired 'cse_a' 'trig_../../x' "$script:Bolt $long"), (New-Fired 'cse_b' 'trig_2' "$script:Bolt"), (New-Fired 'cse_c' $null "$script:Bolt`u{FE0F}Marked the other way"), (New-Fired 'cse_d' 'trig_4' $null))
+        $st = New-TimelineState
+        $null = Update-TimelineCloud -State $st -Fetch (New-RoutineFetch $fired) -Now $script:Now -Days 7
+        $st.sessions['cse_a'].Contains('trigger') | Should -Be $false
+        $st.sessions['cse_b'].trigger | Should -Be 'trig_2'
+        $r = Get-Routines $st
+        # A title is kept to 120 characters with its mark, and a name to 80.
+        $r.by['cse_a'] | Should -Be ('n' * 80)
+        $r.by['cse_b'] | Should -Be $null
+        $r.by['cse_c'] | Should -Be 'Marked the other way'
+        $r.by['cse_d'] | Should -Be $null
+        ($r.doc | ConvertTo-Json -Depth 12 -Compress).Contains('"routine":null') | Should -Be $true
+    }
+    It 'names a session by the fire ledger when its title names nothing, and a run only the ledger has by its trigger' {
+        $start = $script:Now.ToUnixTimeSeconds() - 7200
+        $runs = @(
+            @{ id = 'cse_gone'; start = $start - 3600; end = $start - 3000; name = 'Older ledger name'; trigger = 'trig_7'; model = 'claude-sonnet-5-5'; usd = 1.0 },
+            @{ id = 'cse_l1'; start = $start; end = $start + 600; name = " Ledger   routine "; trigger = 'trig_7'; model = 'claude-sonnet-5-5'; usd = 2.0 },
+            @{ id = 'cse_bare'; start = $start; end = $start + 600; name = ''; trigger = ''; model = ''; usd = $null })
+        $plain = @(@{ id = 'cse_l1'; title = 'A title someone typed'; last_event_at = '2026-10-04T11:00:00Z' })
+        $st = New-TimelineState
+        $null = Update-TimelineCloud -State $st -Fetch (New-RoutineFetch @() $plain) -Now $script:Now -Days 7 -Runs $runs
+        $r = Get-Routines $st $runs
+        $r.by['cse_l1'] | Should -Be 'Ledger routine'
+        # The run read as a session is not listed twice; the other two stay as ledger runs.
+        (@($r.doc.routines | ForEach-Object { "$($_[2])" }) -join '|') | Should -Be 'Ledger routine|'
+        # Once a run of that trigger is titled by the service, that is the name for all of them.
+        $fired = @(New-Fired 'cse_new' 'trig_7' "$script:Bolt Service name")
+        $null = Update-TimelineCloud -State $st -Fetch (New-RoutineFetch $fired $plain) -Now $script:Now -Days 7 -Runs $runs
+        $r = Get-Routines $st $runs
+        "$($r.by['cse_l1'])|$($r.by['cse_new'])|$($r.doc.routines[0][2])" | Should -Be 'Service name|Service name|Service name'
+    }
+    It 'reads the trigger of each ledger run from the events clone' {
+        $dir = New-Dir
+        Write-Lines (Join-Path $dir 'spend/routine-fires.jsonl') '{"fired_at":"2026-10-03T02:00:00Z","finished_at":"2026-10-03T02:05:00Z","name":"Sample routine","trigger_id":"trig_s1","session_id":"cse_x"}', '{"fired_at":"2026-10-03T03:00:00Z","name":"No trigger","session_id":"cse_y"}'
+        $c = Get-CloudActivity -Clone $dir -Since ([datetimeoffset]'2026-09-30T00:00:00Z')
+        (@($c.routines | ForEach-Object { "$($_.id)=$($_.trigger)" }) -join ',') | Should -Be 'cse_x=trig_s1,cse_y='
+    }
+    It 'takes a scheduled task''s name on this machine from the tag that opens its first prompt, and nothing else' {
+        $dir = New-Dir
+        $task = { param($sid, $tag) ConvertTo-Line @{ type = 'user'; sessionId = $sid; message = @{ content = @(@{ type = 'text'; text = "$tag`nSECRET-TASK</scheduled-task>" }) } } }
+        Write-Lines (Join-Path $dir 'a.jsonl') (& $task 's-named' '<scheduled-task name="sample-nightly-check" file="C:\SECRET-PATH\task.md">'), (New-Call -Session 's-named' -Request 'a')
+        Write-Lines (Join-Path $dir 'b.jsonl') (& $task 's-bare' '<scheduled-task>'), (New-Call -Session 's-bare' -Request 'b')
+        Write-Lines (Join-Path $dir 'c.jsonl') (& $task 's-long' "<scheduled-task file=`"x`" name=`"  spaced   out $('z' * 100)`">"), (New-Call -Session 's-long' -Request 'c')
+        # A prompt that only quotes the tag further down is not a scheduled run.
+        Write-Lines (Join-Path $dir 'd.jsonl') (ConvertTo-Line @{ type = 'user'; sessionId = 's-quote'; message = @{ content = 'Look at <scheduled-task name="quoted">' } }), (New-Call -Session 's-quote' -Request 'd')
+        $st = New-TimelineState
+        foreach ($f in 'a', 'b', 'c', 'd') { Update-FromTranscript -State $st -Path (Join-Path $dir "$f.jsonl") -Root 'windows' }
+        $st.sessions['s-named'].routine | Should -Be 'sample-nightly-check'
+        $st.sessions['s-bare'].scheduled | Should -Be $true
+        $st.sessions['s-bare'].Contains('routine') | Should -Be $false
+        $st.sessions['s-long'].routine | Should -Be ("spaced out $('z' * 69)")
+        $st.sessions['s-quote'].scheduled | Should -Be $false
+        $r = Get-Routines $st
+        "$($r.by['s-named'])|$($r.by['s-bare'])|$($r.by['s-quote'])" | Should -Be 'sample-nightly-check||'
+        ($st | ConvertTo-Json -Depth 10).Contains('SECRET') | Should -Be $false
+        # A file read before names were kept gives its name the next time its facts are read.
+        $st.sessions['s-named'].Remove('routine')
+        $st.files[(Join-Path $dir 'a.jsonl')].Remove('facts')
+        $null = Update-TimelineTranscripts -State $st -Roots @(@{ name = 'windows'; path = $dir; ok = $true }) -Now $script:Now -Days 7
+        $st.sessions['s-named'].routine | Should -Be 'sample-nightly-check'
+    }
+}
+
 Describe 'Update-TimelineTranscripts' {
     It 'saves along the way, so a run that is killed keeps what it read' {
         $dir = New-Dir; Write-Lines (Join-Path $dir 'a.jsonl') (New-Call); Write-Lines (Join-Path $dir 'b.jsonl') (New-Call -Request 'req_2')

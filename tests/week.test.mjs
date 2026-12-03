@@ -1016,7 +1016,7 @@ test("the order row adds a level with +, removes one with ✕, and says the new 
   assert.match(orderRow(p), /<span class="lvl"><button class="grip" data-grip="where"/);
   assert.equal((orderRow(p).match(/class="then"/g) || []).length, 1);
   const offered = () => [...orderRow(p).match(/<select data-add[\s\S]*?<\/select>/)[0].matchAll(/<option value="([^"]+)"/g)].map((m) => m[1]);
-  assert.equal(offered().length, 13);
+  assert.equal(offered().length, 14);
   assert.ok(!offered().includes("parent") && !offered().includes("where"));
   pick(p, { add: "" }, "project");
   assert.deepEqual(order(p), ["parent", "where", "project"]);
@@ -1040,7 +1040,7 @@ test("the order row adds a level with +, removes one with ✕, and says the new 
   // With every category in the order there is nothing left to add.
   p.run("setOrder(DIMS.map(([k]) => k)); render()");
   assert.doesNotMatch(orderRow(p), /data-add|class="add"/);
-  assert.equal((orderRow(p).match(/data-grip=/g) || []).length, 15);
+  assert.equal((orderRow(p).match(/data-grip=/g) || []).length, 16);
 });
 
 test("with a chip's grip focused, Left and Right move it along the order and the focus stays on it", async () => {
@@ -1393,4 +1393,169 @@ test("a chip let go lands by reading the rows of a wrapped order left to right, 
   // Above the row is the front; in the gap between rows is the start of the lower one.
   assert.equal(land(300, -30), 0);
   assert.equal(land(300, 47), 2);
+});
+
+// ---------- routines ----------
+
+// Two named cloud routines read from their logs, ordinary work, a scheduled run with no name on record, a script's
+// run, a session only the fire ledger names, and two runs known only from the ledger (one of them without a name).
+// The logs explain 4.5 of the meter's 5 points.
+const routined = () => {
+  const d = doc({ models: ["claude-opus-5-5", "claude-sonnet-5-5"] });
+  d.sessions = [
+    { id: "r1", title: "⚡ Morning digest", surface: "cloud", kind: "Routine", root: "cloud", prs: [], scheduled: true, routine: "Morning digest" },
+    { id: "r2", title: "⚡ Dependency watch", surface: "cloud", kind: "Routine", root: "cloud", prs: [], scheduled: true, routine: "Dependency watch" },
+    { id: "o", title: "Ordinary work", surface: "cli", root: "wsl", prs: [], scheduled: false, entry: "cli", routine: null },
+    { id: "u", title: "Nightly run", surface: "desktop", root: "windows", prs: [], scheduled: true, entry: "claude-desktop" },
+    { id: "h", title: "Script run", surface: "headless", root: "windows", prs: [], scheduled: false, entry: "sdk-cli" },
+    { id: "l", title: "Named by the ledger", surface: "cloud", kind: "Session", root: "cloud", prs: [], scheduled: false, routine: "Ledger named" },
+  ];
+  d.agents = [{ id: "a", type: "Explore", desc: "Look around" }];
+  const at = (s, points, model = 0, agent = -1) => { const r = row(T - 2 * H + 300, points, { agent }); r[1] = s; r[3] = model; return r; };
+  d.rows = [at(0, 0.75), at(0, 0.25, 1, 0), at(1, 0.5, 1), at(2, 1.5), at(3, 0.25), at(4, 0.25), at(5, 0.25)];
+  d.routines = [[T - 2 * H + 300, T - 2 * H + 600, "Morning digest", "claude-sonnet-5-5", 5], [T - 2 * H + 300, T - 2 * H + 600, "", "claude-sonnet-5-5", 2.5]];
+  return d;
+};
+const sumBy = (p, dim) => plain(p.run("(() => { const o = {}; for (const e of meterParts(state.model)) { const k = keyOf(e, input); o[k] = (o[k] || 0) + e.points; } for (const k in o) o[k] = +o[k].toFixed(6); return o; })()", dim));
+
+test("routine is a slice: a ledger run, a logged session a routine started, ordinary work and inferred use each fall in their group", async () => {
+  const p = await boot({ file: seal(routined()) });
+  // A ledger run and the logged session of the same routine are one group; a subagent counts with its session.
+  assert.deepEqual(sumBy(p, "routine"), { "Morning digest": 1.5, "Dependency watch": 0.5, "Ledger named": 0.25, "Unnamed routine": 0.5, "Not a routine": 1.75, "~none": 0.5 });
+  const one = (code) => plain(p.run(`state.all.filter((e) => ${code}).map((e) => keyOf(e, "routine"))`));
+  assert.deepEqual(one("e.routine"), ["Morning digest", "Unnamed routine"]);
+  assert.deepEqual([...new Set(one('e.session && e.session.id === "r1"'))], ["Morning digest"]);
+  assert.deepEqual(one("e.agent"), ["Morning digest"]);
+  assert.deepEqual(one('e.session && e.session.id === "o"'), ["Not a routine"]);
+  // A script's run is not known to be a routine, and a scheduled run with no name on record says so.
+  assert.deepEqual(one('e.session && e.session.id === "h"'), ["Not a routine"]);
+  assert.deepEqual(one('e.session && e.session.id === "u"'), ["Unnamed routine"]);
+  assert.deepEqual([...new Set(one("e.inferred"))], ["~none"]);
+  // Work a routine is named for was scheduled, whatever else is on record about it.
+  assert.deepEqual(sumBy(p, "sched"), { Scheduled: 2.75, "On demand": 1.5, "Script-run, unknown": 0.25, "~none": 0.5 });
+  // Use near a cloud session's trace is the cloud's at this level too.
+  const q = await boot({ file: seal(doc({ rows: [], cloud: [["remote_projects", [T - 90 * 60], []]] })) });
+  assert.deepEqual(Object.keys(sumBy(q, "routine")).sort(), ["~cloud", "~none"]);
+});
+
+test("routines stand by use over everything on record, then the unnamed ones, then work no routine started", async () => {
+  const p = await boot({ file: seal(routined()) });
+  const made = plain(p.run("groups('routine', state.all)"));
+  assert.deepEqual(made.map((g) => g.key), ["Morning digest", "Dependency watch", "Ledger named", "Unnamed routine", "Not a routine", "~cloud", "~none"]);
+  assert.deepEqual(made.map((g) => g.label), ["Morning digest", "Dependency watch", "Ledger named", "Unnamed routine", "Not a routine", "Cloud, inferred", "Not logged"]);
+  // A routine keeps the color of its place by use, the unnamed ones together too; work no routine started is the neutral one.
+  assert.deepEqual(made.slice(0, 5).map((g) => g.color), ["var(--c1)", "var(--c2)", "var(--c4)", "var(--c3)", "var(--other)"]);
+  assert.deepEqual(plain(p.run("sortKeys('routine', input)", ["~none", "Not a routine", "Unnamed routine", "Ledger named", "~cloud", "Morning digest"])),
+    ["Morning digest", "Ledger named", "Unnamed routine", "Not a routine", "~cloud", "~none"]);
+  // The chip comes right after Scheduled, and choosing it lists the groups in that order everywhere.
+  assert.match(p.app(), /<button data-dim="sched" aria-pressed="false">Scheduled<\/button><button data-dim="routine" aria-pressed="false">Routine<\/button><button data-dim="model"/);
+  click(p, { dim: "routine" });
+  assert.match(p.app(), /<button data-dim="routine" aria-pressed="true">Routine<\/button>/);
+  const legend = p.app().match(/<div class="legend" role="group" aria-label="Show only">([\s\S]*?)<\/div>/)[1];
+  const want = ["Morning digest", "Dependency watch", "Ledger named", "Unnamed routine", "Not a routine", "~none"];
+  assert.deepEqual([...legend.matchAll(/data-only="([^"]*)"/g)].map((m) => m[1]), want);
+  assert.deepEqual(outlineOf(p, false).map((l) => l.key), want);
+  assert.deepEqual(plain(p.run("crossed(meterParts(state.model), 'routine', 'where').down")), want);
+});
+
+test("routine nests with other categories, crosses, stacks, filters and is undone like any other", async () => {
+  const p = await boot({ file: seal(routined()) });
+  p.run("setOrder(['routine', 'model']); render()");
+  const lines = outlineOf(p);
+  assert.deepEqual(lines.slice(0, 3).map((l) => [l.level, l.key, +l.value.toFixed(9)]), [[1, "Morning digest", 1.5], [2, "sonnet-5-5", 0.75], [2, "opus-5-5", 0.75]]);
+  lines.forEach((l, i) => {
+    const kids = [];
+    for (let j = i + 1; j < lines.length && lines[j].level > l.level; j++) if (lines[j].level === l.level + 1) kids.push(lines[j]);
+    if (kids.length) assert.ok(Math.abs(kids.reduce((a, k) => a + k.value, 0) - l.value) < 1e-9, l.key);
+  });
+  // Under another category the routines keep their one order, whichever was used most there.
+  p.run("setOrder(['model', 'routine']); render()");
+  assert.deepEqual(outlineOf(p).filter((l) => !l.key.startsWith("~")).map((l) => [l.level, l.key]),
+    [[1, "sonnet-5-5"], [2, "Morning digest"], [2, "Dependency watch"], [2, "Unnamed routine"], [1, "opus-5-5"], [2, "Morning digest"], [2, "Ledger named"], [2, "Unnamed routine"], [2, "Not a routine"]]);
+  // The table reads it against a second category, and a third makes it the model's layers.
+  const table = () => p.app().slice(p.app().indexOf('class="cross"'), p.app().indexOf("</table>"));
+  assert.match(table(), /data-cell="sonnet-5-5" data-col="Dependency watch"/);
+  assert.doesNotMatch(table(), /data-cell="sonnet-5-5" data-col="Not a routine"/);
+  p.run("setOrder(['where', 'model', 'routine']); render()");
+  await settle();
+  const cb = plain(p.run("state.cube"));
+  assert.deepEqual(cb.layers.map((l) => l.key), ["Morning digest", "Dependency watch", "Ledger named", "Unnamed routine", "Not a routine", "~none"]);
+  // A tap on a routine shows only it; the filter stays when the slice changes; Undo and Back take it off.
+  p.run("setOrder(['routine', 'where']); render()");
+  click(p, { only: "Morning digest" });
+  assert.deepEqual(plain(p.run("state.filters")), { routine: "Morning digest" });
+  assert.match(p.app(), /data-drop="routine">Routine: Morning digest ✕<\/button>/);
+  assert.equal(+p.run("meterParts(state.model).reduce((t, e) => t + e.points, 0)").toFixed(9), 1.5);
+  assert.doesNotMatch(p.app(), /Ordinary work|⚡ Dependency watch/);
+  click(p, { dim: "model" });
+  assert.deepEqual(plain(p.run("state.filters")), { routine: "Morning digest" });
+  assert.deepEqual(Object.keys(sumBy(p, "model")).sort(), ["opus-5-5", "sonnet-5-5"]);
+  click(p, { undo: "1" });
+  assert.deepEqual(plain(p.run("state.filters")), {});
+  assert.match(p.app(), /Ordinary work/);
+  click(p, { cell: "sonnet-5-5", col: "Windows" });
+  click(p, { path: JSON.stringify([["model", "opus-5-5"], ["where", "Cloud"]]) });
+  p.ctx.history.back();
+  p.ctx.history.back();
+  assert.deepEqual(plain(p.run("state.filters")), {});
+  // The zoom and the list of top work group by it too.
+  click(p, { dim: "routine" });
+  assert.match(p.app(), /<h2>Totals <span class="sub">zoom<\/span><\/h2>/);
+  assert.deepEqual(plain(p.run("topWork(state.model.list, 20).map((w) => keyOf(w.e, 'routine'))")).sort(),
+    ["Dependency watch", "Ledger named", "Morning digest", "Morning digest", "Not a routine", "Not a routine", "Unnamed routine", "Unnamed routine"]);
+  // The order with it in is kept on the device and read back.
+  assert.equal(p.store.get("sliceOrder"), '["routine","where"]');
+  const again = await boot({ saved: { sliceOrder: '["model","routine","sched"]' }, file: seal(routined()) });
+  assert.deepEqual(order(again), ["model", "routine", "sched"]);
+});
+
+test("a hostile routine name is escaped wherever it is drawn, and a name that is not a short string is refused", async () => {
+  const d = routined(), evil = '"><img src=x onerror=1>\'&', worse = "<script>alert(1)</script>";
+  d.sessions[0].routine = evil;
+  d.routines[0][2] = evil;
+  d.routines[1][2] = worse;
+  const p = await boot({ file: seal(d) });
+  p.run("setOrder(['routine', 'model', 'where']); render()");
+  await settle();
+  click(p, { openall: "w" });
+  click(p, { openall: "z" });
+  assert.doesNotMatch(p.app(), /<img|onerror=1>'/);
+  assert.ok(!p.app().toLowerCase().includes("<script"));
+  assert.match(p.app(), /<span class="what">(?:<span[^>]*><\/span>)?&quot;&gt;&lt;img src=x onerror=1&gt;&#39;&amp;<\/span>/);
+  assert.match(p.app(), /data-only="&quot;&gt;&lt;img src=x onerror=1&gt;&#39;&amp;"/);
+  assert.match(p.app(), /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  click(p, { only: evil });
+  assert.deepEqual(plain(p.run("state.filters")), { routine: evil });
+  assert.match(p.app(), /data-drop="routine">Routine: &quot;&gt;&lt;img src=x onerror=1&gt;&#39;&amp; ✕/);
+  assert.doesNotMatch(p.app(), /<img/);
+  assert.ok(!p.app().toLowerCase().includes("<script"));
+  assert.equal(+p.run("meterParts(state.model).reduce((t, e) => t + e.points, 0)").toFixed(9), 1.5);
+  for (const bad of [5, ["Morning digest"], { name: "x" }, "x".repeat(201), true]) {
+    const b = routined();
+    b.sessions[1].routine = bad;
+    assert.match((await boot({ file: seal(b) })).app(), /timeline\.json is malformed: sessions\[1\]/, JSON.stringify(bad).slice(0, 30));
+  }
+});
+
+test("a timeline from before routines were named still opens, with its scheduled work unnamed", async () => {
+  const old = routined();
+  for (const s of old.sessions) delete s.routine;
+  const p = await boot({ file: seal(old) });
+  // The ledger's runs were always named; the sessions were only known to be scheduled, or not.
+  assert.deepEqual(sumBy(p, "routine"), { "Morning digest": 0.5, "Unnamed routine": 2, "Not a routine": 2, "~none": 0.5 });
+  click(p, { dim: "routine" });
+  assert.match(p.app(), /data-only="Unnamed routine"/);
+  // Daily files from before and after are joined: a session takes the name its later day has.
+  const one = doc(), two = doc({ meter: [], rows: [row(T - H + 300, 1)] });
+  one.sessions[0].key = two.sessions[0].key = "k1";
+  one.sessions[0].scheduled = two.sessions[0].scheduled = true;
+  two.sessions[0].routine = "Morning digest";
+  const q = await boot({ file: seal(one, KEY, [one, two]) });
+  assert.deepEqual(plain(q.run("[...new Set(state.all.filter((e) => !e.inferred).map((e) => keyOf(e, 'routine')))]")), ["Morning digest"]);
+});
+
+test("#demo has named routines: logged sessions two of them started, and a run only the ledger has", async () => {
+  const p = await boot({ hash: "#demo" });
+  const seen = plain(p.run("(() => { const o = {}; for (const e of state.all) if (!e.inferred) { const k = keyOf(e, 'routine'); (o[k] ||= new Set()).add(e.routine ? 'ledger' : 'logged'); } return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, [...v].sort()])); })()"));
+  assert.deepEqual(seen, { "Sample: morning digest": ["ledger", "logged"], "Sample: dependency watch": ["logged"], "Sample: weekly report": ["ledger"], "Unnamed routine": ["logged"], "Not a routine": ["logged"] });
 });

@@ -223,6 +223,74 @@ function Test-ScheduledPrompt($Entry) {
     [bool]@($texts | Where-Object { $_ -and $_ -match '^\s*<scheduled-task[\s>]' }).Count
 }
 
+# A routine's name as it is published: one line, 80 characters at most. Nothing when there is no name.
+function Format-RoutineName([string]$Name) {
+    $n = ($Name -replace '\s+', ' ').Trim()
+    if ($n.Length -gt 80) { $n = $n.Substring(0, 80).TrimEnd() }
+    if ($n) { $n }
+}
+
+# A scheduled task on this machine names itself in the tag that opens its first prompt. Only that name is read.
+function Get-ScheduledTaskName($Entry) {
+    $content = (Get-Key $Entry 'content') ?? (Get-Key (Get-Key $Entry 'message') 'content')
+    $texts = if ($content -is [string]) { @($content) } else { @(@($content) | ForEach-Object { Get-Key $_ 'text' }) }
+    foreach ($t in $texts) {
+        if ($t -and $t -match '^\s*<scheduled-task\s[^>]*?\bname="(?<name>[^"<>]{1,200})"') { return Format-RoutineName $Matches.name }
+    }
+}
+
+# The service titles each run of a cloud routine with a lightning mark and the routine's name. A title without the
+# mark (a session someone renamed, say) names nothing.
+function Get-RoutineTitle([string]$Title) {
+    if ($Title -match "^\s*`u{26A1}`u{FE0F}?\s*(?<name>\S.*)$") { Format-RoutineName $Matches.name }
+}
+
+# What the session list says about a session a trigger started: that it was scheduled, and which trigger it was.
+function Set-RoutineFacts($Session, $Listed) {
+    if (-not (Get-Key $Listed 'routine')) { return }
+    $Session['scheduled'] = $true
+    $trigger = [string](Get-Key $Listed.item 'trigger_id')
+    if ($trigger -match '^trig_[A-Za-z0-9_-]{1,80}$') { $Session['trigger'] = $trigger }
+}
+
+# The name of the routine that started each session, by session id (sessions); and by trigger id (triggers), for the runs
+# known only from the fire ledger. Every run of one trigger takes the name its latest run is titled with, so a routine that
+# was renamed stays one group. A session with no trigger on record has its own title, or the task name its first
+# prompt gave. The ledger names what none of those do.
+function Get-RoutineNames($State, $Cloud) {
+    $titled = { param($s) if ((Get-Key $s 'scheduled') -and (Get-Key $s 'root') -eq 'cloud') { Get-RoutineTitle ([string](Get-Key $s 'title')) } }
+    $byTrigger = @{}; $seenAt = @{}
+    foreach ($sid in @($State.sessions.Keys | Sort-Object)) {
+        $s = $State.sessions[$sid]
+        $trigger = [string](Get-Key $s 'trigger')
+        if (-not $trigger) { continue }
+        $name = & $titled $s
+        $at = [long](Get-Key (Get-Key (Get-Key $State 'cloud') $sid) 'at')
+        if ($name -and (-not $byTrigger.Contains($trigger) -or $at -gt $seenAt[$trigger])) { $byTrigger[$trigger] = $name; $seenAt[$trigger] = $at }
+    }
+    $ledger = @{}; $ledgerRun = @{}
+    foreach ($run in @($Cloud.routines)) {
+        $ledgerRun[[string]$run.id] = $run
+        $trigger = [string](Get-Key $run 'trigger'); $name = Format-RoutineName ([string]$run.name)
+        if ($trigger -and $name) { $ledger[$trigger] = $name }
+    }
+    $names = @{ sessions = @{}; triggers = @{} }
+    foreach ($trigger in $ledger.Keys) { $names.triggers[$trigger] = $ledger[$trigger] }
+    foreach ($trigger in $byTrigger.Keys) { $names.triggers[$trigger] = $byTrigger[$trigger] }
+    foreach ($sid in $State.sessions.Keys) {
+        $s = $State.sessions[$sid]
+        $run = $ledgerRun[$sid]
+        $trigger = [string]((Get-Key $s 'trigger') ?? (Get-Key $run 'trigger'))
+        $name = if ($trigger) { $byTrigger[$trigger] }
+        if (-not $name) { $name = Format-RoutineName ([string](Get-Key $s 'routine')) }
+        if (-not $name) { $name = & $titled $s }
+        if (-not $name -and $trigger) { $name = $ledger[$trigger] }
+        if (-not $name -and $run) { $name = Format-RoutineName ([string]$run.name) }
+        if ($name) { $names.sessions[$sid] = $name }
+    }
+    $names
+}
+
 # A prompt, as a mark in the session's time line: which client sent it (only a person's prompt has one) and what kind
 # of thing started the turn. Both are the log's own labels; no prompt text is read. Calls take the latest mark before
 # them. Keyed by time, so reading an entry twice changes nothing.
@@ -390,7 +458,7 @@ function Add-TranscriptEntry {
             $has = (Get-Key $e 'content') ?? (Get-Key (Get-Key $e 'message') 'content')
             if (-not $Source.first -and -not $AgentId -and $has -and -not (Get-Key $e 'isMeta')) {
                 $Source.first = $true
-                if (Test-ScheduledPrompt $e) { $s['scheduled'] = $true }
+                if (Test-ScheduledPrompt $e) { $s['scheduled'] = $true; $task = Get-ScheduledTaskName $e; if ($task) { $s['routine'] = $task } }
                 if (Test-ThreadPrompt $e) {
                     $s.thread = $true
                     $line = Get-TaskLine $e
@@ -582,7 +650,7 @@ function Update-TimelineCloud {
         if ($local.Contains($session.id)) { Set-SessionTitle $State.sessions[$local[$session.id]] (Get-Key $session.item 'title') 4 }
         # What the list says about a session already read is kept up to date without reading its log again.
         if ($State.sessions.Contains($session.id)) {
-            if (Get-Key $session 'routine') { $State.sessions[$session.id]['scheduled'] = $true }
+            Set-RoutineFacts $State.sessions[$session.id] $session
             $State.sessions[$session.id]['kind'] = Get-CloudKind $session.item
             $State.sessions[$session.id]['origin'] = ([string](Get-Key (Get-Key $session.item 'config') 'origin')) -replace '[^A-Za-z_-]', ''
         }
@@ -624,7 +692,7 @@ function Update-TimelineCloud {
         if ($State.sessions.Contains($session.id)) {
             $s = $State.sessions[$session.id]
             $s['kind'] = Get-CloudKind $item
-            if (Get-Key $session 'routine') { $s['scheduled'] = $true }
+            Set-RoutineFacts $s $session
             $s['origin'] = ([string](Get-Key (Get-Key $item 'config') 'origin')) -replace '[^A-Za-z_-]', ''
             Set-SessionTitle $s (Get-Key $item 'title') 4
             foreach ($o in @(Get-Key (Get-Key $item 'config') 'outcomes')) {
@@ -658,7 +726,7 @@ function Update-FromTranscriptFacts($State, [string]$Path) {
         if ($snapshot) { Add-ProjectRef $State $s $e }
         if (-not $first -and ((Get-Key $e 'content') ?? (Get-Key (Get-Key $e 'message') 'content')) -and -not (Get-Key $e 'isMeta')) {
             $first = $true
-            if (Test-ScheduledPrompt $e) { $s['scheduled'] = $true }
+            if (Test-ScheduledPrompt $e) { $s['scheduled'] = $true; $task = Get-ScheduledTaskName $e; if ($task) { $s['routine'] = $task } }
         }
     }
     $f['facts'] = 3
@@ -832,7 +900,7 @@ function Get-CloudActivity {
             $usd = (Get-Key $e 'session_usage_cost_usd') ?? (Get-Key $e 'total_cost_usd')
             $id = [string]((Get-Key $e 'session_id') ?? "$(Get-Key $e 'trigger_id')@$start")
             $routines[$id] = @{
-                id = $id; start = $start; end = $(if ($null -eq $end) { $start } else { $end }); name = [string](Get-Key $e 'name')
+                id = $id; start = $start; end = $(if ($null -eq $end) { $start } else { $end }); name = [string](Get-Key $e 'name'); trigger = [string](Get-Key $e 'trigger_id')
                 model = [string](Get-Key $e 'last_served_model'); usd = $(if ($null -eq $usd) { $null } else { [double]$usd })
             }
         }
@@ -893,6 +961,7 @@ function ConvertTo-TimelineDocument {
     $efforts = [Collections.Generic.List[string]]::new()
     $rows = [Collections.Generic.List[object]]::new()
     $marks = @{}
+    $routineNames = Get-RoutineNames $State $Cloud
     foreach ($key in @($State.rows.Keys | Sort-Object)) {
         $p = $key.Split('|')
         $t = [long]$p[0]
@@ -907,7 +976,7 @@ function ConvertTo-TimelineDocument {
             $sessions.Add([ordered]@{
                     key = Get-ShortHash $sid; id = $sid.Substring([Math]::Max(0, $sid.Length - 8)); title = $title; from_task = [bool]($title -and $s.title_rank -eq 0)
                     surface = Get-SessionSurface $s; kind = (Get-Key $s 'kind')
-                    project = (Get-ProjectOf $State $s); scheduled = [bool](Get-Key $s 'scheduled')
+                    project = (Get-ProjectOf $State $s); scheduled = [bool](Get-Key $s 'scheduled'); routine = $routineNames.sessions[$sid]
                     entry = (Get-Key $s 'entrypoint'); origin = (Get-Key $s 'origin')
                     repo = $s.repo; branch = (Get-Key $s 'branch'); root = $s.root; remote = [bool]$s.remote; prs = @($s.prs)
                 })
@@ -968,7 +1037,7 @@ function ConvertTo-TimelineDocument {
         context_windows = $ContextWindows
         cloud = @($Cloud.sessions | Where-Object { $_.times.Max -ge $from } |
                 ForEach-Object { , @($_.surface, @($_.times | Where-Object { $_ -ge $from }), @($_.skills | Select-Object -First 5), $_.id) })
-        routines = @($Cloud.routines | Where-Object { $_.end -ge $from -and -not ($_.id -and $sessionIndex.Contains($_.id)) } | ForEach-Object { , @($_.start, $_.end, $_.name, $_.model, $_.usd) })
+        routines = @($Cloud.routines | Where-Object { $_.end -ge $from -and -not ($_.id -and $sessionIndex.Contains($_.id)) } | ForEach-Object { , @($_.start, $_.end, ($routineNames.triggers[[string](Get-Key $_ 'trigger')] ?? $_.name), $_.model, $_.usd) })
     }
 }
 
