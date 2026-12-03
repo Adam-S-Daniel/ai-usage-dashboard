@@ -418,13 +418,13 @@ test("a block of the model filters by all three slices, and one group can be lif
   assert.equal(p.run("state.layer"), null);
   click(p, { cell: "Project A", col: "WSL", deep: "thread" });
   assert.deepEqual(plain(p.run("state.filters")), { project: "Project A", where: "WSL", surface: "thread" });
-  // A slice cannot be crossed with itself: slicing by the third one returns the table to two.
+  // A slice cannot be crossed with itself: slicing by the third one brings it to the front, and the others follow.
   click(p, { drop: "" });
   click(p, { dim: "surface" });
-  assert.equal(p.run("state.depth"), null);
+  assert.deepEqual(plain(p.run("state.order")), ["surface", "project", "where"]);
   // An unknown slice is refused.
   pick(p, { depth: "" }, "constructor");
-  assert.equal(p.run("state.depth"), null);
+  assert.deepEqual(plain(p.run("state.order")), ["surface", "project", "where"]);
 });
 
 test("a filter is undone by the Undo chip or Back, step by step, and Show all clears it", async () => {
@@ -538,7 +538,10 @@ test("tapping a week chart reads out the hour and leaves the zoom where it is", 
   p.listeners.click({ clientX: 800, target: { closest: () => svg } });
   assert.equal(p.run("state.from"), from);
   assert.match(out.textContent, /meter/);
-  assert.equal(p.listeners.pointerdown, undefined);
+  // The page listens for a press only to pick up a chip of the order row: a press on a chart is not one.
+  p.listeners.pointerdown({ pointerId: 1, pointerType: "touch", clientX: 800, clientY: 10, target: { closest: (q) => (q === "[data-grip]" ? null : svg) } });
+  assert.equal(p.run("hold"), null);
+  assert.equal(p.run("state.from"), from);
 });
 
 test("the rate chart toggles between hourly and daily bars and keeps the choice", async () => {
@@ -943,4 +946,451 @@ test("the legend, totals, two-way table, model and top work all list a dimension
   assert.deepEqual([...bar.matchAll(/background:([^"]*)"/g)].map((m) => m[1]), colors);
   // Color still goes by use, not by place: the model used most has the first one.
   assert.deepEqual(colors, ["var(--c3)", "var(--c2)", "var(--c1)", "var(--c0)"]);
+});
+
+// ---------- the order, its row and the nested totals ----------
+
+const order = (p) => plain(p.run("state.order"));
+const levels = (p) => plain(p.run("[state.dim, state.cross, state.depth]"));
+const orderRow = (p) => p.app().match(/<div class="order[^"]*" role="group" aria-label="Order">[\s\S]*?<span class="slot" hidden><\/span><\/div>/)[0];
+
+test("the page is read by one order: it opens as parent surface then where it ran, and a tap on the strip sets level 1", async () => {
+  const p = await boot({ file: seal(mixed()) });
+  assert.deepEqual(order(p), ["parent", "where"]);
+  assert.deepEqual(levels(p), ["parent", "where", null]);
+  // A category outside the order takes level 1's place, and the deeper levels stay.
+  click(p, { dim: "project" });
+  assert.deepEqual(order(p), ["project", "where"]);
+  // One already in the order comes to the front.
+  pick(p, { depth: "" }, "model");
+  click(p, { dim: "model" });
+  assert.deepEqual(order(p), ["model", "project", "where"]);
+  assert.deepEqual(levels(p), ["model", "project", "where"]);
+  // On the strip, level 1 is the pressed chip and the deeper levels wear their numbers.
+  assert.match(p.app(), /<button data-dim="model" aria-pressed="true">Model<\/button>/);
+  assert.match(p.app(), /<button data-dim="project" aria-pressed="false" class="in" aria-label="Project, level 2 of the order"><span class="ord" aria-hidden="true">2<\/span>Project<\/button>/);
+  assert.match(p.app(), /<span class="ord" aria-hidden="true">3<\/span>Ran on<\/button>/);
+  assert.match(p.app(), /<button data-dim="repo" aria-pressed="false">Repo<\/button>/);
+  // The order is kept on the device, and nothing else is.
+  assert.deepEqual([...p.store], [["sliceOrder", '["model","project","where"]']]);
+  // A category the page does not have is refused.
+  click(p, { dim: "constructor" });
+  assert.deepEqual(order(p), ["model", "project", "where"]);
+});
+
+test("each change to the order gives the next one: to the front, add, remove, move, set a level, trim", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const run = (code, input) => plain(p.run(code, input));
+  const o = ["model", "effort", "project"];
+  assert.deepEqual(run("ORDER.front(input, 'project')", o), ["project", "model", "effort"]);
+  assert.deepEqual(run("ORDER.front(input, 'repo')", o), ["repo", "effort", "project"]);
+  assert.deepEqual(run("ORDER.add(input, 'repo')", o), ["model", "effort", "project", "repo"]);
+  assert.deepEqual(run("ORDER.add(input, 'effort')", o), o);
+  assert.deepEqual(run("ORDER.remove(input, 'effort')", o), ["model", "project"]);
+  assert.deepEqual(run("ORDER.remove(input, 'model')", ["model"]), ["model"], "the last level stays");
+  assert.deepEqual(run("ORDER.move(input, 'project', 0)", o), ["project", "model", "effort"]);
+  assert.deepEqual(run("ORDER.move(input, 'model', 1)", o), ["effort", "model", "project"]);
+  assert.deepEqual(run("ORDER.move(input, 'model', 99)", o), ["effort", "project", "model"]);
+  assert.deepEqual(run("ORDER.move(input, 'model', -1)", o), o);
+  assert.deepEqual(run("ORDER.move(input, 'repo', 0)", o), o);
+  // Setting a level: a category from elsewhere in the order moves there, a new one takes the level's place or is added.
+  assert.deepEqual(run("ORDER.put(input, 1, 'project')", o), ["model", "project", "effort"]);
+  assert.deepEqual(run("ORDER.put(input, 1, 'repo')", o), ["model", "repo", "project"]);
+  assert.deepEqual(run("ORDER.put(input, 2, 'repo')", ["model", "effort"]), ["model", "effort", "repo"]);
+  assert.deepEqual(run("ORDER.put(input, 1, 'repo')", ["model"]), ["model", "repo"]);
+  assert.deepEqual(run("ORDER.trim(input, 2)", o), ["model", "effort"]);
+  assert.deepEqual(run("ORDER.trim(input, 0)", o), ["model"]);
+  // No change touches the order it was given.
+  assert.deepEqual(o, ["model", "effort", "project"]);
+  // Only a list of different known categories, at least one, becomes the page's order.
+  assert.equal(p.run("setOrder(input)", ["model", "model"]), false);
+  assert.equal(p.run("setOrder(input)", []), false);
+  assert.equal(p.run("setOrder(input)", ["model", "nope"]), false);
+  assert.deepEqual(order(p), ["parent", "where"]);
+});
+
+test("the order row adds a level with +, removes one with ✕, and says the new order", async () => {
+  const p = await boot({ file: seal(mixed()) });
+  // A chip per level, the first one filled, each with a grip and a ✕, then the categories still to add.
+  assert.match(orderRow(p), /<span class="lvl first"><button class="grip" data-grip="parent" aria-label="Parent surface, level 1 of 2\. Left and Right arrows move it\.">/);
+  assert.match(orderRow(p), /<span class="lvl"><button class="grip" data-grip="where"/);
+  assert.equal((orderRow(p).match(/class="then"/g) || []).length, 1);
+  const offered = () => [...orderRow(p).match(/<select data-add[\s\S]*?<\/select>/)[0].matchAll(/<option value="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(offered().length, 13);
+  assert.ok(!offered().includes("parent") && !offered().includes("where"));
+  pick(p, { add: "" }, "project");
+  assert.deepEqual(order(p), ["parent", "where", "project"]);
+  assert.equal(p.els["#said"].textContent, "Order: Parent surface, then Ran on, then Project.");
+  assert.ok(!offered().includes("project"));
+  // An unknown category, or the select's own first line, adds nothing.
+  pick(p, { add: "" }, "");
+  pick(p, { add: "" }, "constructor");
+  assert.deepEqual(order(p), ["parent", "where", "project"]);
+  click(p, { unlevel: "where" });
+  assert.deepEqual(order(p), ["parent", "project"]);
+  assert.equal(p.els["#said"].textContent, "Order: Parent surface, then Project.");
+  click(p, { unlevel: "parent" });
+  assert.deepEqual(order(p), ["project"]);
+  // The last level has no ✕, and its chip does not offer to move.
+  assert.doesNotMatch(orderRow(p), /data-unlevel/);
+  assert.match(orderRow(p), /<div class="order solo"/);
+  assert.match(orderRow(p), /aria-label="Project, level 1 of 1\."/);
+  click(p, { unlevel: "project" });
+  assert.deepEqual(order(p), ["project"]);
+  // With every category in the order there is nothing left to add.
+  p.run("setOrder(DIMS.map(([k]) => k)); render()");
+  assert.doesNotMatch(orderRow(p), /data-add|class="add"/);
+  assert.equal((orderRow(p).match(/data-grip=/g) || []).length, 15);
+});
+
+test("with a chip's grip focused, Left and Right move it along the order and the focus stays on it", async () => {
+  const p = await boot({ file: seal(mixed()) });
+  pick(p, { add: "" }, "project");
+  const focused = [];
+  const grips = ["parent", "where", "project"].map((k) => ({ dataset: { grip: k }, focus() { focused.push(k); } }));
+  p.ctx.document.activeElement = grips[1];
+  p.ctx.document.querySelectorAll = (q) => (q === "[data-grip]" ? grips : []);
+  const key = (k, target = grips[1]) => { let stopped = false; p.listeners.keydown({ key: k, target, preventDefault() { stopped = true; } }); return stopped; };
+  assert.equal(key("ArrowRight"), true);
+  assert.deepEqual(order(p), ["parent", "project", "where"]);
+  assert.deepEqual(focused, ["where"]);
+  assert.equal(p.els["#said"].textContent, "Order: Parent surface, then Project, then Ran on.");
+  // At the end of the order it stays, and the page does not take the key for the zoom's five minutes.
+  const bucket = p.run("state.bucket");
+  assert.equal(key("ArrowRight"), true);
+  assert.deepEqual(order(p), ["parent", "project", "where"]);
+  assert.equal(p.run("state.bucket"), bucket);
+  key("ArrowLeft"); key("ArrowLeft");
+  assert.deepEqual(order(p), ["where", "parent", "project"]);
+  assert.equal(p.store.get("sliceOrder"), '["where","parent","project"]');
+});
+
+test("the table's two selects set levels 2 and 3 of the order, and Flat trims it to two", async () => {
+  const p = await boot({ file: seal(mixed()) });
+  pick(p, { cross: "" }, "model");
+  assert.deepEqual(order(p), ["parent", "model"]);
+  pick(p, { depth: "" }, "project");
+  pick(p, { add: "" }, "repo");
+  assert.deepEqual(order(p), ["parent", "model", "project", "repo"]);
+  // A category from deeper in the order moves up to the level, and the one it displaces moves down.
+  pick(p, { cross: "" }, "project");
+  assert.deepEqual(order(p), ["parent", "project", "model", "repo"]);
+  pick(p, { depth: "" }, "effort");
+  assert.deepEqual(order(p), ["parent", "project", "effort", "repo"]);
+  // The model's third slice is level 3, and its columns level 2.
+  assert.deepEqual(plain(p.run("[state.cube.cols.length > 0, state.cube.layers.map((l) => l.key)]")), [true, ["high", "~none"]]);
+  pick(p, { depth: "" }, "");
+  assert.deepEqual(order(p), ["parent", "project"]);
+  assert.doesNotMatch(p.app(), /id="cube"/);
+  // With one level the table has nothing to read it against: its select adds level 2.
+  click(p, { unlevel: "project" });
+  assert.doesNotMatch(p.app(), /<div class="cross">|data-depth/);
+  assert.match(p.app(), /<select data-cross aria-label="Cross with"><option value="">Add a second<\/option>/);
+  pick(p, { cross: "" }, "");
+  assert.deepEqual(order(p), ["parent"]);
+  pick(p, { cross: "" }, "where");
+  assert.deepEqual(order(p), ["parent", "where"]);
+  assert.match(p.app(), /<div class="cross">/);
+  assert.doesNotMatch(p.app(), /Add a second/);
+});
+
+test("a saved order is used only when it is a list of different known categories", async () => {
+  const good = await boot({ saved: { sliceOrder: '["model","effort","project"]' }, hash: "#demo" });
+  assert.deepEqual(order(good), ["model", "effort", "project"]);
+  for (const bad of ['["parent","parent"]', "[]", '["nope"]', '["model",5]', "not json", '{"0":"model","length":1}', "null", '"model"', JSON.stringify(Array.from({ length: 16 }, () => "model")), '["constructor"]', '["__proto__"]']) {
+    const p = await boot({ saved: { sliceOrder: bad }, hash: "#demo" });
+    assert.deepEqual(order(p), ["parent", "where"], bad);
+    assert.match(p.app(), /data-grip="parent"/);
+    // What was saved is left as it is until the order is next changed.
+    assert.equal(p.store.get("sliceOrder"), bad);
+  }
+  // A device that refuses storage still gets the default, and a change lasts the visit.
+  const p = await boot({ hash: "#demo" });
+  p.ctx.localStorage.setItem = () => { throw new Error("storage is off"); };
+  click(p, { dim: "model" });
+  assert.deepEqual(order(p), ["model", "where"]);
+});
+
+// The week's Totals: the heading, with its button when the list nests, and the list.
+const weekTotals = (p) => { const a = p.app(), h = a.indexOf("<h2>Totals"), from = a.slice(h - 21, h) === '<div class="headrow">' ? h - 21 : h; return a.slice(from, a.indexOf("</ul>", from)); };
+const outlineOf = (p, open = true) => plain(p.run("outline(meterParts(state.model), state.order, () => input)", open));
+
+test("totals nest in the order: a line opens to the next level's groups, which add up to it", async () => {
+  const p = await boot({ file: seal(mixed()) });
+  click(p, { dim: "project" });
+  // Shut, the outline is level 1 as ever, each line with a chevron except use with no log, which is the same at every level.
+  assert.deepEqual(outlineOf(p, false).map((l) => [l.level, l.key, l.kids]), [[1, "Project A", true], [1, "Project B", true], [1, "No project", true], [1, "~none", false]]);
+  assert.match(weekTotals(p), /<div class="headrow"><h2>Totals <span class="sub">week, % of meter<\/span><\/h2><button data-openall="w">Open all<\/button><\/div><ul class="bars tree">/);
+  assert.match(weekTotals(p), /<li class="l1"><button class="tw" data-tw="w\[\[&quot;project&quot;,&quot;Project A&quot;\]\]" aria-expanded="false" aria-label="Project A by Ran on">/);
+  assert.match(weekTotals(p), /<li class="l1"><span><\/span><button data-only="~none"/);
+  assert.doesNotMatch(weekTotals(p), /data-path/);
+  // The chevron opens one line, and it stays open through a redraw.
+  click(p, { tw: 'w[["project","Project A"]]' });
+  p.run("render()");
+  assert.match(weekTotals(p), /data-tw="w\[\[&quot;project&quot;,&quot;Project A&quot;\]\]" aria-expanded="true"/);
+  assert.match(weekTotals(p), /<li class="l2 end" style="--in:1"><span><\/span><button data-path="\[\[&quot;project&quot;,&quot;Project A&quot;\],\[&quot;where&quot;,&quot;WSL&quot;\]\]" aria-pressed="false"><span class="what">WSL<\/span>/);
+  assert.equal((weekTotals(p).match(/data-path/g) || []).length, 1);
+  // The zoom's totals are a list of their own: opening one there leaves the week's alone.
+  assert.match(p.app(), /<button data-openall="z">Open all<\/button>/);
+  assert.match(p.app(), /data-tw="z\[\[&quot;project&quot;,&quot;Project A&quot;\]\]" aria-expanded="false"/);
+  click(p, { tw: 'w[["project","Project A"]]' });
+  assert.doesNotMatch(weekTotals(p), /data-path|aria-expanded="true"/);
+  // Open all opens every level to the bottom; then the button shuts them.
+  pick(p, { add: "" }, "surface");
+  click(p, { openall: "w" });
+  assert.match(weekTotals(p), /<button data-openall="w">Close all<\/button>/);
+  const lines = outlineOf(p);
+  assert.deepEqual(lines.map((l) => [l.level, l.key]), [[1, "Project A"], [2, "WSL"], [3, "thread"], [3, "subagent"], [1, "Project B"], [2, "Cloud"], [3, "thread"], [1, "No project"], [2, "Windows"], [3, "headless"], [1, "~none"]]);
+  assert.equal((weekTotals(p).match(/<li /g) || []).length, lines.length);
+  // Every line's children add up to it, and a child's bar is on level 1's scale in its top line's color.
+  const top = Math.max(...lines.filter((l) => l.level === 1).map((l) => l.value));
+  lines.forEach((l, i) => {
+    const kids = [];
+    for (let j = i + 1; j < lines.length && lines[j].level > l.level; j++) if (lines[j].level === l.level + 1) kids.push(lines[j]);
+    if (kids.length) assert.ok(Math.abs(kids.reduce((a, k) => a + k.value, 0) - l.value) < 1e-9, l.key);
+  });
+  assert.deepEqual(lines.slice(0, 4).map((l) => l.color), Array(4).fill(lines[0].color));
+  assert.ok(weekTotals(p).includes(`<span class="what">Project threads</span><span class="share"><i style="width:${(lines[2].value / top) * 100}%;background:${lines[0].color}"></i></span><span class="num">2.0%</span>`));
+  assert.match(weekTotals(p), /<li class="l3 end" style="--in:2"><span><\/span><button data-path=[^>]*><span class="what">Subagents</);
+  click(p, { openall: "w" });
+  assert.match(weekTotals(p), /<button data-openall="w">Open all<\/button>/);
+  assert.doesNotMatch(weekTotals(p), /data-path/);
+  // An unknown list is not opened.
+  click(p, { openall: "constructor" });
+  assert.deepEqual(plain(p.run("[...state.opened]")), []);
+});
+
+test("a nested line's groups stand in their dimension's one order, whatever was used most", async () => {
+  const t = Math.floor((T - 2 * H) / 300) * 300;
+  const models = ["claude-fable-5-2", "claude-opus-5-5"], efforts = ["max", "high", "low", "medium"];
+  // Fable's efforts by use are max, high, low; Opus's are low, medium.
+  const rows = [[0, 0, 2], [0, 2, 0.4], [0, 1, 1], [1, 3, 0.2], [1, 2, 0.9]].map(([m, e, points], i) => { const r = row(t + 300 * i, points); r[3] = m; r[4] = e; return r; });
+  const p = await boot({ file: seal(doc({ rows, models, efforts, meter: [[T - 3 * H, 0, 0, RESET], [T - H, 15, 1, RESET]] })) });
+  p.run("setOrder(['model', 'effort']); render()");
+  const lines = outlineOf(p).filter((l) => !l.key.startsWith("~"));
+  assert.deepEqual(lines.map((l) => [l.level, l.key]), [[1, "opus-5-5"], [2, "low"], [2, "medium"], [1, "fable-5-2"], [2, "low"], [2, "high"], [2, "max"]]);
+  assert.deepEqual(lines.map((l) => +l.value.toFixed(9)), [1.1, 0.9, 0.2, 3.4, 0.4, 1, 2]);
+  // The other way round, each effort's models run from the smallest model to the largest.
+  p.run("setOrder(['effort', 'model']); render()");
+  assert.deepEqual(outlineOf(p).filter((l) => !l.key.startsWith("~")).map((l) => [l.level, l.key]),
+    [[1, "low"], [2, "opus-5-5"], [2, "fable-5-2"], [1, "medium"], [2, "opus-5-5"], [1, "high"], [2, "fable-5-2"], [1, "max"], [2, "fable-5-2"]]);
+});
+
+test("past eight groups under a line the rest are one last line, so the lines still add up to their parent", async () => {
+  // Nine projects, each on eleven models: the smallest three models of a project are folded together.
+  const d = doc({ meter: [[T - 2 * H, 10, 1, RESET], [T - H, 70, 1, RESET]], models: Array.from({ length: 11 }, (_, i) => "claude-model-" + String.fromCharCode(97 + i)) });
+  d.sessions = Array.from({ length: 9 }, (_, i) => ({ id: "s" + i, title: "Work " + i, surface: "thread", repo: "repo-" + i, root: "wsl", prs: [], project: "Project " + i }));
+  d.rows = [];
+  d.sessions.forEach((_, s) => d.models.forEach((_, m) => { const r = row(T - 2 * H + 300, 0.02 * (m + 1) * (s + 1)); r[1] = s; r[3] = m; d.rows.push(r); }));
+  const p = await boot({ file: seal(d) });
+  p.run("setOrder(['project', 'model']); render()");
+  const lines = outlineOf(p), at = lines.findIndex((l) => l.key === "Project 8"), under = lines.slice(at + 1, at + 10);
+  assert.deepEqual(under.slice(0, 8).map((l) => l.key), ["d", "e", "f", "g", "h", "i", "j", "k"].map((c) => "model-" + c));
+  assert.deepEqual([under[8].more, under[8].level, under[8].key], [3, 2, undefined]);
+  assert.ok(Math.abs(under.reduce((a, l) => a + l.value, 0) - lines[at].value) < 1e-9);
+  assert.ok(Math.abs(under[8].value - lines[at].value * (6 / 66)) < 1e-9);
+  // The folded line is not one group, so it is not a button, and it closes its parent's lines.
+  click(p, { openall: "w" });
+  assert.match(weekTotals(p), /<li class="l2 more end" style="--in:1"><span><\/span><span class="line"><span class="what">3 more<\/span><span class="share"><i style="width:[\d.e-]+%;background:var\(--c\d\)"><\/i><\/span><span class="num">[\d.]+%<\/span><\/span><\/li>/);
+  assert.equal((weekTotals(p).match(/class="l2 more end"/g) || []).length, 9);
+  // One past the limit is shown as itself: a line saying "1 more" would take the same room.
+  p.run("setOrder(['model', 'project']); render()");
+  const other = outlineOf(p);
+  assert.equal(other.filter((l) => l.more).length, 0);
+  assert.equal(other.filter((l) => l.level === 2).length, 11 * 9);
+  // Level 1 keeps its twelve largest, as it always has.
+  assert.equal(other.filter((l) => l.level === 1).length, 12);
+});
+
+test("with one level in the order, Totals are the plain list they always were", async () => {
+  const p = await boot({ file: seal(mixed()) });
+  click(p, { dim: "project" });
+  const rows = () => [...p.app().matchAll(/<button data-only="([^"]*)" aria-pressed="(?:true|false)"><span class="what">(.*?)<\/button>/g)].map((m) => [m[1], m[2]]);
+  const nested = rows();
+  assert.equal(nested.length, 8, "four lines for the week and four for the zoom");
+  click(p, { unlevel: "where" });
+  assert.deepEqual(order(p), ["project"]);
+  assert.match(p.app(), /<h2>Totals <span class="sub">week, % of meter<\/span><\/h2><ul class="bars"><li><button data-only="Project A" aria-pressed="false"><span class="what"><span class="sw" style="background-color:var\(--c0\)"><\/span>Project A<\/span><span class="share"><i style="width:100%;background:var\(--c0\)"><\/i><\/span><span class="num">2\.3%<\/span><\/button><\/li>/);
+  assert.match(p.app(), /<h2>Totals <span class="sub">zoom<\/span><\/h2><ul class="bars"><li><button data-only=/);
+  assert.doesNotMatch(p.app(), /class="tw"|data-openall|class="headrow"|bars tree|data-path/);
+  // The same lines, names, bars and figures as level 1 of the outline.
+  assert.deepEqual(rows(), nested);
+  click(p, { only: "Project B" });
+  assert.deepEqual(plain(p.run("state.filters")), { project: "Project B" });
+});
+
+test("hostile names in nested lines are escaped, and their line still filters by them", async () => {
+  const d = mixed(), evil = '"><img src=x onerror=1>\'&';
+  d.sessions[0].project = evil;
+  const p = await boot({ file: seal(d) });
+  p.run("setOrder(['where', 'project', 'surface']); render()");
+  click(p, { openall: "w" });
+  click(p, { openall: "z" });
+  assert.doesNotMatch(p.app(), /<img|onerror=1>'/);
+  assert.match(p.app(), /<span class="what">&quot;&gt;&lt;img src=x onerror=1&gt;&#39;&amp;<\/span>/);
+  // What the browser hands back from the line's data is the path itself.
+  const unesc = (s) => s.replace(/&(amp|lt|gt|quot|#39);/g, (m) => ({ "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'" }[m]));
+  const paths = [...weekTotals(p).matchAll(/data-path="([^"]*)"/g)].map((m) => JSON.parse(unesc(m[1])));
+  const mine = paths.filter((path) => path[0][1] === "WSL");
+  assert.deepEqual(mine, [[["where", "WSL"], ["project", evil]], [["where", "WSL"], ["project", evil], ["surface", "thread"]], [["where", "WSL"], ["project", evil], ["surface", "subagent"]]]);
+  const twists = [...weekTotals(p).matchAll(/data-tw="([^"]*)"/g)].map((m) => unesc(m[1]));
+  assert.ok(twists.includes('w' + JSON.stringify([["where", "WSL"], ["project", evil]])));
+  click(p, { path: JSON.stringify(mine[1]) });
+  assert.deepEqual(plain(p.run("state.filters")), { where: "WSL", project: evil, surface: "thread" });
+  assert.doesNotMatch(p.app(), /<img/);
+});
+
+test("a tap on a nested line shows only that combination, one filter per level, and Undo takes it back", async () => {
+  const p = await boot({ file: seal(mixed()) });
+  p.run("setOrder(['project', 'where', 'surface']); render()");
+  click(p, { openall: "w" });
+  const path = [["project", "Project A"], ["where", "WSL"], ["surface", "subagent"]];
+  click(p, { path: JSON.stringify(path.slice(0, 2)) });
+  assert.deepEqual(plain(p.run("state.filters")), { project: "Project A", where: "WSL" });
+  assert.match(p.app(), /data-drop="project">Project: Project A/);
+  assert.match(p.app(), /data-drop="where">Ran on: WSL/);
+  // The line and its parent both read as pressed, and everything else on the page shows only that combination.
+  assert.match(weekTotals(p), /<button data-only="Project A" aria-pressed="true">/);
+  assert.match(weekTotals(p), /<button data-path="\[\[&quot;project&quot;,&quot;Project A&quot;\],\[&quot;where&quot;,&quot;WSL&quot;\]\]" aria-pressed="true">/);
+  assert.doesNotMatch(p.app(), /Cloud thread|Nightly run/);
+  click(p, { path: JSON.stringify(path) });
+  assert.deepEqual(plain(p.run("state.filters")), { project: "Project A", where: "WSL", surface: "subagent" });
+  // A second tap on a pressed line takes off its own level's filter.
+  click(p, { path: JSON.stringify(path) });
+  assert.deepEqual(plain(p.run("state.filters")), { project: "Project A", where: "WSL" });
+  // Each tap was a step: Undo goes back through them, and Back does too.
+  click(p, { undo: "1" });
+  assert.deepEqual(plain(p.run("state.filters")), { project: "Project A", where: "WSL", surface: "subagent" });
+  p.ctx.history.back();
+  p.ctx.history.back();
+  assert.deepEqual(plain(p.run("state.filters")), {});
+  assert.match(p.app(), /Cloud thread/);
+  // A path that is not a list of known categories and names changes nothing and is not a step.
+  const steps = p.ctx.history.length;
+  for (const bad of ["", "{}", "[]", '[["constructor","x"]]', '[["project",5]]', '[["project"]]', '[["project","Project A"],"where"]']) click(p, { path: bad });
+  assert.deepEqual(plain(p.run("state.filters")), {});
+  assert.equal(p.ctx.history.length, steps);
+});
+
+// The order row as the drag code meets it: three chips 100 wide on one line, 110 apart.
+function fakeRow(names) {
+  const box = (i) => ({ left: i * 110, right: i * 110 + 100, top: 0, bottom: 44, width: 100, height: 44 });
+  const slot = { hidden: true, style: {} };
+  const row = { getBoundingClientRect: () => ({ left: 0, top: 0 }), querySelector: () => slot };
+  const chips = names.map((_, i) => ({ classes: [], classList: { add(c) { chips[i].classes.push(c); } }, vars: {}, style: { setProperty(k, v) { chips[i].vars[k] = v; } }, getBoundingClientRect: () => box(i) }));
+  row.querySelectorAll = () => chips;
+  const grips = names.map((k, i) => {
+    const grip = { dataset: { grip: k }, held: null, setPointerCapture(id) { grip.held = id; }, releasePointerCapture() { grip.held = null; },
+      closest: (q) => ({ "[data-grip]": grip, ".lvl": chips[i], ".order": row, ".step": { getBoundingClientRect: () => box(i) } }[q] ?? null) };
+    return grip;
+  });
+  return { slot, chips, grips };
+}
+
+test("a chip is dragged by its grip: it follows the pointer, a mark shows where it lands, and letting go moves it", async () => {
+  const p = await boot({ file: seal(mixed()) });
+  pick(p, { add: "" }, "project");
+  const { slot, chips, grips } = fakeRow(["parent", "where", "project"]);
+  const at = (x, y = 20, id = 7) => ({ pointerId: id, pointerType: "touch", clientX: x, clientY: y, target: grips[2] });
+  p.listeners.pointerdown(at(270));
+  assert.equal(grips[2].held, 7);
+  // A press that has not moved is not a drag yet.
+  p.listeners.pointermove(at(272));
+  assert.deepEqual([chips[2].classes, slot.hidden], [[], true]);
+  // Another finger does not move it.
+  p.listeners.pointermove(at(10, 20, 8));
+  assert.deepEqual(chips[2].classes, []);
+  // Over the left half of the first chip: it would land in front, and the mark stands there.
+  p.listeners.pointermove(at(30, 26));
+  assert.deepEqual(chips[2].classes, ["held"]);
+  assert.deepEqual(chips[2].vars, { "--dx": "-240px", "--dy": "6px" });
+  assert.deepEqual([slot.hidden, slot.style.left, slot.style.height], [false, "-4px", "44px"]);
+  assert.equal(p.run("hold.to"), 0);
+  // Past the middle of the first chip: between the first and the second.
+  p.listeners.pointermove(at(60));
+  assert.equal(p.run("hold.to"), 1);
+  assert.equal(slot.style.left, "106px");
+  // Back over its own place nothing would change, and the mark says so.
+  p.listeners.pointermove(at(260));
+  assert.equal(p.run("hold.to"), 2);
+  assert.equal(slot.style.left, "216px");
+  // The page refreshing itself does not redraw under a chip in the hand: the redraw waits.
+  const before = p.app();
+  p.run("state.rateBy = 'day'; render()");
+  assert.equal(p.app(), before);
+  assert.equal(p.run("hold.stale"), true);
+  p.listeners.pointermove(at(60));
+  // The order changes only when the chip is let go, and the redraw that waited comes with it.
+  assert.deepEqual(order(p), ["parent", "where", "project"]);
+  p.listeners.pointerup(at(60));
+  assert.deepEqual(order(p), ["parent", "project", "where"]);
+  assert.equal(p.run("hold"), null);
+  assert.equal(grips[2].held, null);
+  assert.notEqual(p.app(), before);
+  assert.match(p.app(), /data-rate="day" aria-pressed="true"/);
+  assert.equal(p.els["#said"].textContent, "Order: Parent surface, then Project, then Ran on.");
+  assert.equal(p.store.get("sliceOrder"), '["parent","project","where"]');
+});
+
+test("Escape, or the browser taking the pointer away, puts a dragged chip back; a tap on a grip moves nothing", async () => {
+  const p = await boot({ file: seal(mixed()) });
+  pick(p, { add: "" }, "project");
+  const { grips } = fakeRow(["parent", "where", "project"]);
+  const at = (x, grip = grips[0]) => ({ pointerId: 3, pointerType: "mouse", button: 0, clientX: x, clientY: 20, target: grip });
+  const start = ["parent", "where", "project"];
+  p.listeners.pointerdown(at(50));
+  p.listeners.pointermove(at(400));
+  assert.equal(p.run("hold.to"), 2);
+  let stopped = false;
+  p.listeners.keydown({ key: "Escape", target: {}, preventDefault() { stopped = true; } });
+  assert.deepEqual([order(p), p.run("hold"), stopped], [start, null, true]);
+  // The pointer coming up afterwards finds nothing in the hand.
+  p.listeners.pointerup(at(400));
+  assert.deepEqual(order(p), start);
+  // So does the window losing the keyboard, a mouse that comes back with its button up, and a second press.
+  const lose = { pointercancel: () => p.listeners.pointercancel(at(400)), lostpointercapture: () => p.listeners.lostpointercapture(at(400)), blur: () => p.listeners["win:blur"]({}),
+    "a mouse let go outside the window": () => p.listeners.pointermove({ ...at(420), buttons: 0 }), "a second press": () => p.listeners.pointerdown({ ...at(900), pointerId: 4, target: { closest: () => null } }) };
+  for (const [lost, happens] of Object.entries(lose)) {
+    p.listeners.pointerdown(at(50));
+    p.listeners.pointermove({ ...at(400), buttons: 1 });
+    assert.equal(p.run("hold.to"), 2, lost);
+    happens();
+    assert.deepEqual([order(p), p.run("hold")], [start, null], lost);
+  }
+  // A press and release in place is a tap, and a tap on a grip changes nothing.
+  const before = p.app();
+  p.listeners.pointerdown(at(50));
+  p.listeners.pointerup(at(51));
+  assert.deepEqual([order(p), p.run("hold"), p.app() === before], [start, null, true]);
+  // Only the main mouse button picks a chip up, and a lone level has nowhere to go.
+  p.listeners.pointerdown({ ...at(50), button: 2 });
+  assert.equal(p.run("hold"), null);
+  p.run("setOrder(['parent']); render()");
+  p.listeners.pointerdown(at(50));
+  assert.equal(p.run("hold"), null);
+  // Other keys do nothing while a chip is held, so the zoom does not move under it.
+  p.run("setOrder(input); render()", start);
+  p.listeners.pointerdown(at(50));
+  const bucket = p.run("state.bucket");
+  p.listeners.keydown({ key: "ArrowRight", target: {}, preventDefault() {} });
+  assert.equal(p.run("state.bucket"), bucket);
+  p.listeners.pointerup(at(50));
+});
+
+test("a chip let go lands by reading the rows of a wrapped order left to right, top to bottom", async () => {
+  const p = await boot({ file: seal(doc()) });
+  // Two chips on the first row and one on the second.
+  const rects = [{ left: 0, right: 100, top: 0, bottom: 44 }, { left: 110, right: 210, top: 0, bottom: 44 }, { left: 0, right: 100, top: 50, bottom: 94 }];
+  const land = (x, y) => p.run("landing(input.rects, input.x, input.y)", { rects, x, y });
+  assert.equal(land(10, 20), 0);
+  assert.equal(land(60, 20), 1);
+  assert.equal(land(170, 20), 2);
+  // Past the end of the first row is still before the second row's first chip.
+  assert.equal(land(400, 20), 2);
+  assert.equal(land(10, 70), 2);
+  assert.equal(land(80, 70), 3);
+  assert.equal(land(300, 200), 3);
+  // Above the row is the front; in the gap between rows is the start of the lower one.
+  assert.equal(land(300, -30), 0);
+  assert.equal(land(300, 47), 2);
 });

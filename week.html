@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-uq9Zl4SFNZdXZwfOnpbkrYUJ3E3q5QXzQiM+Q/h2xB8=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wL9cq4FVLRaS6xHIyzzWUZbkKzbCI6CmQ1obUoHrthU=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -51,6 +51,41 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible,summary:focus-visi
 .strip{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain}
 .strip::-webkit-scrollbar{display:none}
 .strip button{flex:0 0 auto}
+/* A category's place in the order, on its chip in the strip. */
+.ord{flex:0 0 auto;width:16px;height:16px;border-radius:50%;font:600 11px/16px var(--mono);letter-spacing:0;text-align:center;background:var(--ink);color:var(--paper)}
+.strip button.in{border-color:var(--ink)}
+/* The order row: one chip per level, moved by its grip. A long order wraps, so every level stays in sight. */
+.order{display:flex;flex-wrap:wrap;align-items:center;gap:6px 2px;margin-top:8px;position:relative;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.order .step{display:inline-flex;align-items:center;gap:2px;flex:0 0 auto}
+.order .then{flex:0 0 auto;width:10px;height:14px;fill:none;stroke:var(--faint);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.order .lvl{display:inline-flex;align-items:stretch;min-height:44px;border:1px solid var(--ink);border-radius:10px;background:var(--sheet);color:var(--ink);transition:box-shadow .15s,border-color .15s}
+.order .lvl button{border:0;min-width:0;min-height:0;color:inherit}
+.order .grip:active{transform:none;opacity:1}
+/* A thumb on the grip moves the chip at once: the browser does not wait to see whether it is a scroll. */
+.order .grip{gap:5px;padding:0 2px 0 7px;font-size:12.5px;letter-spacing:.04em;border-radius:10px 0 0 10px;cursor:grab;touch-action:none}
+.order .grip:last-child{padding-right:10px;border-radius:10px}
+.order.solo .grip{cursor:default}
+svg.dots{flex:0 0 auto;width:8px;height:16px;fill:none;stroke:var(--faint);stroke-width:2.6;stroke-linecap:round;pointer-events:none}
+.order .lvl button.x{width:26px;padding:0;border-radius:0 10px 10px 0;color:var(--faint)}
+.order .lvl button.x svg.icon{width:12px;height:12px}
+.order .lvl.first{background:var(--ink);color:var(--paper)}
+.order .lvl.first svg.dots{stroke:var(--paper);opacity:.6}
+.order .lvl.first button.x{color:var(--paper);opacity:.75}
+/* A chip in the hand follows the pointer, and a mark shows where it will land. */
+.order .lvl.held{position:relative;z-index:2;border-color:var(--zoom);background:var(--sheet);color:var(--ink);box-shadow:0 10px 22px #0004;transform:translate(var(--dx,0px),var(--dy,0px)) rotate(-2deg)}
+.order .lvl.held .grip{cursor:grabbing}
+.order .lvl.held svg.dots{stroke:var(--faint);opacity:1}
+.order .lvl.held button.x{color:var(--faint);opacity:1}
+.order .slot{position:absolute;width:3px;border-radius:2px;background:var(--mark);pointer-events:none}
+.order .add{position:relative;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:44px;min-height:44px;margin-left:4px;border:1px dashed var(--ink2);border-radius:10px;cursor:pointer}
+.order .add svg.icon{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.order .add select{position:absolute;inset:0;width:100%;height:100%;min-height:0;padding:0;border:0;opacity:0;cursor:pointer}
+.order .add:focus-within{outline:2px solid var(--mark);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){
+  .order .lvl{transition:none}
+  .order .lvl.held{transform:translate(var(--dx,0px),var(--dy,0px))}
+}
+.said{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .legend{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .legend button{min-height:44px;text-transform:none;letter-spacing:0;font:14px var(--text);border-radius:18px}
 .legend button.off{opacity:.4}
@@ -117,6 +152,30 @@ svg text.what{font:italic 12px var(--text);paint-order:stroke;stroke:var(--sheet
 .bars .share i{display:block;height:100%}
 .bars .num{font:13px var(--mono);text-align:right}
 .bars.risers button{grid-template-columns:22px minmax(0,1fr) auto 4.5ch;min-height:44px}
+/* Totals as an outline nested in the order. Each level's bars are thinner and lighter, on the first level's scale. */
+.headrow{display:flex;align-items:flex-end;justify-content:space-between;gap:8px;margin:22px 0 6px}
+.headrow h2{margin:0 0 4px}
+.tree li{display:grid;grid-template-columns:30px minmax(0,1fr);align-items:stretch;min-height:44px;border-bottom:1px solid var(--rule2)}
+.tree li.end{border-bottom-color:var(--rule)}
+.tree li button,.tree li .line{border-bottom:0}
+/* A pressed line is marked across its whole width, chevron included. */
+.tree li:has(> button[aria-pressed="true"]){background:var(--rule2);border-bottom-color:var(--rule)}
+.tree li button[aria-pressed="true"]{background:transparent}
+.tree li button.tw{display:inline-flex;width:30px;min-width:30px;padding:0;color:var(--ink2);border-radius:6px}
+.tree .tw svg.icon{width:14px;height:14px}
+.tree .line{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) 5.2ch;gap:10px;align-items:center;padding:6px 0;font:15px/1.25 var(--text)}
+.tree .what{padding-left:calc(var(--in,0) * 17px)}
+.tree .l1 button,.tree .l1 .num{font-weight:600}
+/* Only the name gets smaller: the bars and figures of every level stay in the same columns. */
+.tree .l2 .what{font-size:14.5px}
+.tree .l2 .share{height:6px}
+.tree .l2 .share i{opacity:.72}
+.tree .l3 .what{font-size:14px}
+.tree .l3 .what,.tree .l3 .num{color:var(--ink2)}
+.tree .l3 .share{height:4px}
+.tree .l3 .share i{opacity:.45}
+.tree .more .line{font-style:italic}
+.tree li.more .what,.tree li.more .num{color:var(--faint)}
 .risers .mark{width:22px;height:22px;border-radius:50%;background:var(--ink);color:var(--paper);font:600 12px/22px var(--mono);text-align:center}
 .risers .when{font-size:13px;color:var(--faint);white-space:nowrap}
 .zoom{scroll-margin-top:calc(env(safe-area-inset-top) + var(--slicer,100px));margin-top:30px;border:2px solid var(--zoom);border-radius:16px;padding:0 10px 12px;background:var(--zoomwash)}
@@ -199,6 +258,7 @@ summary{cursor:pointer;font:600 13px var(--display);text-transform:uppercase;let
   </nav>
 </header>
 <div id="app"></div>
+<div id="said" class="said" aria-live="polite"></div>
 </main>
 <script>
 "use strict";
@@ -676,7 +736,52 @@ function busiest(list, week, span) {
 const RATES = [["hour", "Hour"], ["day", "Day"], ["both", "Both"]];
 const rateOf = (v) => (RATES.some(([k]) => k === v) ? v : "hour");
 function savedRate() { try { return rateOf(localStorage.getItem("rateBy")); } catch { return "hour"; } }
-const state = { doc: null, all: null, split: null, week: -1, span: 3 * HOUR, from: null, bucket: null, lane: null, dim: "parent", filters: {}, cross: "where", depth: null, layer: null, tower: null, cube: null, err: null, hours: null, groups: [], rateBy: savedRate(), refresh: null, full: false };
+
+// ---------- the order ----------
+// The page is read by one ordered list of different categories, at least one: level 1 slices everything, level 2
+// is the table's columns, level 3 the model's third slice, and Totals nest through all of them.
+const isDim = (k) => typeof k === "string" && DIMS.some(([d]) => d === k);
+const validOrder = (v) => Array.isArray(v) && v.length > 0 && v.length <= DIMS.length && v.every(isDim) && new Set(v).size === v.length;
+const DEFAULT_ORDER = ["parent", "where"];
+// Each change gives a new order and leaves the old one as it was.
+const ORDER = {
+  // A tap on the strip: a category already in the order comes to the front; another takes level 1's place.
+  front: (order, dim) => (order.includes(dim) ? [dim, ...order.filter((k) => k !== dim)] : [dim, ...order.slice(1)]),
+  add: (order, dim) => (order.includes(dim) ? order : [...order, dim]),
+  // The last level stays: there is always something to slice by.
+  remove: (order, dim) => (order.length > 1 ? order.filter((k) => k !== dim) : order),
+  // To a place among the others, counted from 0.
+  move(order, dim, to) {
+    if (!order.includes(dim)) return order;
+    const rest = order.filter((k) => k !== dim);
+    rest.splice(Math.max(0, Math.min(rest.length, to)), 0, dim);
+    return rest;
+  },
+  // The table's selects: a category already in the order moves to that level; another takes the level's place, or
+  // is added when the order is not that long yet.
+  put: (order, at, dim) => (order.includes(dim) ? ORDER.move(order, dim, at) : at < order.length ? order.map((k, i) => (i === at ? dim : k)) : [...order, dim]),
+  trim: (order, levels) => order.slice(0, Math.max(1, levels)),
+};
+// The order is kept on the device, and what comes back is checked like any other input.
+function savedOrder() {
+  try { const v = JSON.parse(localStorage.getItem("sliceOrder")); return validOrder(v) ? v : DEFAULT_ORDER.slice(); }
+  catch { return DEFAULT_ORDER.slice(); }
+}
+// The first three levels have names of their own; they are read from the order, so they cannot disagree with it.
+const state = { doc: null, all: null, split: null, week: -1, span: 3 * HOUR, from: null, bucket: null, lane: null, order: savedOrder(), filters: {}, layer: null, tower: null, cube: null, err: null, hours: null, groups: [], rateBy: savedRate(), refresh: null, full: false, opened: new Set(), lists: {},
+  get dim() { return this.order[0]; }, get cross() { return this.order[1] ?? null; }, get depth() { return this.order[2] ?? null; } };
+function setOrder(next) {
+  if (!validOrder(next) || (next.length === state.order.length && next.every((k, i) => k === state.order[i]))) return false;
+  const third = state.depth;
+  state.order = next;
+  state.lane = null; state.tower = null;
+  // A new third slice has other groups to lift out, and choosing one retries a model that failed to load.
+  if (state.depth !== third) { state.layer = null; if (state.depth) cube3d.again(); }
+  try { localStorage.setItem("sliceOrder", JSON.stringify(next)); } catch { /* the order lasts this visit */ }
+  return true;
+}
+// Said aloud for a screen reader after the order row changes it.
+function sayOrder() { $("#said").textContent = "Order: " + state.order.map(dimName).join(", then ") + "."; }
 
 const title = (e) => {
   if (e.routine) return e.routine.name;
@@ -961,6 +1066,20 @@ function filterBar() {
     `<button data-drop="${esc(dim)}">${esc(dimName(dim))}: ${esc(labelIn(dim, key, state.all))} ✕</button>`).join("")}</div>`;
 }
 
+// The order row, under the strip: a chip for each level with a grip to move it by and a ✕ to take it out (the last
+// level has none), then a + that adds one of the categories not in the order yet.
+const DOTS = '<svg class="dots" viewBox="0 0 8 16" aria-hidden="true"><path d="M2 3h.01M6 3h.01M2 8h.01M6 8h.01M2 13h.01M6 13h.01"/></svg>';
+const THEN = '<svg class="then" viewBox="0 0 10 14" aria-hidden="true"><path d="M2 2l5 5-5 5"/></svg>';
+function orderRow() {
+  const n = state.order.length, rest = DIMS.filter(([k]) => !state.order.includes(k));
+  const chips = state.order.map((k, i) => {
+    const name = esc(dimName(k));
+    return `<span class="step">${i ? THEN : ""}<span class="lvl${i ? "" : " first"}"><button class="grip" data-grip="${esc(k)}" aria-label="${name}, level ${i + 1} of ${n}.${n > 1 ? " Left and Right arrows move it." : ""}">${DOTS}${name}</button>${n > 1 ? `<button class="x" data-unlevel="${esc(k)}" aria-label="Remove ${name}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>` : ""}</span></span>`;
+  }).join("");
+  const add = rest.length ? `<label class="add"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><select data-add aria-label="Then by another category"><option value="">Then by…</option>${rest.map(([k, name]) => `<option value="${esc(k)}">${esc(name)}</option>`).join("")}</select></label>` : "";
+  return `<div class="order${n > 1 ? "" : " solo"}" role="group" aria-label="Order">${chips}${add}<span class="slot" hidden></span></div>`;
+}
+
 // One slice against another: every cell, and each row's and column's total. The rows and columns to show are the
 // largest ones, up to the limits, each side in its dimension's own order.
 function crossed(parts, downDim, acrossDim, maxDown = Infinity, maxAcross = Infinity) {
@@ -1033,14 +1152,15 @@ function cubeView(m) {
 
 // The week's meter use by the current slice against a second one. Tapping a number filters by both. A third slice
 // turns the table into a model above it.
+// Its columns are level 2 of the order and the third slice is level 3: the two selects set those levels.
 function crossTab(m) {
-  if (state.cross === state.dim) state.cross = state.dim === "where" ? "project" : "where";
-  if (state.depth === state.dim || state.depth === state.cross) state.depth = null;
+  const picker = `<select data-cross aria-label="Cross with">${state.cross ? "" : '<option value="">Add a second</option>'}${DIMS.filter(([k]) => k !== state.dim).map(([k, n]) => `<option value="${esc(k)}"${k === state.cross ? " selected" : ""}>${esc(n)}</option>`).join("")}</select>`;
+  // With one level in the order there is nothing to read it against yet.
+  if (!state.cross) { state.cube = null; return `<h2 class="crosshead">${esc(dimName(state.dim))} <span>× ${picker}</span></h2><p class="sub">Add a second category to read one against the other.</p>`; }
   const { cells, rows, down, across } = crossed(meterParts(m), state.dim, state.cross, 12, 10);
   const rowGroups = groups(state.dim, state.all), colGroups = groups(state.cross, state.all);
   const name = named_, top = Math.max(1e-9, ...cells.values());
-  const picker = `<select data-cross aria-label="Cross with">${DIMS.filter(([k]) => k !== state.dim).map(([k, n]) => `<option value="${k}"${k === state.cross ? " selected" : ""}>${n}</option>`).join("")}</select>`;
-  const third = `<select data-depth aria-label="Third slice"><option value="">${state.depth ? "Flat" : "Add a third"}</option>${DIMS.filter(([k]) => k !== state.dim && k !== state.cross).map(([k, n]) => `<option value="${k}"${k === state.depth ? " selected" : ""}>${n}</option>`).join("")}</select>`;
+  const third = `<select data-depth aria-label="Third slice"><option value="">${state.depth ? "Flat" : "Add a third"}</option>${DIMS.filter(([k]) => k !== state.dim && k !== state.cross).map(([k, n]) => `<option value="${esc(k)}"${k === state.depth ? " selected" : ""}>${esc(n)}</option>`).join("")}</select>`;
   const head = `<h2 class="crosshead">${esc(dimName(state.dim))} <span>× ${picker}</span> <span>× ${third}</span></h2>`;
   if (!down.length) { state.cube = null; return head + '<p class="sub">Nothing recorded.</p>'; }
   if (!state.depth) state.cube = null;
@@ -1050,14 +1170,79 @@ function crossTab(m) {
   }).join("")}</tr>`).join("")}</table></div>`;
 }
 
-// Totals by group, the twelve largest in their order: tap one to see only it everywhere.
-function totals(list) {
-  const sum = new Map();
-  for (const e of list) { const k = keyOf(e, state.dim); sum.set(k, (sum.get(k) || 0) + e.points); }
-  const rows = [...sum].sort((a, b) => b[1] - a[1]).filter(([, v]) => v > 0);
-  if (!rows.length) return '<p class="sub">Nothing recorded.</p>';
-  const max = rows[0][1], top = new Map(rows.slice(0, 12));
-  return `<ul class="bars">${sortKeys(state.dim, top.keys()).map((k) => [k, top.get(k)]).map(([k, v]) => { const g = groupOf(k); return `<li><button data-only="${esc(k)}" aria-pressed="${picked_() === k}"><span class="what">${sw(g)}${esc(g.label)}</span><span class="share"><i style="width:${(v / max) * 100}%;background:${g.color}"></i></span><span class="num">${pts(v)}%</span></button></li>`; }).join("")}</ul>`;
+// Totals as an outline nested in the order. Level 1 is its twelve largest groups; under each line that is open come
+// the largest groups of the next level within it, and so on down. Every level stands in its dimension's one order:
+// use only chooses which lines to keep. What a parent has past KID_LINES is one last line, so its lines add up to it.
+// The groups for use with no log are the same at every level, so nothing nests under them.
+const TOP_LINES = 12, KID_LINES = 8;
+function outline(list, order, isOpen) {
+  const out = [];
+  const under = (part, path, color) => {
+    const dim = order[path.length], level = path.length + 1, sum = new Map();
+    for (const e of part) { const k = keyOf(e, dim); sum.set(k, (sum.get(k) || 0) + e.points); }
+    const used = [...sum].sort((a, b) => b[1] - a[1]).filter(([, v]) => v > 0);
+    const keep = level === 1 ? TOP_LINES : used.length > KID_LINES + 1 ? KID_LINES : used.length, kept = new Map(used.slice(0, keep));
+    const known = groups(dim, state.all);
+    for (const k of sortKeys(dim, kept.keys())) {
+      const g = named_(known, k), here = path.concat([[dim, k]]), shade = level === 1 ? g.color : color;
+      const kids = level < order.length && k !== GUESS && k !== NONE, open = kids && isOpen(here);
+      out.push({ level, path: here, key: k, label: g.label, color: shade, hatch: level === 1 && !!g.hatch, value: kept.get(k), kids, open });
+      if (open) under(part.filter((e) => keyOf(e, dim) === k), here, shade);
+    }
+    if (level > 1 && used.length > keep) out.push({ level, more: used.length - keep, color, value: used.slice(keep).reduce((a, [, v]) => a + v, 0) });
+  };
+  under(list, [], null);
+  return out;
+}
+// A line's name among the open ones: which list it is in (the week's or the zoom's) and its place in the outline.
+const lineId = (scope, path) => scope + JSON.stringify(path);
+const lineOpen = (scope) => (path) => state.opened.has(lineId(scope, path));
+// Opens every line of one list, level by level to the bottom, or shuts them all when none is left to open. A very
+// deep order stops at a number of lines a phone can still draw; the button then opens more.
+const OPEN_AT_ONCE = 300;
+function openAll(scope) {
+  if (!Object.hasOwn(state.lists, scope)) return;
+  const shut = () => outline(state.lists[scope], state.order, lineOpen(scope)).filter((l) => l.kids && !l.open);
+  let next = shut();
+  if (!next.length) { for (const id of [...state.opened]) if (id.startsWith(scope)) state.opened.delete(id); return; }
+  for (let left = OPEN_AT_ONCE; left > 0 && next.length; next = shut()) {
+    for (const l of next.slice(0, left)) state.opened.add(lineId(scope, l.path));
+    left -= next.length;
+  }
+}
+// A tap on a nested line shows only that combination: one filter for each level down to it. A tap on a line that is
+// already the filter takes its own level's filter off again.
+function pickPath(text) {
+  let path = null;
+  try { path = JSON.parse(text); } catch { path = null; }
+  if (!Array.isArray(path) || !path.length || !path.every((p) => Array.isArray(p) && p.length === 2 && isDim(p[0]) && typeof p[1] === "string")) return false;
+  if (path.every(([dim, key]) => state.filters[dim] === key)) delete state.filters[path.at(-1)[0]];
+  else for (const [dim, key] of path) state.filters[dim] = key;
+  state.lane = null;
+  return true;
+}
+const CHEVRON = { true: "M5 9l7 7 7-7", false: "M9 5l7 7-7 7" };
+// Tap a line to see only it everywhere. With one level in the order this is the plain list of level 1.
+function totals(list, scope, sub) {
+  state.lists[scope] = list;
+  const lines = outline(list, state.order, lineOpen(scope)), head = `<h2>Totals <span class="sub">${esc(sub)}</span></h2>`;
+  if (!lines.length) return head + '<p class="sub">Nothing recorded.</p>';
+  const max = Math.max(...lines.filter((l) => l.level === 1).map((l) => l.value)), nested = state.order.length > 1;
+  const bar = (l) => `<span class="share"><i style="width:${(l.value / max) * 100}%;background:${l.color}"></i></span><span class="num">${pts(l.value)}%</span>`;
+  const item = (l, i) => {
+    if (l.level === 1 && !nested) return `<li><button data-only="${esc(l.key)}" aria-pressed="${picked_() === l.key}"><span class="what">${sw(l)}${esc(l.label)}</span>${bar(l)}</button></li>`;
+    const cls = `l${Math.min(l.level, 3)}${l.more ? " more" : ""}${l.level > 1 && (!lines[i + 1] || lines[i + 1].level === 1) ? " end" : ""}`;
+    const inset = l.level > 1 ? ` style="--in:${Math.min(l.level - 1, 5)}"` : "";
+    if (l.more) return `<li class="${cls}"${inset}><span></span><span class="line"><span class="what">${l.more} more</span>${bar(l)}</span></li>`;
+    const twist = l.kids ? `<button class="tw" data-tw="${esc(lineId(scope, l.path))}" aria-expanded="${l.open}" aria-label="${esc(l.label)} by ${esc(dimName(state.order[l.level]))}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${CHEVRON[l.open]}"/></svg></button>` : "<span></span>";
+    const on = l.path.every(([dim, key]) => state.filters[dim] === key);
+    return `<li class="${cls}"${inset}>${twist}${l.level === 1
+      ? `<button data-only="${esc(l.key)}" aria-pressed="${picked_() === l.key}"><span class="what">${sw(l)}${esc(l.label)}</span>${bar(l)}</button>`
+      : `<button data-path="${esc(JSON.stringify(l.path))}" aria-pressed="${on}"><span class="what">${esc(l.label)}</span>${bar(l)}</button>`}</li>`;
+  };
+  const can = lines.some((l) => l.kids);
+  return (can ? `<div class="headrow">${head}<button data-openall="${esc(scope)}">${lines.some((l) => l.kids && !l.open) ? "Open all" : "Close all"}</button></div>` : head) +
+    `<ul class="bars${nested ? " tree" : ""}">${lines.map(item).join("")}</ul>`;
 }
 
 function topList(m) {
@@ -1165,7 +1350,7 @@ function zoom(m) {
     <div class="zoomhead"><h2>Zoom · ${esc(fDay(from) === fDay(to) ? `${fStamp(from)} to ${fTime(to)}` : fRange(from, to))} ET</h2>
       <div class="tools"><button data-move="-1" aria-label="Earlier"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4L7 12l8 8"/></svg></button>${[1, 3, 6, 12, 24].map((h) => `<button data-span="${h}" aria-pressed="${state.span === h * HOUR}">${h}h</button>`).join("")}<button data-move="1" aria-label="Later"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4l8 8-8 8"/></svg></button></div></div>
     <div class="plot"><svg viewBox="0 -8 ${W} ${H + 30}" height="${H + 30}" role="img" aria-label="Usage per five minutes">${g}</svg></div>
-    <h2>Totals <span class="sub">zoom</span></h2>${totals(inSpan)}
+    ${totals(inSpan, "z", "zoom")}
     ${contextBlock}
     <h2>Work <button data-all="1">Details</button></h2>${body && full.size ? '<p class="key"><span><i class="use"></i>use per five minutes</span><span><i></i>context fullness</span><span><i class="near"></i>80% full</span></p>' : ""}${body || '<p class="sub">Nothing recorded.</p>'}
   </section>`;
@@ -1254,9 +1439,13 @@ function card(r) {
 }
 
 // Redrawing replaces the elements, so the one that had the keyboard's focus is found again by its data, and strips
-// keep where they were scrolled to.
+// keep where they were scrolled to. A control that is gone after its own tap names the one to focus in its place.
+let focusNext = null;
 function render() {
-  const held = document.activeElement, data = held && held.dataset ? Object.entries(held.dataset)[0] : null;
+  // A redraw replaces the order row, and with it a chip in the hand: it waits until the chip is let go.
+  if (hold) { hold.stale = true; return; }
+  const held = document.activeElement, data = focusNext || (held && held.dataset ? Object.entries(held.dataset)[0] : null);
+  focusNext = null;
   const scrolled = [...document.querySelectorAll(".strip")].map((el) => el.scrollLeft);
   const open = $(".sheet"), kept = open && open.scrollTop;
   draw();
@@ -1268,7 +1457,7 @@ function render() {
   [...document.querySelectorAll(".strip")].forEach((el, i) => { el.scrollLeft = scrolled[i] || 0; });
   const slicer = $(".slicer");
   if (slicer && slicer.offsetHeight && document.documentElement) document.documentElement.style.setProperty("--slicer", slicer.offsetHeight + "px");
-  if (data && /^(lane|span|move|top|dim|only|step|cross|depth|layer|full|undo|drop)$/.test(data[0])) {
+  if (data && /^(lane|span|move|top|dim|only|step|cross|depth|layer|full|undo|drop|grip|unlevel|add|tw|path|openall)$/.test(data[0])) {
     const again = [...document.querySelectorAll(`[data-${data[0]}]`)].find((el) => el.dataset[data[0]] === data[1]);
     if (again && again.focus) again.focus({ preventScroll: true });
   }
@@ -1298,13 +1487,15 @@ function draw() {
   $("#next").disabled = state.week === all.length - 1;
   const missing = doc.roots.filter((r) => !r.ok).map((r) => r.name);
   const present = new Set(m.list.map((e) => keyOf(e, state.dim)));
-  app.innerHTML = `<div class="slicer"><div class="strip" role="group" aria-label="Slice by">${DIMS.map(([k, n]) => `<button data-dim="${k}" aria-pressed="${state.dim === k}">${n}</button>`).join("")}</div>${state.full ? "" : filterBar()}</div>
+  // A category at level 2 or deeper wears its number on the strip.
+  const chip = ([k, n]) => { const at = state.order.indexOf(k); return at > 0 ? `<button data-dim="${esc(k)}" aria-pressed="false" class="in" aria-label="${esc(n)}, level ${at + 1} of the order"><span class="ord" aria-hidden="true">${at + 1}</span>${esc(n)}</button>` : `<button data-dim="${esc(k)}" aria-pressed="${at === 0}">${esc(n)}</button>`; };
+  app.innerHTML = `<div class="slicer"><div class="strip" role="group" aria-label="Slice by">${DIMS.map(chip).join("")}</div>${orderRow()}${state.full ? "" : filterBar()}</div>
     <div class="legend" role="group" aria-label="Show only">${state.groups.filter((g) => present.has(g.key)).map((g) => `<button data-only="${esc(g.key)}" aria-pressed="${picked_() === g.key}" class="${picked_() != null && picked_() !== g.key ? "off" : ""}">${sw(g)}${esc(g.label)}</button>`).join("")}</div>` +
     (state.err ? `<p class="warn">▲ Refresh failed: ${esc(state.err)}</p>` : "") +
     (missing.length ? `<p class="warn">▲ Not read last run: ${esc(missing.join(", "))}</p>` : "") +
     (doc.complete === false && !missing.length ? `<p class="sub">${doc.pending_cloud > 0 ? `Still reading ${Math.round(doc.pending_cloud)} cloud sessions.` : "Still reading older logs."}</p>` : "") +
     `<div class="sums"><span>Logged <b>≈${pts(meterParts(m).filter((e) => !e.inferred).reduce((t, e) => t + e.points, 0))}%</b></span><span>Inferred <b>≈${pts(meterParts(m).filter((e) => e.inferred).reduce((t, e) => t + e.points, 0))}%</b></span>${m.scale < 0.995 ? `<span>Scaled <b>×${m.scale.toFixed(2)}</b></span>` : ""}</div>` +
-    weekCharts(m) + `<h2>Totals <span class="sub">week, % of meter</span></h2>${totals(meterParts(m))}` + crossTab(m) + topList(m) + zoom(m) +
+    weekCharts(m) + totals(meterParts(m), "w", "week, % of meter") + crossTab(m) + topList(m) + zoom(m) +
     `<details${state.about ? " open" : ""}><summary data-about="1">About these numbers</summary>
       <p class="sub">The red line is the account meter. Tokens, models, effort and titles come from session logs. Percent of week is estimated with weights measured on one account (${esc(doc.weights || "?")}), then scaled to fit the meter: ×${m.scale.toFixed(2)} this week, applied to every logged figure.</p>
       <p class="sub">Confidence is about the percent of week, not the token counts. <span class="conf high">high</span> under 25% of the estimate rests on assumed weights · <span class="conf medium">medium</span> 25% to under 75%, or priced from a routine’s cost · <span class="conf low">low</span> 75% or more, no weight, or inferred from the meter</p>
@@ -1623,6 +1814,62 @@ const cube3d = (() => {
 
 // ---------- events ----------
 
+// A chip of the order row in the hand. Pointer events with capture serve mouse, touch and pen alike: the chip follows
+// the pointer, a mark shows where it will land among the others, letting go puts it there and Escape puts it back.
+let hold = null;
+// Where a chip let go at (x, y) lands among the others, reading their rows left to right and top to bottom: before
+// the first one on a row below the point, or whose middle is right of the point on the point's own row.
+function landing(rects, x, y) {
+  const at = rects.findIndex((r) => y < r.top || (y <= r.bottom && x < (r.left + r.right) / 2));
+  return at < 0 ? rects.length : at;
+}
+function carry(e) {
+  const h = hold, dx = e.clientX - h.x, dy = e.clientY - h.y;
+  if (!h.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+  h.moved = true;
+  // The row can move under the pointer (the page scrolls): the chip stays with the pointer, not with the row.
+  const row = h.row.getBoundingClientRect(), home = h.step.getBoundingClientRect();
+  h.chip.classList.add("held");
+  h.chip.style.setProperty("--dx", dx - (row.left - h.left) + "px");
+  h.chip.style.setProperty("--dy", dy - (row.top - h.top) + "px");
+  const others = [...h.row.querySelectorAll(".lvl")].filter((c) => c !== h.chip).map((c) => c.getBoundingClientRect());
+  h.to = landing(others, e.clientX, e.clientY);
+  // The mark stands before the chip it would push along, at the chip's own place when nothing would change, or
+  // after the last chip.
+  const stay = h.to === state.order.indexOf(h.dim), next = others[h.to], last = others[others.length - 1];
+  const at = stay ? { x: home.right - h.width - 4, y: home.top, h: home.height } : next ? { x: next.left - 4, y: next.top, h: next.height } : { x: last.right + 2, y: last.top, h: last.height };
+  h.slot.hidden = false;
+  h.slot.style.left = at.x - row.left + "px"; h.slot.style.top = at.y - row.top + "px"; h.slot.style.height = at.h + "px";
+}
+// Letting go moves the chip, or leaves the order alone when the drag was called off. Either way the page is drawn
+// again where the chip moved or a redraw was waiting; a press that never moved changed nothing on screen.
+function letGo(commit) {
+  const h = hold;
+  hold = null;
+  try { h.grip.releasePointerCapture(h.id); } catch { /* the browser had let go of it already */ }
+  const moved = commit && h.moved && h.to != null && setOrder(ORDER.move(state.order, h.dim, h.to));
+  if (moved) { focusNext = ["grip", h.dim]; sayOrder(); }
+  if (h.moved || h.stale) render();
+}
+document.addEventListener("pointerdown", (e) => {
+  // A press while a chip is still held means its release never arrived: the chip goes back before anything else.
+  if (hold) letGo(false);
+  const grip = e.target && e.target.closest ? e.target.closest("[data-grip]") : null;
+  if (!grip || !state.doc || state.order.length < 2 || (e.pointerType === "mouse" && e.button !== 0)) return;
+  const chip = grip.closest(".lvl"), row = grip.closest(".order"), step = grip.closest(".step");
+  if (!chip || !row || !step || !state.order.includes(grip.dataset.grip)) return;
+  const box = row.getBoundingClientRect();
+  hold = { id: e.pointerId, dim: grip.dataset.grip, grip, chip, row, step, slot: row.querySelector(".slot"), x: e.clientX, y: e.clientY, left: box.left, top: box.top, width: chip.getBoundingClientRect().width, moved: false, to: null, stale: false };
+  // Capture keeps the chip with a mouse that leaves the window. Without it the drag still works inside the page.
+  try { grip.setPointerCapture(e.pointerId); }
+  catch (err) { console.warn("The pointer could not be captured; the chip follows it inside the page only:", err); }
+});
+document.addEventListener("pointerup", (e) => { if (hold && e.pointerId === hold.id) letGo(true); });
+document.addEventListener("pointercancel", (e) => { if (hold && e.pointerId === hold.id) letGo(false); });
+// The browser took the pointer away (another app, a system gesture): the chip goes back.
+document.addEventListener("lostpointercapture", (e) => { if (hold && e.pointerId === hold.id) letGo(false); });
+addEventListener("blur", () => { if (hold) letGo(false); });
+
 function pickHour(svg, clientX) {
   const h = state.hours, box = svg.getBoundingClientRect();
   const px = ((clientX - box.left) / box.width) * h.W;
@@ -1690,6 +1937,11 @@ function pointFill(el, clientX) {
   if (scale) { scale.classList.add("on"); scale.firstElementChild.textContent = ctxShare(b.last); scale.lastElementChild.textContent = fTime(b.t).replace(/\s*[AP]M$/i, ""); }
 }
 document.addEventListener("pointermove", (e) => {
+  if (hold) {
+    // A mouse that comes back with no button down was let go outside the window.
+    if (e.pointerId === hold.id) { if (e.pointerType === "mouse" && e.buttons === 0) letGo(false); else carry(e); }
+    return;
+  }
   if (!state.doc || !e.target.closest) return;
   const chart = e.target.closest("svg.fill");
   if (chart) { pointFill(chart, e.clientX); return; }
@@ -1699,7 +1951,7 @@ document.addEventListener("pointermove", (e) => {
 });
 document.addEventListener("click", (e) => {
   if (!state.doc) return;
-  const el = e.target.closest && e.target.closest("[data-rise], svg.pick, rect.slot, button[data-span], button[data-move], button[data-clear], button[data-lane], button[data-top], button[data-dim], button[data-only], button[data-all], button[data-step], button[data-drop], button[data-cell], button[data-layer], button[data-rate], button[data-undo], button[data-full], summary");
+  const el = e.target.closest && e.target.closest("[data-rise], svg.pick, rect.slot, button[data-span], button[data-move], button[data-clear], button[data-lane], button[data-top], button[data-dim], button[data-only], button[data-all], button[data-step], button[data-drop], button[data-cell], button[data-layer], button[data-rate], button[data-undo], button[data-full], button[data-unlevel], button[data-tw], button[data-path], button[data-openall], summary");
   if (!el) return;
   if (el.matches("summary")) { state.about = !el.parentElement.open; return; }
   if (el.dataset && el.dataset.rise != null) {
@@ -1712,7 +1964,15 @@ document.addEventListener("click", (e) => {
     state.rateBy = rateOf(el.dataset.rate);
     try { localStorage.setItem("rateBy", state.rateBy); } catch { /* the choice lasts this visit */ }
   }
-  else if (el.dataset.dim) { state.dim = el.dataset.dim; state.lane = null; state.tower = null; }
+  else if (el.dataset.dim) { if (isDim(el.dataset.dim)) setOrder(ORDER.front(state.order, el.dataset.dim)); }
+  else if (el.dataset.unlevel) {
+    const at = state.order.indexOf(el.dataset.unlevel);
+    // The chip that takes the removed one's place gets the focus.
+    if (at >= 0 && setOrder(ORDER.remove(state.order, el.dataset.unlevel))) { focusNext = ["grip", state.order[Math.min(at, state.order.length - 1)]]; sayOrder(); }
+  }
+  else if (el.dataset.tw != null) { if (!state.opened.delete(el.dataset.tw)) state.opened.add(el.dataset.tw); }
+  else if (el.dataset.openall != null) openAll(el.dataset.openall);
+  else if (el.dataset.path != null) { if (!pickPath(el.dataset.path)) return; remember(); }
   else if (el.dataset.full != null) setFull(el.dataset.full === "1");
   else if (el.dataset.layer != null) { state.layer = state.layer === el.dataset.layer ? null : el.dataset.layer; state.tower = null; remember(); }
   else if (el.dataset.only != null) { toggle(state.dim, el.dataset.only); remember(); }
@@ -1735,18 +1995,30 @@ document.addEventListener("click", (e) => {
 document.addEventListener("change", (e) => {
   const el = e.target;
   if (!state.doc || !el || !el.dataset) return;
-  const known = DIMS.some(([k]) => k === el.value);
-  if (el.dataset.cross != null && known) state.cross = el.value;
-  // The third slice's first choice is none: the flat table.
-  else if (el.dataset.depth != null && (known || el.value === "")) { state.depth = el.value || null; state.layer = null; cube3d.again(); }
+  const known = isDim(el.value);
+  // The table's two selects set levels 2 and 3 of the order, and the order row's + adds a level at the end.
+  if (el.dataset.cross != null && known) setOrder(ORDER.put(state.order, 1, el.value));
+  // The third slice's first choice is none: the flat table, an order of two levels.
+  else if (el.dataset.depth != null && (known || el.value === "")) setOrder(el.value ? ORDER.put(state.order, 2, el.value) : ORDER.trim(state.order, 2));
+  else if (el.dataset.add != null && known) { if (setOrder(ORDER.add(state.order, el.value))) { focusNext = ["grip", el.value]; sayOrder(); } }
   else return;
   state.tower = null;
   render();
 });
 // Left and right step the picked five minutes (the whole zoom with Shift); Escape closes the details.
 document.addEventListener("keydown", (e) => {
+  // Escape puts a chip in the hand back where it was.
+  if (hold) { if (e.key === "Escape") { letGo(false); e.preventDefault(); } return; }
   if (!state.doc || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === "Escape" && state.full) { setFull(false); render(); e.preventDefault(); return; }
+  // On a chip's grip, the arrows move it one place along the order. The redraw finds the grip again, so it keeps the focus.
+  const grip = e.target && e.target.dataset ? e.target.dataset.grip : null;
+  if (grip != null && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+    if (setOrder(ORDER.move(state.order, grip, state.order.indexOf(grip) + (e.key === "ArrowLeft" ? -1 : 1)))) render();
+    sayOrder();
+    e.preventDefault();
+    return;
+  }
   // On the model, the arrows turn it.
   if (e.target && e.target.id === "cube") {
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") { cube3d.turn(e.key === "ArrowLeft" ? -0.2 : 0.2); e.preventDefault(); }

@@ -72,7 +72,11 @@ Workflows name actions by release tag; [`.github/workflows/actions.lock`](.githu
 
 ### One order for every dimension
 
-A list of a dimension's values (axis, table, legend, totals, stack, readout) takes its order from `groups()` or `sortKeys()` in `week.html`, never from its own sort; sorting by use only chooses which values to keep. Fixed orders are in `ORDERS`. The lines between the `the one order` markers are the same in `index.html` and `week.html` (a test compares them): each page is one inline script under a CSP hash, so change both and update both hashes.
+A list of a dimension's values (axis, table, legend, totals and every level nested under them, stack, readout) takes its order from `groups()` or `sortKeys()` in `week.html`, never from its own sort; sorting by use only chooses which values to keep. Fixed orders are in `ORDERS`. The lines between the `the one order` markers are the same in `index.html` and `week.html` (a test compares them): each page is one inline script under a CSP hash, so change both and update both hashes.
+
+### One order of categories on the Week page
+
+`state.order` in `week.html` is the one list of categories the page is read by: level 1 slices everything, level 2 is the table's columns, level 3 the model's third slice, and Totals nest through all of them (`outline()`). `state.dim`, `state.cross` and `state.depth` are read from it and cannot be assigned. Change the order only with `setOrder()` and one of the `ORDER` changes, which every control (strip, order row, the table's two selects) goes through; `validOrder()` checks what `localStorage` gives back. A redraw waits while a chip of the order row is held (`hold` in `render()`), because redrawing replaces the row.
 
 ### The installed checkout is live
 
