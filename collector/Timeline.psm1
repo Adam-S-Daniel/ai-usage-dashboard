@@ -239,6 +239,66 @@ function Get-ScheduledTaskName($Entry) {
     }
 }
 
+# config.json "timeline" "routinePrompts": [{"name": "...", "startsWith": "..."}] names a script-run session whose first
+# prompt opens with a fixed text that one scheduled script writes. The opening has to be long (40 characters at least),
+# so that it cannot match by chance.
+function Get-RoutinePromptRules($Settings) {
+    foreach ($rule in @(Get-Key $Settings 'routinePrompts')) {
+        $name = Format-RoutineName ([string](Get-Key $rule 'name'))
+        $opening = [string](Get-Key $rule 'startsWith')
+        if ($name -and $opening.Length -ge 40) { @{ name = $name; startsWith = $opening } }
+    }
+}
+
+# config.json "timeline" "routineAliases": {"old name": "current name"}. Names are compared letter for letter, case too.
+function Get-RoutineAliases($Settings) {
+    $aliases = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+    $given = Get-Key $Settings 'routineAliases'
+    if ($given -isnot [System.Collections.IDictionary] -and $given -isnot [pscustomobject]) { return , $aliases }
+    $pairs = if ($given -is [System.Collections.IDictionary]) { $given.GetEnumerator() | ForEach-Object { @{ k = $_.Key; v = $_.Value } } } else { $given.PSObject.Properties | ForEach-Object { @{ k = $_.Name; v = $_.Value } } }
+    foreach ($p in @($pairs)) {
+        $old = Format-RoutineName ([string]$p.k); $new = Format-RoutineName ([string]$p.v)
+        if ($old -and $new) { $aliases[$old] = $new }
+    }
+    , $aliases
+}
+
+# Names a session from its first prompt, once for each set of rules: a local scheduled task read before names were
+# collected, and a script-run session (`sdk-cli`) whose prompt a rule knows. Only the opening of the file is read.
+function Update-RoutinePrompts($State, [object[]]$Rules = @()) {
+    $version = Get-ShortHash (@(@($Rules) | ForEach-Object { "$($_.name)`n$($_.startsWith)" }) -join "`n`n")
+    foreach ($path in @($State.files.Keys)) {
+        $f = $State.files[$path]
+        if ((Get-Key $f 'routine_rules') -eq $version -or $path -match '[\/]subagents[\/]') { continue }
+        $sid = [IO.Path]::GetFileNameWithoutExtension($path)
+        $s = $State.sessions[$sid]
+        if (-not $s -or (Get-Key $s 'routine')) { continue }
+        $script = (Get-Key $s 'entrypoint') -eq 'sdk-cli'
+        if (-not $script -and -not (Get-Key $s 'scheduled')) { continue }
+        # A stopped WSL distro leaves its files for a later run.
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        try {
+            foreach ($line in [IO.File]::ReadLines($path)) {
+                if (-not ($line.Contains('"type":"user"') -or $line.Contains('"type":"queue-operation"'))) { continue }
+                try { $e = $line | ConvertFrom-Json -AsHashtable -Depth 100 }
+                catch { Write-Verbose 'skipped an unreadable transcript line'; continue }
+                $content = (Get-Key $e 'content') ?? (Get-Key (Get-Key $e 'message') 'content')
+                if (-not $content -or (Get-Key $e 'isMeta')) { continue }
+                $name = Get-ScheduledTaskName $e
+                if (-not $name -and $script) {
+                    $text = if ($content -is [string]) { $content } else { [string](@($content | ForEach-Object { Get-Key $_ 'text' })[0]) }
+                    $rule = @($Rules | Where-Object { $text.StartsWith($_.startsWith, [StringComparison]::Ordinal) })
+                    if ($rule.Count -eq 1) { $name = $rule[0].name }
+                }
+                if ($name) { $s['scheduled'] = $true; $s['routine'] = $name }
+                break
+            }
+            $f['routine_rules'] = $version
+        }
+        catch { Write-Warning "timeline: one transcript could not be read ($($_.Exception.GetType().Name))" }
+    }
+}
+
 # The service titles each run of a cloud routine with a lightning mark and the routine's name. A title without the
 # mark (a session someone renamed, say) names nothing.
 function Get-RoutineTitle([string]$Title) {
@@ -256,8 +316,8 @@ function Set-RoutineFacts($Session, $Listed) {
 # The name of the routine that started each session, by session id (sessions); and by trigger id (triggers), for the runs
 # known only from the fire ledger. Every run of one trigger takes the name its latest run is titled with, so a routine that
 # was renamed stays one group. A session with no trigger on record has its own title, or the task name its first
-# prompt gave. The ledger names what none of those do.
-function Get-RoutineNames($State, $Cloud) {
+# prompt gave. The ledger names what none of those do. $Aliases then turns an older name into the current one.
+function Get-RoutineNames($State, $Cloud, $Aliases) {
     $titled = { param($s) if ((Get-Key $s 'scheduled') -and (Get-Key $s 'root') -eq 'cloud') { Get-RoutineTitle ([string](Get-Key $s 'title')) } }
     $byTrigger = @{}; $seenAt = @{}
     foreach ($sid in @($State.sessions.Keys | Sort-Object)) {
@@ -287,6 +347,11 @@ function Get-RoutineNames($State, $Cloud) {
         if (-not $name -and $trigger) { $name = $ledger[$trigger] }
         if (-not $name -and $run) { $name = Format-RoutineName ([string]$run.name) }
         if ($name) { $names.sessions[$sid] = $name }
+    }
+    if ($Aliases) {
+        foreach ($map in $names.sessions, $names.triggers) {
+            foreach ($key in @($map.Keys)) { if ($Aliases.ContainsKey($map[$key])) { $map[$key] = $Aliases[$map[$key]] } }
+        }
     }
     $names
 }
@@ -1088,7 +1153,7 @@ function Format-Entrypoint([string]$Label) {
 
 # Rows keep their numbers unrounded; the page rounds for display.
 function ConvertTo-TimelineDocument {
-    param($State, $Weights, $Cloud, [object[]]$Roots, [bool]$Complete, [datetimeoffset]$Now, [int]$Days = 21, $ContextWindows = @{})
+    param($State, $Weights, $Cloud, [object[]]$Roots, [bool]$Complete, [datetimeoffset]$Now, [int]$Days = 21, $ContextWindows = @{}, $RoutineAliases)
     # From midnight UTC, so the oldest daily file stays as it is until it leaves.
     $from = $Now.ToUnixTimeSeconds() - $Days * 86400
     $from -= $from % 86400
@@ -1098,7 +1163,7 @@ function ConvertTo-TimelineDocument {
     $efforts = [Collections.Generic.List[string]]::new()
     $rows = [Collections.Generic.List[object]]::new()
     $marks = @{}
-    $routineNames = Get-RoutineNames $State $Cloud
+    $routineNames = Get-RoutineNames $State $Cloud $RoutineAliases
     # A session's place in the document's table, added the first time something names it.
     $place = {
         param([string]$sid)
@@ -1197,7 +1262,7 @@ function ConvertTo-TimelineDocument {
         gaps = @($gaps)
         cloud = @($Cloud.sessions | Where-Object { $_.times.Max -ge $from } |
                 ForEach-Object { , @($_.surface, @($_.times | Where-Object { $_ -ge $from }), @($_.skills | Select-Object -First 5), $_.id) })
-        routines = @($Cloud.routines | Where-Object { $_.end -ge $from -and -not ($_.id -and $sessionIndex.Contains($_.id)) } | ForEach-Object { , @($_.start, $_.end, ($routineNames.triggers[[string](Get-Key $_ 'trigger')] ?? $_.name), $_.model, $_.usd) })
+        routines = @($Cloud.routines | Where-Object { $_.end -ge $from -and -not ($_.id -and $sessionIndex.Contains($_.id)) } | ForEach-Object { , @($_.start, $_.end, ($routineNames.triggers[[string](Get-Key $_ 'trigger')] ?? $(if ($RoutineAliases -and $RoutineAliases.ContainsKey([string]$_.name)) { $RoutineAliases[[string]$_.name] } else { $_.name })), $_.model, $_.usd) })
     }
 }
 
@@ -1427,6 +1492,7 @@ function Invoke-AiUsageTimeline {
     $own = $PSBoundParameters.ContainsKey('Roots')
     if (-not $own) { $Roots = Get-TimelineRoots }
     $complete = Update-TimelineTranscripts -State $state -Roots $Roots -Now $Now -Days $days -BudgetSeconds $budget -Checkpoint { Save-TimelineState $state $statePath }
+    Update-RoutinePrompts $state @(Get-RoutinePromptRules $settings)
     Add-LiveBridges $state $Roots
     $clone = [string](Get-Key (Get-Key $Config 'meterHistory') 'clone')
     $cloud = Get-CloudActivity -Clone $clone -Since $Now.AddDays(-$days)
@@ -1462,7 +1528,7 @@ function Invoke-AiUsageTimeline {
     Remove-OldTimelineData $state $Now
     # Saved before publishing, so a failed publish never loses what was read.
     Save-TimelineState $state $statePath
-    $doc = ConvertTo-TimelineDocument -State (Get-TimelineView $state) -Weights (Get-TimelineWeights) -Cloud $cloud -Roots $Roots -Complete $complete -Now $Now -Days $days -ContextWindows (Get-ContextWindows $settings)
+    $doc = ConvertTo-TimelineDocument -State (Get-TimelineView $state) -Weights (Get-TimelineWeights) -Cloud $cloud -Roots $Roots -Complete $complete -Now $Now -Days $days -ContextWindows (Get-ContextWindows $settings) -RoutineAliases (Get-RoutineAliases $settings)
     $json = $doc | ConvertTo-Json -Depth 12 -Compress
     Set-Content -LiteralPath (Join-Path $ConfigDir 'timeline.json') -Value $json -Encoding utf8
     if ($NoPublish) { return }
@@ -1477,4 +1543,4 @@ function Invoke-AiUsageTimeline {
 
 Export-ModuleMember -Function Invoke-AiUsageTimeline, New-TimelineState, Read-TimelineState, Save-TimelineState, Update-FromTranscript,
     Update-TimelineTranscripts, Remove-OldTimelineData, Update-ServiceGaps, Get-ServiceUsage, Send-Timeline, Update-TimelineMeter, Get-CloudActivity, Get-CallPoints, Get-TimelineWeights,
-    ConvertTo-TimelineDocument, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Format-TaskLine, Update-TaskLines, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows, Start-ContextRebuild, Get-TimelineView
+    ConvertTo-TimelineDocument, Get-RoutinePromptRules, Get-RoutineAliases, Update-RoutinePrompts, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Format-TaskLine, Update-TaskLines, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows, Start-ContextRebuild, Get-TimelineView

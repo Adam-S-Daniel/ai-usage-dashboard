@@ -663,6 +663,55 @@ Describe 'Routine names' {
         $null = Update-TimelineTranscripts -State $st -Roots @(@{ name = 'windows'; path = $dir; ok = $true }) -Now $script:Now -Days 7
         $st.sessions['s-named'].routine | Should -Be 'sample-nightly-check'
     }
+    It 'names a script-run session by the fixed opening a rule gives, and leaves every other one alone' {
+        $dir = New-Dir
+        $opening = 'Sample script prompt: read and follow the sample document in this directory'
+        $rules = @(Get-RoutinePromptRules ([pscustomobject]@{ routinePrompts = @(
+                        [pscustomobject]@{ name = 'Sample curation'; startsWith = $opening },
+                        [pscustomobject]@{ name = 'Too broad'; startsWith = 'Sample' }) }))
+        $rules.Count | Should -Be 1
+        $write = {
+            param($sid, $entrypoint, $text)
+            $call = ConvertFrom-Json (New-Call -Session $sid -Request $sid) -AsHashtable -Depth 20
+            $call.entrypoint = $entrypoint
+            Write-Lines (Join-Path $dir "$sid.jsonl") (ConvertTo-Line @{ type = 'queue-operation'; sessionId = $sid; content = $text }), (ConvertTo-Line $call)
+        }
+        & $write 's-run' 'sdk-cli' "$opening for SECRET-PATH."
+        & $write 's-typed' 'cli' "$opening for me."
+        & $write 's-quoted' 'sdk-cli' "Explain this: $opening"
+        $st = New-TimelineState
+        foreach ($f in 's-run', 's-typed', 's-quoted') { Update-FromTranscript -State $st -Path (Join-Path $dir "$f.jsonl") -Root 'windows' }
+        # Read once with no rule: a rule added later is still applied.
+        Update-RoutinePrompts $st @()
+        $st.sessions['s-run'].Contains('routine') | Should -Be $false
+        $out = & { Update-RoutinePrompts $st $rules } *>&1
+        (($out | Out-String) -match 'curation|SECRET') | Should -Be $false
+        $st.sessions['s-run'].routine | Should -Be 'Sample curation'
+        $st.sessions['s-run'].scheduled | Should -Be $true
+        $st.sessions['s-typed'].Contains('routine') | Should -Be $false
+        $st.sessions['s-quoted'].Contains('routine') | Should -Be $false
+        ($st | ConvertTo-Json -Depth 10).Contains('SECRET') | Should -Be $false
+    }
+    It 'names a local scheduled task whose file was read before names were kept' {
+        $dir = New-Dir
+        Write-Lines (Join-Path $dir 's-old.jsonl') (ConvertTo-Line @{ type = 'user'; sessionId = 's-old'; message = @{ content = '<scheduled-task name="sample-old-task">go</scheduled-task>' } }), (New-Call -Session 's-old' -Request 'o')
+        $st = New-TimelineState
+        Update-FromTranscript -State $st -Path (Join-Path $dir 's-old.jsonl') -Root 'windows'
+        $st.sessions['s-old'].Remove('routine')
+        Update-RoutinePrompts $st @()
+        $st.sessions['s-old'].routine | Should -Be 'sample-old-task'
+    }
+    It 'turns an older name into the current one, comparing case too' {
+        $fired = @((New-Fired 'cse_a' 'trig_1' "$script:Bolt Sample old name"), (New-Fired 'cse_b' 'trig_2' "$script:Bolt Sample new name"), (New-Fired 'cse_c' 'trig_3' "$script:Bolt SAMPLE OLD NAME"))
+        $st = New-TimelineState
+        $null = Update-TimelineCloud -State $st -Fetch (New-RoutineFetch $fired) -Now $script:Now -Days 7
+        $aliases = Get-RoutineAliases ([pscustomobject]@{ routineAliases = [pscustomobject]@{ 'Sample old name' = 'Sample new name'; 'Sample ledger name' = 'Sample new name' } })
+        $run = @{ id = 'x1'; start = $script:Now.ToUnixTimeSeconds() - 600; end = $script:Now.ToUnixTimeSeconds() - 300; name = 'Sample ledger name'; trigger = ''; model = 'claude-sonnet-5-5'; usd = 1.0 }
+        $doc = ConvertTo-TimelineDocument -State $st -Weights (Get-TimelineWeights) -Cloud @{ sessions = @(); routines = @($run) } -Roots @() -Complete $true -Now $script:Now -RoutineAliases $aliases
+        $by = @{}; foreach ($s in $doc.sessions) { $by[$s.id] = $s.routine }
+        "$($by['cse_a'])|$($by['cse_b'])|$($by['cse_c'])|$($doc.routines[0][2])" | Should -Be 'Sample new name|Sample new name|SAMPLE OLD NAME|Sample new name'
+        (Get-RoutineAliases ([pscustomobject]@{})).Count | Should -Be 0
+    }
 }
 
 Describe 'Update-TimelineTranscripts' {
