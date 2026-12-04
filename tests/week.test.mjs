@@ -185,8 +185,26 @@ test("the week's steepest rises are labelled with the work behind them", async (
   const meter = [[T - 20 * H, 1, 0, RESET], [T - 19 * H, 9, 0, RESET], [T - 5 * H, 9, 0, RESET], [T - 4 * H, 14, 0, RESET]];
   const p = await boot({ file: seal(doc({ meter, rows: [row(T - 20 * H + 300, 7)] })) });
   const found = plain(p.run("state.rises.map((r) => [r.up, r.what])"));
-  assert.deepEqual(found, [[8, "Sample work"], [5, "mostly not logged here"]]);
+  assert.deepEqual(found, [[8, "Sample work"], [5, "not logged: source unknown"]]);
   assert.match(p.app(), /\+8% ·/);
+});
+
+test("a rise says what it was: the work, several sessions, cloud use with no log, unknown, or filtered out", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const what = (parts) => p.run("riseWhat(input)", parts);
+  const work = (title, points, root = "cloud") => ({ points, src: { session: { title, root, prs: [] } } });
+  const none = (surface, points) => ({ points, inferred: true, surface });
+  assert.equal(what([work("Big", 3), work("Small", 1)]), "Big");
+  assert.equal(what([work("A", 2), work("B", 1.5), work("C", 1.5)]), "3 cloud sessions, most: A");
+  assert.equal(what([work("A", 2), work("B", 1.5, "wsl"), work("C", 1.5)]), "3 sessions, most: A");
+  assert.equal(what([work("A", 1), none("guess", 3)]), "cloud use with no log (inferred)");
+  assert.equal(what([work("A", 1), none("unlogged", 2), none("guess", 1)]), "not logged: source unknown");
+  assert.equal(what([]), "not logged: source unknown");
+  // A filter that hides the work behind a rise must not turn it into use with no log.
+  const meter = [[T - 20 * H, 1, 0, RESET], [T - 19 * H, 9, 0, RESET]];
+  const q = await boot({ file: seal(doc({ meter, rows: [row(T - 20 * H + 300, 7)] })) });
+  q.run("state.filters = { surface: 'unlogged' }; render()");
+  assert.deepEqual(plain(q.run("state.rises.map((r) => r.what)")), ["none of it in this filter"]);
 });
 
 test("the projection carries the week's average pace to the reset, or to when it runs out", async () => {
@@ -282,7 +300,7 @@ test("on a narrow screen each numbered rise on the chart is described under it",
   p.run("render()");
   const list = p.app().slice(p.app().indexOf('class="bars risers"'));
   assert.match(list, /data-rise="0"[\s\S]*Sample work[\s\S]*\+8%/);
-  assert.match(list, /data-rise="1"[\s\S]*mostly not logged here[\s\S]*\+5%/);
+  assert.match(list, /data-rise="1"[\s\S]*not logged: source unknown[\s\S]*\+5%/);
 });
 
 test("logged figures are scaled to what the meter holds, with the coefficient shown", async () => {

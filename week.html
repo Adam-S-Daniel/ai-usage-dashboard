@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-7IZ1HU3Dp08BwOSAnDDO5K/Um77px1aEJd3hntggFUI=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-5mW/VRP+HZg/XJTK8oUFBkpXAbxcxieohy82O3i0wAU=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -978,8 +978,33 @@ function climbAreas(m, x, y) {
   return g;
 }
 
-// The steepest climbs of the week: the largest meter rises over three hours, at least six hours apart, each with the
-// work that took most of it.
+// What one rise of the meter was, from the parts the climb draws for it, so they add up as the meter does. More than
+// half with no log says which kind; else the one session or routine that took at least half; else how many shared it
+// and the largest.
+function riseWhat(parts) {
+  const by = new Map();
+  let total = 0, cloud = 0, none = 0, away = true;
+  for (const part of parts) {
+    const e = part.src || part;
+    total += part.points;
+    if (e.inferred) { if (e.surface === "guess") cloud += part.points; else none += part.points; continue; }
+    const key = e.session || e.routine.name;
+    let w = by.get(key);
+    if (!w) by.set(key, (w = { e, points: 0 }));
+    w.points += part.points;
+    away &&= keyOf(e, "where") === PLACES.cloud;
+  }
+  if (cloud + none > total / 2) return cloud >= none ? "cloud use with no log (inferred)" : "not logged: source unknown";
+  const [top] = [...by.values()].sort((a, b) => b.points - a.points);
+  if (!top) return "not logged: source unknown";
+  const name = top.e.session ? sessionName(top.e.session) : top.e.routine.name;
+  if (by.size === 1 || top.points >= total / 2) return name;
+  return `${by.size} ${away ? "cloud sessions" : "sessions"}, most: ${name}`;
+}
+
+// The steepest climbs of the week: the largest meter rises over three hours, at least six hours apart, each with what
+// it was. Under a filter that is said of what the filter shows, and a rise with none of it says so: use that is only
+// filtered out is not use with no log.
 function rises(m, n = 3) {
   const found = [];
   let j = 0;
@@ -995,10 +1020,8 @@ function rises(m, n = 3) {
     if (picked.every((p) => f.from >= p.to + 3 * HOUR || f.to <= p.from - 3 * HOUR)) picked.push(f);
   }
   return picked.map((p) => {
-    const inside = m.list.filter((e) => e.t >= p.from - BUCKET && e.t < p.to);
-    const top = topWork(inside, 1)[0];
-    const unknown = inside.filter((e) => e.inferred).reduce((a, e) => a + e.points, 0);
-    return { ...p, what: top && top.points >= unknown ? top.name : "mostly not logged here" };
+    const parts = m.climb.filter((c) => c.t >= p.from - BUCKET && c.t < p.to && matches(c.src || c));
+    return { ...p, what: parts.length || !filtered() ? riseWhat(parts) : "none of it in this filter" };
   }).sort((a, b) => a.to - b.to);
 }
 const short = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
@@ -1081,7 +1104,7 @@ function weekCharts(m) {
   }
   if (m.at != null) c += `<circle cx="${x(m.at)}" cy="${cy(m.used)}" r="5" fill="var(--mark)" stroke="var(--sheet)" stroke-width="2"/><text x="${x(m.at) - 8}" y="${cy(m.used) - 10}" text-anchor="end" style="font-size:14px;fill:var(--ink)">${m.used}%</text>`;
   // Labels sit above and left of their rise, where a rising line leaves the chart empty.
-  state.rises = rises({ ...m, list: shownOnly(m.list) });
+  state.rises = rises(m);
   let above = null;
   state.rises.forEach((p, i) => {
     const px = x(p.to), py = cy(p.at);
