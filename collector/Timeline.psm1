@@ -60,7 +60,7 @@ function Start-ContextRebuild($State) {
     $State['rows_prev'] = $State.rows
     $State.rows = @{}; $State.seen = @{}
     foreach ($f in $State.files.Values) { $f.off = 0; $f.first = $false }
-    if ($State.Contains('cloud')) { foreach ($c in $State.cloud.Values) { $c.cursor = $null; $c.sub_cursor = $null; $c.at = 0; $c.first = $false } }
+    if ($State.Contains('cloud')) { foreach ($c in $State.cloud.Values) { $c.cursor = $null; $c.sub_cursor = $null; $c.at = 0; $c.first = $false; $c.Remove('history'); $c.Remove('hist_cursor') } }
 }
 
 # The state as the document is made from it: the old rows while a rebuild is still reading.
@@ -624,11 +624,70 @@ function Get-CloudLogPath([string]$Id, [bool]$Side, [string]$Cursor, [bool]$From
     $path
 }
 
+# teleport-events starts at a session's last context compaction, even with from_first_event=true; events holds the
+# whole history, main loop and subagents in one stream, in the SDK's snake_case shape. A read that starts with no
+# saved cursor counts the history from events too (see Update-FromCloudHistory).
+function Get-CloudHistoryPath([string]$Id, [string]$Cursor) {
+    $path = "v1/code/sessions/$Id/events?limit=1000"
+    if ($Cursor) { $path += "&cursor=$([uri]::EscapeDataString($Cursor))" }
+    $path
+}
+
+# One events row's payload under the names a teleport-events row uses, so the same readers take both.
+function ConvertFrom-CloudHistoryRow($Row) {
+    $e = Get-Key $Row 'payload'
+    if ($e -isnot [Collections.IDictionary]) { return $null }
+    if (-not (Get-Key $e 'timestamp')) { $e['timestamp'] = Get-Key $Row 'created_at' }
+    $names = @{ request_id = 'requestId'; agent_id = 'agentId'; subagent_type = 'attributionAgent'; tool_use_result = 'toolUseResult' }
+    foreach ($k in $names.Keys) { if ($null -ne (Get-Key $e $k) -and $null -eq (Get-Key $e $names[$k])) { $e[$names[$k]] = $e[$k] } }
+    $e
+}
+
+# Counts what a session's whole history holds that its teleport-events read did not: the requests from before its last
+# compaction, in the main loop and its subagents, and the project named in its first prompt. A request already counted
+# is skipped whole, so its tools are not counted twice. Prompt marks are left to teleport-events: a person's prompt in
+# events carries no origin to tell it by. With -FactsOnly it reads only the project. A long history is read over
+# several runs from the cursor kept in hist_cursor. Returns 200 when read to the end, 206 with pages left, else the status.
+function Update-FromCloudHistory {
+    param($State, [string]$Id, $Record, [scriptblock]$Fetch, [int]$MaxPages = 20, $Ready = @{}, [switch]$FactsOnly)
+    $cursor = if ($FactsOnly) { $null } else { [string](Get-Key $Record 'hist_cursor') }
+    $mine = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    for ($page = 0; $page -lt $MaxPages; $page++) {
+        $path = Get-CloudHistoryPath $Id $cursor
+        $r = if ($Ready.Contains($path)) { $Ready[$path] } else { & $Fetch $path }
+        $Ready.Remove($path)
+        if ($r.status -ne 200) { return $r.status }
+        foreach ($row in @(Get-Key $r.body 'data')) {
+            $e = ConvertFrom-CloudHistoryRow $row
+            if ($null -eq $e) { continue }
+            $agent = ([string](Get-Key $e 'agentId')) -replace '[^A-Za-z0-9_-]', ''
+            $type = [string](Get-Key $e 'type')
+            if ($type -eq 'user' -and -not $agent) {
+                if ($State.sessions.Contains($Id)) { Add-ProjectRef $State $State.sessions[$Id] $e }
+            }
+            elseif ($type -eq 'assistant' -and -not $FactsOnly) {
+                $msg = Get-Key $e 'message'
+                $rid = [string]((Get-Key $e 'requestId') ?? (Get-Key $msg 'id') ?? (Get-Key $e 'uuid'))
+                if (-not $rid -or ($State.seen.Contains($rid) -and -not $mine.Contains($rid))) { continue }
+                $null = $mine.Add($rid)
+                Add-TranscriptEntry -State $State -Entry $e -Source $Record -SessionId $Id -AgentId $agent -Root 'cloud'
+            }
+        }
+        $next = [string](Get-Key $r.body 'next_cursor')
+        if (-not $next) { if (-not $FactsOnly) { $Record['hist_cursor'] = $null }; return 200 }
+        $cursor = $next
+        if (-not $FactsOnly) { $Record['hist_cursor'] = $next }
+    }
+    206
+}
+
 # $Ready holds pages fetched ahead of time, by their request path (see Update-TimelineCloud); each is used once.
 function Update-FromCloudSession {
     param($State, $Session, $Record, [scriptblock]$Fetch, [int]$MaxPages = 20, $Ready = @{})
     $id = $Session.id
     $more = $false
+    # No saved cursor: teleport-events will start at the last compaction, so the history is owed (it stays owed until read).
+    if (-not (Get-Key $Record 'cursor')) { $Record['history'] = $true }
     foreach ($side in $false, $true) {
         $slot = if ($side) { 'sub_cursor' } else { 'cursor' }
         $cursor = Get-Key $Record $slot
@@ -638,7 +697,7 @@ function Update-FromCloudSession {
             $r = if ($Ready.Contains($path)) { $Ready[$path] } else { & $Fetch $path }
             $Ready.Remove($path)
             if ($r.status -eq 400 -and -not $cursor -and $first) { $first = $false; $page--; continue }
-            if ($r.status -eq 400 -and $cursor) { $cursor = $null; $Record[$slot] = $null; continue }
+            if ($r.status -eq 400 -and $cursor) { $cursor = $null; $Record[$slot] = $null; if (-not $side) { $Record['history'] = $true }; continue }
             if ($r.status -ne 200) { return $r.status }
             foreach ($row in @(Get-Key $r.body 'data')) {
                 $e = Get-Key $row 'payload'
@@ -653,6 +712,14 @@ function Update-FromCloudSession {
             $cursor = $next; $Record[$slot] = $next
             if ($page -eq $MaxPages - 1) { $more = $true }
         }
+    }
+    # Only once teleport-events is read to its end: a page of it read after the history would count its tools again.
+    if ((Get-Key $Record 'history') -and -not $more) {
+        $h = Update-FromCloudHistory -State $State -Id $id -Record $Record -Fetch $Fetch -MaxPages $MaxPages -Ready $Ready
+        # No history to be had (refused or gone) is the same as none left; any other failure is asked again next run.
+        if ($h -in 200, 403, 404) { $Record['history'] = $false }
+        elseif ($h -eq 206) { $more = $true }
+        else { return $h }
     }
     if ($more) { 206 } else { 200 }
 }
@@ -674,6 +741,11 @@ function Update-FromCloudFacts($State, [string]$Id, $Record, [scriptblock]$Fetch
         }
         $cursor = [string](Get-Key $r.body 'next_cursor')
         if (-not $cursor) { break }
+    }
+    # The first prompt, which names the project, is only in the full history once the session has compacted.
+    if ($r.status -eq 200 -and $State.sessions.Contains($Id)) {
+        $h = Update-FromCloudHistory -State $State -Id $Id -Record $Record -Fetch $Fetch -FactsOnly
+        if ($h -in 401, 429) { return $h }
     }
     if ($r.status -in 200, 403, 404) { $Record['facts'] = 3 }
     $r.status
@@ -877,6 +949,8 @@ function Update-TimelineCloud {
                     $known = $State.cloud[$ahead.id]
                     Get-CloudLogPath $ahead.id $false ([string](Get-Key $known 'cursor'))
                     Get-CloudLogPath $ahead.id $true ([string](Get-Key $known 'sub_cursor'))
+                    # The history's next page too, when Update-FromCloudSession will ask for it.
+                    if (-not (Get-Key $known 'cursor') -or (Get-Key $known 'history')) { Get-CloudHistoryPath $ahead.id ([string](Get-Key $known 'hist_cursor')) }
                 })
             $got = @(& $FetchMany $paths)
             if ($got.Count -eq $paths.Count) { for ($j = 0; $j -lt $paths.Count; $j++) { if ($null -ne $got[$j]) { $ready[$paths[$j]] = $got[$j] } } }
