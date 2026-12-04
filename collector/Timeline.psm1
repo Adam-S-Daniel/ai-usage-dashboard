@@ -1207,7 +1207,7 @@ function Get-ListCost {
 
 # Marks what the credit paid for by appending its dollars to the row (place 19) or the span (place 8). Each credit
 # week is filled in time order; whatever starts after the week's amount is used up is left unmarked, so it counts
-# against the plan like any other work. The one that crosses the line is covered whole. $Items: @{t; usd; list; i}.
+# against the plan like any other work. The one that crosses the line is covered whole. $Items: @{t; usd; list; i}; list and i say where it is published.
 function Set-DuetCovered($Credit, [object[]]$Items) {
     $spent = @{}
     foreach ($x in @($Items | Sort-Object { $_.t }, { $_.i })) {
@@ -1216,7 +1216,8 @@ function Set-DuetCovered($Credit, [object[]]$Items) {
         $before = [double]$spent[$week]
         if ($before -ge $Credit.weekly_usd) { continue }
         $spent[$week] = $before + $x.usd
-        $x.list[$x.i] = @($x.list[$x.i]) + $x.usd
+        # No list: older than the document, so only counted.
+        if ($null -ne $x.list) { $x.list[$x.i] = @($x.list[$x.i]) + $x.usd }
     }
 }
 
@@ -1275,7 +1276,11 @@ function ConvertTo-TimelineDocument {
     foreach ($key in @($State.rows.Keys | Sort-Object)) {
         $p = $key.Split('|')
         $t = [long]$p[0]
-        if ($t -lt $from) { continue }
+        if ($t -lt $from) {
+            # Too old to publish, but still part of what its credit week has used up.
+            if ($DuetCredit -and (Get-SessionSurface $State.sessions[$p[1]]) -eq 'duet') { $duet.Add(@{ t = $t; usd = (Get-ListCost -Weights $Weights -Model $p[3] -Tokens ([long[]]@($State.rows[$key].k))); list = $null; i = $duet.Count }) }
+            continue
+        }
         $r = $State.rows[$key]
         $sid = $p[1]; $aid = $p[2]
         $null = & $place $sid
@@ -1323,7 +1328,10 @@ function ConvertTo-TimelineDocument {
         if (-not $State.sessions.Contains($sid)) { continue }
         $g = $known[$sid]
         foreach ($seg in @($g.segs)) {
-            if ([long]$seg[1] -lt $from) { continue }
+            if ([long]$seg[1] -lt $from) {
+                if ($DuetCredit -and (Get-SessionSurface $State.sessions[$sid]) -eq 'duet') { $duet.Add(@{ t = [long]$seg[0]; usd = (Get-ListCost -Weights $Weights -Model ([string](Get-Key $g 'model')) -Tokens ([long[]]@([long]$seg[2], [long]$seg[3], 0, [long]$seg[4], [long]$seg[5]))); list = $null; i = $duet.Count }) }
+                continue
+            }
             $points = (Get-CallPoints -Weights $Weights -Model ([string](Get-Key $g 'model')) -Tokens ([long[]]@([long]$seg[2], [long]$seg[3], 0, [long]$seg[4], [long]$seg[5]))).points
             if ($null -eq $points -or $points -le 0) { continue }
             $at = & $place $sid

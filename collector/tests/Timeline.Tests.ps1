@@ -1191,6 +1191,27 @@ Describe 'Claude Duet credit' {
         $off.rows[0].Count | Should -Be 19
         $off.Contains('duet_credit') | Should -Be $false
     }
+    It 'counts what has left the window toward its week, so a mark does not move as days drop off' {
+        $st = New-DuetState '2026-11-30T18:00:00Z', '2026-12-02T10:00:00Z' -Output 25000000
+        Get-Marks (Get-DuetDoc $st $script:Credit '2026-12-03T00:00:00Z') | Should -Be '500,-'
+        $late = ConvertTo-TimelineDocument -State $st -Weights (Get-TimelineWeights) -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now ([datetimeoffset]'2026-12-22T00:00:00Z') -Days 21 -DuetCredit $script:Credit
+        $late.rows.Count | Should -Be 1
+        Get-Marks $late | Should -Be '-'
+    }
+    It 'sends the credit in the index of the published files' {
+        $doc = Get-DuetDoc (New-DuetState '2026-12-01T10:00:00Z') $script:Credit '2026-12-02T00:00:00Z'
+        $sent = @{}
+        $key = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+        $null = Send-Timeline -State (New-TimelineState) -Doc $doc -Key $key -GistId 'sample' -Publish { param($id, $files) foreach ($n in $files.Keys) { $sent[$n] = $files[$n] } }
+        $env = $sent['timeline.json'] | ConvertFrom-Json
+        $b64 = { param([string]$s) [Convert]::FromBase64String($s.Replace('-', '+').Replace('_', '/').PadRight($s.Length + (4 - $s.Length % 4) % 4, '=')) }
+        $ct = & $b64 $env.ct; $plain = [byte[]]::new($ct.Length - 16)
+        $aes = [Security.Cryptography.AesGcm]::new((& $b64 $key), 16)
+        $aes.Decrypt((& $b64 $env.iv), [byte[]]$ct[0..($ct.Length - 17)], [byte[]]$ct[($ct.Length - 16)..($ct.Length - 1)], $plain)
+        $zip = [IO.Compression.GZipStream]::new([IO.MemoryStream]::new($plain), [IO.Compression.CompressionMode]::Decompress)
+        $index = [IO.StreamReader]::new($zip).ReadToEnd() | ConvertFrom-Json
+        $index.duet_credit.weekly_usd | Should -Be 500
+    }
     It 'marks and totals what the service counted beyond the log' {
         $st = New-DuetState '2026-12-01T10:00:00Z'
         $t = ([datetimeoffset]'2026-12-01T11:00:00Z').ToUnixTimeSeconds()

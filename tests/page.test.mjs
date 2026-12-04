@@ -1063,7 +1063,11 @@ test("the Duet credit card shows what is left, and is gone from its hide date an
   assert.match(live, /Claude Duet credit/);
   assert.match(live, /About \$307 of \$500 left/);
   assert.match(live, /estimate/);
-  assert.doesNotMatch(await drawn({ hide_after: iso(-1) }), /Duet/);
-  assert.doesNotMatch(await drawn({ week_end: iso(-1) }), /Duet/);
+  assert.match(live, /as of /);
+  for (const over of [{ hide_after: iso(-1) }, { week_end: iso(-1) }]) {
+    const gone = await drawn(over);
+    assert.match(gone, /Claude platform/, "the rest of the page is drawn");
+    assert.doesNotMatch(gone, /duet/i);
+  }
   assert.match(await drawn({ spent_usd: "<img>" }), /malformed: sources\.duet\.spent_usd/);
 });

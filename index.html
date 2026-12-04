@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-xZe/xWohZG995g1gIU5tm4aBO5Qwl3SK2v2u2Tg1+hw='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-fmgDZFmqpJEDj4dcDy9wpaxFthAnhLpVEUMYRHuKGLA='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="AI Usage">
@@ -161,7 +161,7 @@ function duetCard(src, now) {
     const left = Math.max(0, src.weekly_usd - src.spent_usd), used = Math.min(100, (src.spent_usd / src.weekly_usd) * 100);
     body = `<div class="meter"><div class="row"><span>About $${left.toFixed(0)} of $${src.weekly_usd.toFixed(0)} left</span><span class="big">${used.toFixed(0)}%</span></div>
       <div class="bar" role="img" aria-label="About ${used.toFixed(0)}% used"><div class="fill" style="width:${used}%"></div></div>
-      <div class="sub">Resets ${esc(new Date(src.week_end).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }))} · estimate from session logs at list prices${src.complete === false ? ", some logs not read yet" : ""}</div></div>`;
+      <div class="sub">Resets ${esc(new Date(src.week_end).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }))} · estimate from session logs at list prices${src.fetched_at ? `, as of ${esc(new Date(src.fetched_at).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }))}` : ""}${src.complete === false ? ", some logs not read yet" : ""}</div></div>`;
   }
   return `<section class="card"><h2>Claude Duet credit</h2>${srcNote(src)}${body}</section>`;
 }

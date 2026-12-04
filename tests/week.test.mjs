@@ -1831,11 +1831,22 @@ test("Duet credit: a week after January 8 is drawn as before the credit", async 
   assert.equal(s.estimated, 8);
 });
 
+test("Duet credit: the total is of the credit's own week, even when the meter's week is shifted", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const week = weekFrom("2026-12-07T17:00:00Z");
+  const d = duetDoc(week, 7), next = d.rows[1].slice();
+  next[0] = week.end + H;   // in the following credit week, yet inside a meter week that resets a day later
+  d.rows.push(next);
+  const shifted = { start: week.start + 86400, end: week.end + 86400 };
+  d.rows[1][0] = shifted.start + H;
+  assert.equal(plain(p.run("duetWeek(input.d, input.shifted, input.shifted.end)", { d, shifted })).spent, 7);
+});
+
 test("Duet credit: a covered span is not traced into the meter, and bad amounts are refused", async () => {
   const p = await boot({ file: seal(doc()) });
   const kept = [{ t: T, points: 3 }];
   const gap = [T - 600, T, 0, 2, 1, 1, 1, 1];
-  const traced = (g) => plain(p.run("trace(input.d, input.kept).traced.length", { d: doc({ gaps: [g] }), kept }));
+  const traced = (g) => plain(p.run("trace(input.d, input.kept).traced.length", { d: doc({ gaps: [g], duet_credit: CREDIT }), kept }));
   assert.equal(traced(gap), 1);
   assert.equal(traced([...gap, 4.2]), 0);
   for (const bad of [doc({ gaps: [[...gap, "<b>"]] }), doc({ rows: [[...row(T, 1), 0, 0, -1]] }), doc({ duet_credit: { ...CREDIT, weekly_usd: "500" } })])

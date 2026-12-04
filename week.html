@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ytk/xg27uOM+UYpWqcA0CunK8Nr1owZyK/mOA48obEw=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-bEHFnJr9ro62LBEa5ltl/dfzIRon/WwXqLlksEHYliY=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -521,7 +521,7 @@ function rowConfidence(points, assumed) {
 function entries(doc) {
   // A row Claude Duet's credit paid for (its dollars in place 19) never touched the plan meter, so it is no part of
   // anything measured in percent of the week, the scaling included. duetWeek() shows it in dollars.
-  const out = doc.rows.filter((r) => r[19] == null).map((r) => {
+  const out = doc.rows.filter((r) => !doc.duet_credit || r[19] == null).map((r) => {
     const s = doc.sessions[r[1]], a = r[2] < 0 ? null : doc.agents[r[2]];
     const parent = surfaceOf(s);
     return { t: r[0], surface: a ? "subagent" : parent, parent, session: s, agent: a, lane: `${r[1]}/${r[2]}`,
@@ -661,7 +661,7 @@ function infer(doc, list) {
 // it is never shared out. The amount is the meter's own, so the week's total does not change, and nothing logged is
 // rescaled.
 function trace(doc, kept) {
-  const gaps = (doc.gaps || []).filter((g) => g[8] == null).map(([from, to, at, points]) => ({ from, to, at, left: points }));
+  const gaps = (doc.gaps || []).filter((g) => !doc.duet_credit || g[8] == null).map(([from, to, at, points]) => ({ from, to, at, left: points }));
   const still = [], traced = [];
   for (const e of kept) {
     const near = gaps.filter((g) => g.from - CLOUD_NEAR < e.t + BUCKET && g.to + CLOUD_NEAR >= e.t);
@@ -713,9 +713,12 @@ function weekModel(doc, all, week, split) {
 function duetWeek(doc, week, now) {
   const credit = doc.duet_credit;
   if (!credit || week.end <= credit.start || week.start >= credit.until || (now >= credit.hide_after && week.end > now)) return null;
+  // The credit's own week (7 days from its start, as the collector fills it) that most of this one falls in, so the
+  // total is never measured against the wrong week's amount.
+  const from = credit.start + Math.floor((week.start + WEEK / 2 - credit.start) / WEEK) * WEEK, to = from + WEEK;
   const by = new Map();
   let spent = 0;
-  const add = (t, at, usd) => { if (usd != null && t >= week.start && t < week.end) { spent += usd; by.set(at, (by.get(at) || 0) + usd); } };
+  const add = (t, at, usd) => { if (usd != null && t >= from && t < to) { spent += usd; by.set(at, (by.get(at) || 0) + usd); } };
   for (const r of doc.rows) add(r[0], r[1], r[19]);
   for (const g of doc.gaps || []) add(g[0], g[2], g[8]);
   return { spent, weekly: credit.weekly_usd, work: [...by].sort((a, b) => b[1] - a[1]).map(([at, usd]) => ({ session: doc.sessions[at], usd })) };
