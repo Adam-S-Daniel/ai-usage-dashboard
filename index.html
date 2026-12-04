@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-iPXJHWBg7d20Gjc2blLOOQIG429yujiUejgr+fRm+8w='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-fmgDZFmqpJEDj4dcDy9wpaxFthAnhLpVEUMYRHuKGLA='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="AI Usage">
@@ -150,6 +150,20 @@ function otherLimit(o, now) {
   return `<div class="meter"><div class="row"><code>${esc(o.label)}</code><span class="big">${used.toFixed(0)}%</span></div>
     <div class="bar" role="img" aria-label="${used.toFixed(0)}% used"><div class="fill" style="width:${used}%"></div></div>
     <div class="sub">${reset}${usd}${lock}</div></div>`;
+}
+
+// Claude Duet's weekly credit, estimated by the collector from session logs. Gone from the date it names, and once
+// the week it was worked out for is over.
+function duetCard(src, now) {
+  if (!src || (src.hide_after && now >= Date.parse(src.hide_after)) || (src.week_end && now >= Date.parse(src.week_end))) return "";
+  let body = "";
+  if (src.weekly_usd > 0) {
+    const left = Math.max(0, src.weekly_usd - src.spent_usd), used = Math.min(100, (src.spent_usd / src.weekly_usd) * 100);
+    body = `<div class="meter"><div class="row"><span>About $${left.toFixed(0)} of $${src.weekly_usd.toFixed(0)} left</span><span class="big">${used.toFixed(0)}%</span></div>
+      <div class="bar" role="img" aria-label="About ${used.toFixed(0)}% used"><div class="fill" style="width:${used}%"></div></div>
+      <div class="sub">Resets ${esc(new Date(src.week_end).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }))} · estimate from session logs at list prices${src.fetched_at ? `, as of ${esc(new Date(src.fetched_at).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }))}` : ""}${src.complete === false ? ", some logs not read yet" : ""}</div></div>`;
+  }
+  return `<section class="card"><h2>Claude Duet credit</h2>${srcNote(src)}${body}</section>`;
 }
 
 function srcNote(src) {
@@ -463,7 +477,7 @@ function render() {
   app.innerHTML =
     (err ? `<section class="card banner"><div class="sub warn">▲ Refresh failed: ${esc(err)}</div></section>` : "") +
     (stale ? `<section class="card banner"><div class="sub warn">▲ No update in ${dur(age)}. The laptop may be asleep or offline.</div></section>` : "") +
-    limitCard("Claude", s.claude, now, true) + limitCard("ChatGPT (Codex limits)", s.codex, now) + (s.loop ? loopCard(s.loop, now) : "") + platformCard(s.platform);
+    limitCard("Claude", s.claude, now, true) + duetCard(s.duet, now) + limitCard("ChatGPT (Codex limits)", s.codex, now) + (s.loop ? loopCard(s.loop, now) : "") + platformCard(s.platform);
 }
 
 document.addEventListener("click", (e) => {
@@ -598,6 +612,12 @@ function validateUsage(doc) {
       need(num(c.usd) && c.usd >= 0, q + ".usd");
     });
     need(models.size <= MAX_MODELS, p + ".models");
+  });
+  src("duet", (s, p) => {
+    for (const f of ["spent_usd", "weekly_usd"]) opt(s[f], (v) => num(v) && v >= 0, p + "." + f);
+    for (const f of ["week_end", "hide_after"]) opt(s[f], when, p + "." + f);
+    if (s.weekly_usd != null) { need(s.spent_usd != null, p + ".spent_usd"); need(s.week_end != null, p + ".week_end"); }
+    opt(s.complete, (v) => typeof v === "boolean", p + ".complete");
   });
   src("loop", (s, p) => {
     if (s.status == null) return;

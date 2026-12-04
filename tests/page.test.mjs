@@ -1051,3 +1051,23 @@ test("platform models are listed and stacked by size, colored by cost", async ()
     want.map((n, i) => [n, ["4", "3", "2", "1"][i]]));
   assert.deepEqual([...out.matchAll(/<rect x="[^>]*fill="var\(--s(\d)\)"/g)].map((m) => m[1]), ["4", "3", "2", "1"]);
 });
+
+test("the Duet credit card shows what is left, and is gone from its hide date and once its week is over", async () => {
+  const duet = (over) => ({ ok: true, fetched_at: iso(), spent_usd: 193.4, weekly_usd: 500, week_end: iso(3 * 864e5), hide_after: iso(30 * 864e5), complete: true, ...over });
+  const drawn = async (over) => {
+    const d = validDoc();
+    d.sources.duet = duet(over);
+    return (await boot({ hash: "#" + A, gists: { [A]: d } })).app();
+  };
+  const live = await drawn({});
+  assert.match(live, /Claude Duet credit/);
+  assert.match(live, /About \$307 of \$500 left/);
+  assert.match(live, /estimate/);
+  assert.match(live, /as of /);
+  for (const over of [{ hide_after: iso(-1) }, { week_end: iso(-1) }]) {
+    const gone = await drawn(over);
+    assert.match(gone, /Claude platform/, "the rest of the page is drawn");
+    assert.doesNotMatch(gone, /duet/i);
+  }
+  assert.match(await drawn({ spent_usd: "<img>" }), /malformed: sources\.duet\.spent_usd/);
+});

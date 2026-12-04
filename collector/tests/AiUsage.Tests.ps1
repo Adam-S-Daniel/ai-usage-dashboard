@@ -846,3 +846,21 @@ Describe 'Claude login renewal' {
         Remove-Item -Recurse -Force -LiteralPath $script:RenewDir
     }
 }
+
+Describe 'Claude Duet credit source' {
+    BeforeAll {
+        $script:DuetDir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
+        $null = New-Item -ItemType Directory -Path $script:DuetDir
+        '{"as_of":"2026-12-02T00:00:00Z","week_end":"2026-12-07T17:00:00Z","hide_after":"2027-01-01T05:00:00Z","spent_usd":120.5,"weekly_usd":500,"complete":true}' |
+            Set-Content (Join-Path $script:DuetDir 'duet-credit.json')
+        $script:DuetOn = '{"timeline":{"duetCredit":{}}}' | ConvertFrom-Json
+    }
+    It 'publishes what the timeline left while its week runs and it is turned on' {
+        $s = Get-DuetSource $script:DuetDir $script:DuetOn ([datetimeoffset]'2026-12-02T00:05:00Z')
+        $s.spent_usd | Should -Be 120.5
+        $s.week_end | Should -Be '2026-12-07T17:00:00Z'
+        (Get-DuetSource $script:DuetDir $script:DuetOn ([datetimeoffset]'2026-12-07T17:00:00Z')) | Should -Be $null
+        (Get-DuetSource $script:DuetDir ('{"timeline":{}}' | ConvertFrom-Json) ([datetimeoffset]'2026-12-02T00:05:00Z')) | Should -Be $null
+        (Get-DuetSource $script:DuetDir $script:DuetOn ([datetimeoffset]'2027-01-01T05:00:00Z')) | Should -Be $null
+    }
+}
