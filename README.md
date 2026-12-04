@@ -71,6 +71,7 @@ It invokes no model and spends no usage. `collector/Timeline.psm1` reads files o
 | A group named by an entrypoint, such as `sdk-cli` | a session none of the named surfaces covers is shown under the `entrypoint` value its own transcript carries, word for word (a script run of the CLI says `sdk-cli`); one whose transcript carries none is "No entrypoint label". These groups come after the named ones | as for local transcripts |
 | Cloud sessions (project threads, coordinators, web, phone, and everything a trigger started: scheduled, API and webhook runs, from their own list) | each session's own log, read 16 at a time for as long as the run's time allows (about 340 sessions in one run, measured 2026-12-03, against some 60 new ones a day), so a first read takes a few runs. While any log is unread, the page says so in a notice at the top, with the count. Routine sessions are not in the session list: they are found by id in the routine fire ledger, so one the ledger has not recorded is not read | as for local transcripts |
 | Claude Duet | cloud sessions carrying Duet's app label (`config:app:com.anthropic.aibo`): its chats, threads and routines, shown as one surface, with its channels marked as Duet among the projects | as for cloud sessions |
+| Claude Duet credit | with `duetCredit` set (below): Duet's tokens at list prices, up to the week's amount | an estimate |
 | Cloud routines not read that way | `spend/routine-fires.jsonl` in the `meterHistory` clone, priced from its dollar cost | medium |
 | Traced to a cloud session | the meter rose beyond the logs, and exactly one cloud session for which the service counted more tokens than its log holds was active within 15 minutes; the rise goes to that session, up to what the missing tokens can come to. Never split, never guessed: two candidates or none leave it inferred | low |
 | Cloud (inferred) | the meter rose beyond the logs within 15 minutes of a cloud session's event in the clone's `events/`, and no single session could be named | low |
@@ -81,6 +82,19 @@ Each numbered rise on the climb says what the meter's rise was made of: the sess
 The routine and inferred-cloud rows exist only as far as the `meterHistory` clone is a usage-events clone. Codex use is not on this page.
 
 The data is more files in the same gist, one per UTC day (`timeline-2026-01-31.json`) and a small index (`timeline.json`): gzip, then the same AES-256-GCM key as `usage.json`; never published without a key. It holds session titles, the client and trigger labels the log puts on each prompt (never its text), Claude project names and ids (taken from the line of a session's prompt context that names its project, or a wake's project id), whether a schedule started the run (from the first prompt's marker), repository folder and branch names, pull request numbers, tool and skill names, and each subagent's short description (120 characters at most, written by the Claude that started it). No prompt or reply text, with one exception: a project thread that never named itself is titled with the first telling line (90 characters at most) of the task it was given. The gist keeps every revision, so only days that changed are sent, at most every `publishEveryMinutes`: usually today's file and the index. `Install.ps1 -Rotate` drops the history.
+
+### Claude Duet's weekly credit (temporary)
+
+Claude Duet has a promotional credit, $500 a week until January 8, 2027 at 11:59 PM Pacific, that pays for most Duet work before the plan's limits do. No endpoint the collector reads reports it. `"duetCredit": {}` inside `timeline` in `config.json` turns on an estimate: Duet's logged tokens (and the ones the service counted beyond the log) at list prices (`list_usd_per_million` in `collector/timeline-weights.json`), in time order within each credit week, until the week's amount is used up. What the credit paid for is taken out of everything measured in percent of the week, including the scaling to the meter, and shown in dollars; Duet work after the amount is used up counts against the plan as before. It also leaves the Week page's zoom lanes and context fullness. The main page gets a "Claude Duet credit" card, a run behind the logs.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `start` | `2026-11-30T12:00:00-05:00` | the first weekly reset counted; each credit week is 7 days from it. Earlier weeks are drawn as before |
+| `until` | `2027-01-09T00:00:00-08:00` | the credit's end; Duet work from here on counts against the plan |
+| `hideAfter` | `2027-01-01T00:00:00-05:00` | from here the main page's card and the running week's block are gone. Past weeks of the credit period still show it |
+| `weeklyUsd` | `500` | the weekly amount |
+
+Times need an offset. Leave the key in `config.json` after the credit ends: removing it puts the weeks still on record back to counting Duet against the plan. The page holds only the last `days` days (21 by default, 28 at most), so older weeks leave it as they always have.
 
 ## Tests and CI
 

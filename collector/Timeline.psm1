@@ -1151,9 +1151,96 @@ function Format-Entrypoint([string]$Label) {
     if ($l.Length -gt 80) { $l.Substring(0, 80) } else { $l }
 }
 
+# ---------- Claude Duet's promotional credit ----------
+# A weekly amount in dollars that pays for Duet work before the plan's limits do. No endpoint the collector reads
+# reports it, so what it has paid for is estimated: Duet's tokens at list prices, in time order, until the week's
+# amount is used up. What the credit paid for does not move the plan meter, so the page keeps it out of the
+# percentages. config.json "timeline" "duetCredit": {} turns this on; each date and the amount can be set.
+$script:DuetDefaults = [ordered]@{
+    start     = '2026-11-30T12:00:00-05:00'   # the first weekly reset counted; later weeks are 7 days each from it
+    until     = '2027-01-09T00:00:00-08:00'   # the credit ends January 8, 2027 at 11:59 PM Pacific
+    hideAfter = '2027-01-01T00:00:00-05:00'   # from here the live card and the current week's block are not shown
+    weeklyUsd = 500
+}
+$script:DuetWeek = 7 * 86400
+
+# $null when not configured, and (with a warning the collector logs) when a value is not usable.
+function Get-DuetCredit($Settings) {
+    $given = Get-Key $Settings 'duetCredit'
+    if ($null -eq $given -or $given -is [bool] -and -not $given) { return $null }
+    $out = [ordered]@{}
+    foreach ($pair in @(@('start', 'start'), @('until', 'until'), @('hideAfter', 'hide_after'))) {
+        $v = (Get-Key $given $pair[0]) ?? $script:DuetDefaults[$pair[0]]
+        # An offset is required: without one the machine's own zone would decide what the time means.
+        $ok = if ($v -is [datetime]) { $v.Kind -ne 'Unspecified' } else { "$v" -match '(Z|[+-]\d{2}:\d{2})$' }
+        $t = if ($ok) { ConvertTo-Epoch $v }
+        if ($null -eq $t) { $out = $null; break }
+        $out[$pair[1]] = [long]$t
+    }
+    $usd = 0.0
+    $amount = [Convert]::ToString(((Get-Key $given 'weeklyUsd') ?? $script:DuetDefaults.weeklyUsd), [cultureinfo]::InvariantCulture)
+    if (-not $out -or $out.start -ge $out.until -or -not [double]::TryParse($amount, [Globalization.NumberStyles]::Float, [cultureinfo]::InvariantCulture, [ref]$usd) -or $usd -le 0 -or $usd -gt 1000000) {
+        Write-Warning 'timeline: duetCredit in config.json is invalid; see the README'
+        return $null
+    }
+    $out['weekly_usd'] = $usd
+    $out
+}
+
+# Dollars at list price for one row's tokens (input, 5-minute write, 1-hour write, read, output); $null for a model
+# with no price. A model the table lacks is priced like its family's, as the weights are.
+function Get-ListCost {
+    param($Weights, [string]$Model, [long[]]$Tokens)
+    $prices = $Weights.list_usd_per_million.models
+    $name = $Model -replace '\[.*\]$', '' -replace '-\d{8}$', ''
+    $row = $prices[$name]
+    if (-not $row -and $name -match '^claude-(?<family>[a-z]+)-') {
+        $near = @($prices.Keys | Where-Object { $_ -like "claude-$($Matches.family)-*" } | Sort-Object)
+        if ($near.Count) { $row = $prices[$near[-1]] }
+    }
+    if (-not $row) { return $null }
+    $kinds = 'input', 'cache_write_5m', 'cache_write_1h', 'cache_read', 'output'
+    $total = 0.0
+    for ($i = 0; $i -lt 5; $i++) { $total += $Tokens[$i] / 1e6 * $row[$kinds[$i]] }
+    $total
+}
+
+# Marks what the credit paid for by appending its dollars to the row (place 19) or the span (place 8). Each credit
+# week is filled in time order; whatever starts after the week's amount is used up is left unmarked, so it counts
+# against the plan like any other work. The one that crosses the line is covered whole. $Items: @{t; usd; list; i}.
+function Set-DuetCovered($Credit, [object[]]$Items) {
+    $spent = @{}
+    foreach ($x in @($Items | Sort-Object { $_.t }, { $_.i })) {
+        if ($x.t -lt $Credit.start -or $x.t -ge $Credit.until -or $null -eq $x.usd) { continue }
+        $week = [long][Math]::Floor(($x.t - $Credit.start) / $script:DuetWeek)
+        $before = [double]$spent[$week]
+        if ($before -ge $Credit.weekly_usd) { continue }
+        $spent[$week] = $before + $x.usd
+        $x.list[$x.i] = @($x.list[$x.i]) + $x.usd
+    }
+}
+
+# What the current credit week has used, for the main page's card; $null outside the credit period.
+function Get-DuetCreditSummary($Doc, [datetimeoffset]$Now) {
+    $credit = Get-Key $Doc 'duet_credit'
+    if ($null -eq $credit) { return $null }
+    $at = $Now.ToUnixTimeSeconds()
+    if ($at -lt $credit.start -or $at -ge $credit.until) { return $null }
+    $from = $credit.start + [long][Math]::Floor(($at - $credit.start) / $script:DuetWeek) * $script:DuetWeek
+    $to = [Math]::Min($from + $script:DuetWeek, $credit.until)
+    $spent = 0.0
+    foreach ($r in $Doc.rows) { if ($r.Count -gt 19 -and $r[0] -ge $from -and $r[0] -lt $to) { $spent += $r[19] } }
+    foreach ($g in $Doc.gaps) { if ($g.Count -gt 8 -and $g[0] -ge $from -and $g[0] -lt $to) { $spent += $g[8] } }
+    $iso = { param([long]$t) [datetimeoffset]::FromUnixTimeSeconds($t).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ') }
+    [ordered]@{
+        as_of = $Doc.generated_at; week_start = & $iso $from; week_end = & $iso $to; hide_after = & $iso $credit.hide_after
+        spent_usd = $spent; weekly_usd = $credit.weekly_usd; complete = [bool]$Doc.complete
+    }
+}
+
 # Rows keep their numbers unrounded; the page rounds for display.
 function ConvertTo-TimelineDocument {
-    param($State, $Weights, $Cloud, [object[]]$Roots, [bool]$Complete, [datetimeoffset]$Now, [int]$Days = 21, $ContextWindows = @{}, $RoutineAliases)
+    param($State, $Weights, $Cloud, [object[]]$Roots, [bool]$Complete, [datetimeoffset]$Now, [int]$Days = 21, $ContextWindows = @{}, $RoutineAliases, $DuetCredit)
     # From midnight UTC, so the oldest daily file stays as it is until it leaves.
     $from = $Now.ToUnixTimeSeconds() - $Days * 86400
     $from -= $from % 86400
@@ -1163,6 +1250,9 @@ function ConvertTo-TimelineDocument {
     $efforts = [Collections.Generic.List[string]]::new()
     $rows = [Collections.Generic.List[object]]::new()
     $marks = @{}
+    # Duet's rows and spans, to be marked once all are known.
+    $duet = [Collections.Generic.List[object]]::new()
+    $isDuet = { param([int]$i) $DuetCredit -and $sessions[$i].surface -eq 'duet' }
     $routineNames = Get-RoutineNames $State $Cloud $RoutineAliases
     # A session's place in the document's table, added the first time something names it.
     $place = {
@@ -1218,6 +1308,7 @@ function ConvertTo-TimelineDocument {
             if ($mk[1] -or $mk[2] -eq 'human') { $client = $mk[1] }
             $trigger = $mk[2]
         }
+        if (& $isDuet $sessionIndex[$sid]) { $duet.Add(@{ t = $t; usd = (Get-ListCost -Weights $Weights -Model $p[3] -Tokens $tokens); list = $rows; i = $rows.Count }) }
         $rows.Add(@($t, $sessionIndex[$sid], $ai, $models.IndexOf($p[3]), $efforts.IndexOf($p[4]), [int]$r.n,
                 $tokens[0], $tokens[1], $tokens[2], $tokens[3], $tokens[4], $points.points, $points.assumed, $tools, @(Get-Key $r 'skills' | Where-Object { $_ }), $client, $trigger,
                 [long](Get-Key $r 'cx'), [long](Get-Key $r 'cl')))
@@ -1235,9 +1326,12 @@ function ConvertTo-TimelineDocument {
             if ([long]$seg[1] -lt $from) { continue }
             $points = (Get-CallPoints -Weights $Weights -Model ([string](Get-Key $g 'model')) -Tokens ([long[]]@([long]$seg[2], [long]$seg[3], 0, [long]$seg[4], [long]$seg[5]))).points
             if ($null -eq $points -or $points -le 0) { continue }
-            $gaps.Add(@([long]$seg[0], [long]$seg[1], (& $place $sid), $points, [long]$seg[2], [long]$seg[3], [long]$seg[4], [long]$seg[5]))
+            $at = & $place $sid
+            if (& $isDuet $at) { $duet.Add(@{ t = [long]$seg[0]; usd = (Get-ListCost -Weights $Weights -Model ([string](Get-Key $g 'model')) -Tokens ([long[]]@([long]$seg[2], [long]$seg[3], 0, [long]$seg[4], [long]$seg[5]))); list = $gaps; i = $gaps.Count }) }
+            $gaps.Add(@([long]$seg[0], [long]$seg[1], $at, $points, [long]$seg[2], [long]$seg[3], [long]$seg[4], [long]$seg[5]))
         }
     }
+    if ($DuetCredit) { Set-DuetCovered $DuetCredit @($duet) }
     # Meter: a reading is kept when it differs from a neighbor, and at least every half hour, so gaps stay visible.
     $times = @($State.meter.Keys | ForEach-Object { [long]$_ } | Where-Object { $_ -ge $from } | Sort-Object)
     $meter = [Collections.Generic.List[object]]::new()
@@ -1252,7 +1346,7 @@ function ConvertTo-TimelineDocument {
             $meter.Add(@($times[$i], $m[0], $m[1], $m[2])); $kept = $times[$i]
         }
     }
-    [ordered]@{
+    $doc = [ordered]@{
         schema = 1; generated_at = $Now.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); from = $from
         pending_cloud = [int](Get-Key $State 'cloud_pending'); pending_files = [int](Get-Key $State 'files_pending')
         weights = $Weights.id; usd_per_point = $Weights.usd_per_point; complete = $Complete
@@ -1264,6 +1358,8 @@ function ConvertTo-TimelineDocument {
                 ForEach-Object { , @($_.surface, @($_.times | Where-Object { $_ -ge $from }), @($_.skills | Select-Object -First 5), $_.id) })
         routines = @($Cloud.routines | Where-Object { $_.end -ge $from -and -not ($_.id -and $sessionIndex.Contains($_.id)) } | ForEach-Object { , @($_.start, $_.end, ($routineNames.triggers[[string](Get-Key $_ 'trigger')] ?? $(if ($RoutineAliases -and $RoutineAliases.ContainsKey([string]$_.name)) { $RoutineAliases[[string]$_.name] } else { $_.name })), $_.model, $_.usd) })
     }
+    if ($DuetCredit) { $doc['duet_credit'] = $DuetCredit }
+    $doc
 }
 
 # gzip, then AES-256-GCM with the dashboard's key. Same envelope as usage.json plus "zip". The gist keeps every
@@ -1445,8 +1541,10 @@ function Send-Timeline {
         schema = 1; index = $true; generated_at = $Doc.generated_at; from = $Doc.from; complete = $Doc.complete
         roots = @($Doc.roots); days = @($parts.Keys); pending_cloud = $Doc.pending_cloud; pending_files = (Get-Key $Doc 'pending_files')
     }
+    $duet = Get-Key $Doc 'duet_credit'
+    if ($duet) { $index['duet_credit'] = $duet }
     # How much is unread is part of what the index says: the page's notice follows it.
-    $core = Get-ShortHash ($index.complete, $index.roots, $index.days, [int]$index.pending_cloud, [int]$index.pending_files | ConvertTo-Json -Depth 4 -Compress)
+    $core = Get-ShortHash ($index.complete, $index.roots, $index.days, [int]$index.pending_cloud, [int]$index.pending_files, $duet | ConvertTo-Json -Depth 4 -Compress)
     # The index also goes out hourly with nothing new, so the page can tell an idle machine from a stopped one.
     $quiet = -not $files.Count -and (Get-Key $State 'last_hash') -eq $core
     $sentAt = ConvertTo-Epoch (Get-Key $State 'last_publish')
@@ -1528,7 +1626,12 @@ function Invoke-AiUsageTimeline {
     Remove-OldTimelineData $state $Now
     # Saved before publishing, so a failed publish never loses what was read.
     Save-TimelineState $state $statePath
-    $doc = ConvertTo-TimelineDocument -State (Get-TimelineView $state) -Weights (Get-TimelineWeights) -Cloud $cloud -Roots $Roots -Complete $complete -Now $Now -Days $days -ContextWindows (Get-ContextWindows $settings) -RoutineAliases (Get-RoutineAliases $settings)
+    $doc = ConvertTo-TimelineDocument -State (Get-TimelineView $state) -Weights (Get-TimelineWeights) -Cloud $cloud -Roots $Roots -Complete $complete -Now $Now -Days $days -ContextWindows (Get-ContextWindows $settings) -RoutineAliases (Get-RoutineAliases $settings) -DuetCredit (Get-DuetCredit $settings)
+    # For the main page's card, which the next collector run publishes.
+    $duetPath = Join-Path $ConfigDir 'duet-credit.json'
+    $summary = Get-DuetCreditSummary $doc $Now
+    if ($summary) { Set-Content -LiteralPath $duetPath -Value ($summary | ConvertTo-Json -Compress) -Encoding utf8 }
+    else { Remove-Item -LiteralPath $duetPath -ErrorAction SilentlyContinue }
     $json = $doc | ConvertTo-Json -Depth 12 -Compress
     Set-Content -LiteralPath (Join-Path $ConfigDir 'timeline.json') -Value $json -Encoding utf8
     if ($NoPublish) { return }
@@ -1543,4 +1646,4 @@ function Invoke-AiUsageTimeline {
 
 Export-ModuleMember -Function Invoke-AiUsageTimeline, New-TimelineState, Read-TimelineState, Save-TimelineState, Update-FromTranscript,
     Update-TimelineTranscripts, Remove-OldTimelineData, Update-ServiceGaps, Get-ServiceUsage, Send-Timeline, Update-TimelineMeter, Get-CloudActivity, Get-CallPoints, Get-TimelineWeights,
-    ConvertTo-TimelineDocument, Get-RoutinePromptRules, Get-RoutineAliases, Update-RoutinePrompts, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Format-TaskLine, Update-TaskLines, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows, Start-ContextRebuild, Get-TimelineView
+    ConvertTo-TimelineDocument, Get-RoutinePromptRules, Get-RoutineAliases, Update-RoutinePrompts, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Format-TaskLine, Update-TaskLines, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows, Start-ContextRebuild, Get-TimelineView, Get-DuetCredit, Get-ListCost, Get-DuetCreditSummary

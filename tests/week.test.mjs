@@ -1768,3 +1768,90 @@ test("a notice leads the page while session logs are unread, and nothing is said
   // A count that is not a number is refused.
   assert.match((await boot({ file: withIndex({ complete: false, pending_cloud: 1, pending_files: "3" }) })).app(), /timeline\.json is malformed: pending_files/);
 });
+
+// ---------- Claude Duet's weekly credit ----------
+
+const CREDIT = { start: Date.parse("2026-11-30T17:00:00Z") / 1000, until: Date.parse("2027-01-09T08:00:00Z") / 1000, hide_after: Date.parse("2027-01-01T05:00:00Z") / 1000, weekly_usd: 500 };
+const weekFrom = (iso) => { const start = Date.parse(iso) / 1000; return { start, end: start + 7 * 86400 }; };
+// A week holding one plan row (2 points) and one Duet row; `usd` is what the collector marks on a row the credit paid.
+function duetDoc(week, usd) {
+  const t = week.start + H;
+  const duet = row(t + 300, 6);
+  duet[1] = 1;
+  if (usd != null) duet.push([], "", "", 0, 0, usd);   // places 14 to 19
+  return doc({
+    meter: [[t, 0, 0, week.end], [t + H, 2, 0, week.end]],
+    sessions: [doc().sessions[0], { id: "duet1", title: "Sample Duet work", surface: "duet", kind: "Claude Duet", root: "cloud", prs: [], project: null }],
+    rows: [row(t + 300, 2), duet], duet_credit: CREDIT,
+  });
+}
+const duetState = (p, d, week, now) => plain(p.run(`(() => { const { d, week, now } = input, list = entries(d), split = infer(d, list);
+  const m = weekModel(d, list.concat(split.extra, split.traced), week, split);
+  return { scale: m.scale, estimated: m.estimated, shown: duetWeek(d, week, now), block: duetBlock(duetWeek(d, week, now)), checked: !!validate(d) }; })()`, { d, week, now }));
+
+test("Duet credit: a week before the start counts Duet against the plan and shows no dollars", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const week = weekFrom("2026-11-23T17:00:00Z");
+  const s = duetState(p, duetDoc(week, null), week, week.end + H);
+  assert.equal(s.estimated, 8);
+  assert.equal(s.scale, 0.25);
+  assert.equal(s.shown, null);
+});
+
+test("Duet credit: during the credit, covered Duet is out of the plan figures and the scale, and shown in dollars", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const week = weekFrom("2026-11-30T17:00:00Z");
+  const s = duetState(p, duetDoc(week, 12.5), week, week.start + 2 * 86400);
+  assert.equal(s.estimated, 2);
+  assert.equal(s.scale, 1);
+  assert.equal(s.shown.spent, 12.5);
+  assert.equal(s.shown.work[0].session.title, "Sample Duet work");
+  assert.match(s.block, /≈<b>\$12\.50<\/b> of \$500\.00/);
+  assert.match(s.block, /estimate/);
+});
+
+test("Duet credit: after the hide date the running week shows no block, past credit weeks still do", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const running = weekFrom("2027-01-04T17:00:00Z"), now = running.start + 86400;
+  const live = duetState(p, duetDoc(running, 7), running, now);
+  assert.equal(live.shown, null);
+  assert.equal(live.estimated, 2, "still no part of the plan figures");
+  const past = weekFrom("2026-12-07T17:00:00Z");
+  const old = duetState(p, duetDoc(past, 7), past, now);
+  assert.equal(old.shown.spent, 7);
+  assert.equal(old.estimated, 2);
+  assert.equal(old.scale, 1);
+});
+
+test("Duet credit: a week after January 8 is drawn as before the credit", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const week = weekFrom("2027-01-11T17:00:00Z");
+  const s = duetState(p, duetDoc(week, null), week, week.end + H);
+  assert.equal(s.shown, null);
+  assert.equal(s.estimated, 8);
+});
+
+test("Duet credit: a covered span is not traced into the meter, and bad amounts are refused", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const kept = [{ t: T, points: 3 }];
+  const gap = [T - 600, T, 0, 2, 1, 1, 1, 1];
+  const traced = (g) => plain(p.run("trace(input.d, input.kept).traced.length", { d: doc({ gaps: [g] }), kept }));
+  assert.equal(traced(gap), 1);
+  assert.equal(traced([...gap, 4.2]), 0);
+  for (const bad of [doc({ gaps: [[...gap, "<b>"]] }), doc({ rows: [[...row(T, 1), 0, 0, -1]] }), doc({ duet_credit: { ...CREDIT, weekly_usd: "500" } })])
+    assert.throws(() => p.run("validate(input)", bad), /timeline\.json is malformed/);
+});
+
+test("Duet credit: the index carries the credit through to the drawn page", async () => {
+  const week = { start: RESET - 7 * 86400, end: RESET };
+  const d = duetDoc(week, 12.5);
+  d.meter = [[T - 2 * H, 10, 1, RESET], [T - H, 12, 1, RESET]];
+  for (const r of d.rows) r[0] = T - 2 * H + 300;
+  d.duet_credit = { start: week.start, until: RESET + 7 * 86400, hide_after: RESET + 7 * 86400, weekly_usd: 500 };
+  const files = seal(d);
+  files["timeline.json"] = sealOne({ schema: 1, index: true, generated_at: d.generated_at, complete: true, roots: d.roots, days: ["timeline-2026-10-01.json"], duet_credit: d.duet_credit }, KEY);
+  const p = await boot({ file: files });
+  assert.match(p.app(), /Claude Duet credit/);
+  assert.match(p.app(), /≈<b>\$12\.50<\/b> of \$500\.00/);
+  assert.match(p.app(), /Sample Duet work/);
+});

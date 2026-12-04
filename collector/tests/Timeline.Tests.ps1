@@ -1137,3 +1137,70 @@ Describe 'Keeping up' {
         (@($sent[1].Keys) -join ',') | Should -Be 'timeline.json'
     }
 }
+
+Describe 'Claude Duet credit' {
+    BeforeAll {
+        # One Duet session with a $100 call (25M tokens of Opus output is $500; 5M is $100) at each given time.
+        function New-DuetState([string[]]$Times, [long]$Output = 5000000) {
+            $st = New-TimelineState
+            $st.sessions['cse_d'] = @{ title = 'Sample Duet work'; title_rank = 4; root = 'cloud'; kind = 'Claude Duet'; prs = @(); repo = $null; remote = $false }
+            foreach ($time in $Times) {
+                $t = ([datetimeoffset]$time).ToUnixTimeSeconds()
+                $st.rows["$t|cse_d||claude-opus-5-5|high"] = @{ n = 1; k = @(0, 0, 0, 0, $Output); tools = @{}; skills = @() }
+            }
+            $st
+        }
+        function Get-DuetDoc($State, $Credit, [string]$Now) {
+            ConvertTo-TimelineDocument -State $State -Weights (Get-TimelineWeights) -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now ([datetimeoffset]$Now) -Days 60 -DuetCredit $Credit
+        }
+        function Get-Marks($Doc) { (@($Doc.rows | Sort-Object { $_[0] } | ForEach-Object { if ($_.Count -gt 19) { [Math]::Round($_[19], 2) } else { '-' } }) -join ',') }
+        $script:Credit = Get-DuetCredit ([pscustomobject]@{ duetCredit = [pscustomobject]@{} })
+    }
+    It 'is off unless configured, and takes its dates and amount from the config' {
+        (Get-DuetCredit ([pscustomobject]@{})) | Should -Be $null
+        $script:Credit.start | Should -Be ([datetimeoffset]'2026-11-30T17:00:00Z').ToUnixTimeSeconds()
+        $script:Credit.until | Should -Be ([datetimeoffset]'2027-01-09T08:00:00Z').ToUnixTimeSeconds()
+        $script:Credit.hide_after | Should -Be ([datetimeoffset]'2027-01-01T05:00:00Z').ToUnixTimeSeconds()
+        $script:Credit.weekly_usd | Should -Be 500
+        $set = Get-DuetCredit ('{"duetCredit":{"start":"2026-11-23T12:00:00-05:00","weeklyUsd":250}}' | ConvertFrom-Json)
+        $set.start | Should -Be ([datetimeoffset]'2026-11-23T17:00:00Z').ToUnixTimeSeconds()
+        $set.weekly_usd | Should -Be 250
+        (Get-DuetCredit ('{"duetCredit":{"start":"2026-11-30T12:00:00"}}' | ConvertFrom-Json) -WarningAction SilentlyContinue) | Should -Be $null
+        (Get-DuetCredit ('{"duetCredit":{"weeklyUsd":0}}' | ConvertFrom-Json) -WarningAction SilentlyContinue) | Should -Be $null
+    }
+    It 'prices tokens at list prices, a model the table lacks like its family' {
+        $w = Get-TimelineWeights
+        (Get-ListCost -Weights $w -Model 'claude-opus-5-5' -Tokens @(1000000, 1000000, 1000000, 1000000, 1000000)) | Should -Be 37.2
+        (Get-ListCost -Weights $w -Model 'claude-opus-9[1m]' -Tokens @(0, 0, 0, 0, 1000000)) | Should -Be 20
+        (Get-ListCost -Weights $w -Model 'other-model' -Tokens @(1, 1, 1, 1, 1)) | Should -Be $null
+    }
+    It 'marks nothing before the start or from the end, and each week up to its amount' {
+        $st = New-DuetState '2026-11-30T16:55:00Z', '2026-11-30T17:00:00Z', '2027-01-09T07:55:00Z', '2027-01-09T08:00:00Z'
+        Get-Marks (Get-DuetDoc $st $script:Credit '2027-01-10T00:00:00Z') | Should -Be '-,100,100,-'
+        $st = New-DuetState '2026-12-01T10:00:00Z', '2026-12-01T11:00:00Z', '2026-12-02T10:00:00Z', '2026-12-07T17:00:00Z' -Output 15000000
+        Get-Marks (Get-DuetDoc $st $script:Credit '2026-12-08T00:00:00Z') | Should -Be '300,300,-,300'
+    }
+    It 'keeps marking past weeks after the hide date, and leaves the document alone when off' {
+        $st = New-DuetState '2026-12-01T10:00:00Z'
+        $doc = Get-DuetDoc $st $script:Credit '2027-01-05T00:00:00Z'
+        Get-Marks $doc | Should -Be '100'
+        $doc.duet_credit.weekly_usd | Should -Be 500
+        $part = (Split-TimelineDocument $doc)['timeline-2026-12-01.json']
+        $part.rows[0][19] | Should -Be 100
+        $off = Get-DuetDoc $st $null '2026-12-02T00:00:00Z'
+        $off.rows[0].Count | Should -Be 19
+        $off.Contains('duet_credit') | Should -Be $false
+    }
+    It 'marks and totals what the service counted beyond the log' {
+        $st = New-DuetState '2026-12-01T10:00:00Z'
+        $t = ([datetimeoffset]'2026-12-01T11:00:00Z').ToUnixTimeSeconds()
+        $st['gaps'] = @{ cse_d = @{ at = $t; model = 'claude-opus-5-5'; segs = @(, @(($t - 60), $t, 0, 0, 0, 1000000)) } }
+        $doc = Get-DuetDoc $st $script:Credit '2026-12-02T00:00:00Z'
+        $doc.gaps[0][8] | Should -Be 20
+        $sum = Get-DuetCreditSummary $doc ([datetimeoffset]'2026-12-02T00:00:00Z')
+        $sum.spent_usd | Should -Be 120
+        $sum.week_start | Should -Be '2026-11-30T17:00:00Z'
+        $sum.week_end | Should -Be '2026-12-07T17:00:00Z'
+        (Get-DuetCreditSummary $doc ([datetimeoffset]'2027-01-09T08:00:00Z')) | Should -Be $null
+    }
+}

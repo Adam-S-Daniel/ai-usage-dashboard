@@ -683,6 +683,22 @@ function New-PublishPayload {
     $r
 }
 
+# The Claude Duet credit's week, as the timeline left it on the run before (duet-credit.json). $null when it is not
+# turned on, from the date the live card is hidden, and when what is on file is of a week that is over.
+function Get-DuetSource([string]$ConfigDir, $Config, [datetimeoffset]$Now) {
+    if (-not (Get-Prop (Get-Prop $Config 'timeline') 'duetCredit')) { return $null }
+    $path = Join-Path $ConfigDir 'duet-credit.json'
+    if (-not (Test-Path -LiteralPath $path)) { return $null }
+    try { $d = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json }
+    catch { return @{ ok = $false; error = 'duet: could not read the credit estimate' } }
+    $end = ConvertTo-IsoUtc (Get-Prop $d 'week_end'); $hide = ConvertTo-IsoUtc (Get-Prop $d 'hide_after')
+    if (-not $end -or -not $hide -or $Now -ge [datetimeoffset]$end -or $Now -ge [datetimeoffset]$hide) { return $null }
+    [ordered]@{
+        ok = $true; fetched_at = ConvertTo-IsoUtc (Get-Prop $d 'as_of'); week_end = $end; hide_after = $hide
+        spent_usd = [double](Get-Prop $d 'spent_usd'); weekly_usd = [double](Get-Prop $d 'weekly_usd'); complete = [bool](Get-Prop $d 'complete')
+    }
+}
+
 function Invoke-AiUsageCollect {
     param([string]$ConfigDir = (Join-Path $HOME '.config/ai-usage'), [switch]$NoPublish)
     $config = Get-Content -Raw (Join-Path $ConfigDir 'config.json') | ConvertFrom-Json
@@ -709,6 +725,8 @@ function Invoke-AiUsageCollect {
         $result = try { Get-LoopSource -Now $now -Settings $loopSettings -ClaudeSource $sources['claude'] } catch { @{ ok = $false; error = Get-ErrorText $_.Exception 'loop' } }
         $sources['loop'] = Merge-Source -Previous (Get-Prop $prev 'loop') -Result $result
     }
+    $duet = Get-DuetSource $ConfigDir $config $now
+    if ($duet) { $sources['duet'] = $duet }
     # Encrypted when the install has a key; an older install keeps publishing plaintext until Install.ps1 reruns.
     $payload = New-PublishPayload -Sources $sources -Now $now -Key (Get-Prop $config 'key') -PreviousPlatform (Get-Prop $prev 'platform')
     Set-Content -LiteralPath $statePath -Value $payload.json -Encoding utf8
@@ -837,4 +855,4 @@ function Invoke-MeterHistory {
     else { "$(ConvertTo-IsoUtc $Now) meter history: push failed; $($pending.Count) row(s) kept for the next try" | Add-Content (Join-Path $ConfigDir 'error.log') }
 }
 
-Export-ModuleMember -Function ConvertTo-*, ConvertFrom-Base64Url, New-UsageKey, Protect-UsageJson, Unprotect-UsageJson, Get-WindowLabel, New-Wif*, Select-PlatformAuth, Get-WifKey, Merge-Source, Get-ErrorText, New-PublishPayload, Get-CollectDays, Get-ClaudePaceFrom, Set-ClaudePace, Select-ClaudeCredential, Get-CodexCredential, Save-AdminKey, Read-AdminKey, Invoke-AiUsageCollect, Get-LoopSource, Push-MeterRows, Invoke-MeterHistory, Update-ClaudeLogin
+Export-ModuleMember -Function ConvertTo-*, ConvertFrom-Base64Url, New-UsageKey, Protect-UsageJson, Unprotect-UsageJson, Get-WindowLabel, New-Wif*, Select-PlatformAuth, Get-WifKey, Merge-Source, Get-ErrorText, New-PublishPayload, Get-CollectDays, Get-ClaudePaceFrom, Set-ClaudePace, Select-ClaudeCredential, Get-CodexCredential, Save-AdminKey, Read-AdminKey, Invoke-AiUsageCollect, Get-LoopSource, Get-DuetSource, Push-MeterRows, Invoke-MeterHistory, Update-ClaudeLogin
