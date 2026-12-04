@@ -89,7 +89,8 @@ Claude Duet has a promotional credit, $500 a week until January 8, 2027 at 11:59
 
 | Key | Default | Meaning |
 |---|---|---|
-| `start` | `2026-11-30T12:00:00-05:00` | the first weekly reset counted; each credit week is 7 days from it. Earlier weeks are drawn as before |
+| `start` | `2026-11-24T00:00:00-05:00` | when the credit began. Earlier Duet work counts against the plan, so the week it begins in is only partly covered |
+| `reset` | `2026-11-30T12:00:00-05:00` | any one weekly reset; credit weeks are 7 days each from it, before and after |
 | `until` | `2027-01-09T00:00:00-08:00` | the credit's end; Duet work from here on counts against the plan |
 | `hideAfter` | `2027-01-01T00:00:00-05:00` | from here the main page's card and the running week's block are gone. Past weeks of the credit period still show it |
 | `weeklyUsd` | `500` | the weekly amount |

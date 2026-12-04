@@ -1771,7 +1771,7 @@ test("a notice leads the page while session logs are unread, and nothing is said
 
 // ---------- Claude Duet's weekly credit ----------
 
-const CREDIT = { start: Date.parse("2026-11-30T17:00:00Z") / 1000, until: Date.parse("2027-01-09T08:00:00Z") / 1000, hide_after: Date.parse("2027-01-01T05:00:00Z") / 1000, weekly_usd: 500 };
+const CREDIT = { start: Date.parse("2026-11-24T05:00:00Z") / 1000, reset: Date.parse("2026-11-30T17:00:00Z") / 1000, until: Date.parse("2027-01-09T08:00:00Z") / 1000, hide_after: Date.parse("2027-01-01T05:00:00Z") / 1000, weekly_usd: 500 };
 const weekFrom = (iso) => { const start = Date.parse(iso) / 1000; return { start, end: start + 7 * 86400 }; };
 // A week holding one plan row (2 points) and one Duet row; `usd` is what the collector marks on a row the credit paid.
 function duetDoc(week, usd) {
@@ -1791,11 +1791,20 @@ const duetState = (p, d, week, now) => plain(p.run(`(() => { const { d, week, no
 
 test("Duet credit: a week before the start counts Duet against the plan and shows no dollars", async () => {
   const p = await boot({ file: seal(doc()) });
-  const week = weekFrom("2026-11-23T17:00:00Z");
+  const week = weekFrom("2026-11-16T17:00:00Z");
   const s = duetState(p, duetDoc(week, null), week, week.end + H);
   assert.equal(s.estimated, 8);
   assert.equal(s.scale, 0.25);
   assert.equal(s.shown, null);
+});
+
+test("Duet credit: the week the credit began in shows what it paid since then, by the Monday reset weeks", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const week = weekFrom("2026-11-23T17:00:00Z"), d = duetDoc(week, 3);
+  d.rows[1][0] = CREDIT.start + H;
+  const s = duetState(p, d, week, week.end + H);
+  assert.equal(s.shown.spent, 3);
+  assert.equal(s.estimated, 2);
 });
 
 test("Duet credit: during the credit, covered Duet is out of the plan figures and the scale, and shown in dollars", async () => {
@@ -1858,7 +1867,7 @@ test("Duet credit: the index carries the credit through to the drawn page", asyn
   const d = duetDoc(week, 12.5);
   d.meter = [[T - 2 * H, 10, 1, RESET], [T - H, 12, 1, RESET]];
   for (const r of d.rows) r[0] = T - 2 * H + 300;
-  d.duet_credit = { start: week.start, until: RESET + 7 * 86400, hide_after: RESET + 7 * 86400, weekly_usd: 500 };
+  d.duet_credit = { start: week.start, reset: week.start, until: RESET + 7 * 86400, hide_after: RESET + 7 * 86400, weekly_usd: 500 };
   const files = seal(d);
   files["timeline.json"] = sealOne({ schema: 1, index: true, generated_at: d.generated_at, complete: true, roots: d.roots, days: ["timeline-2026-10-01.json"], duet_credit: d.duet_credit }, KEY);
   const p = await boot({ file: files });

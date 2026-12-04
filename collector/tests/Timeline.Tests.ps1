@@ -1158,7 +1158,8 @@ Describe 'Claude Duet credit' {
     }
     It 'is off unless configured, and takes its dates and amount from the config' {
         (Get-DuetCredit ([pscustomobject]@{})) | Should -Be $null
-        $script:Credit.start | Should -Be ([datetimeoffset]'2026-11-30T17:00:00Z').ToUnixTimeSeconds()
+        $script:Credit.start | Should -Be ([datetimeoffset]'2026-11-24T05:00:00Z').ToUnixTimeSeconds()
+        $script:Credit.reset | Should -Be ([datetimeoffset]'2026-11-30T17:00:00Z').ToUnixTimeSeconds()
         $script:Credit.until | Should -Be ([datetimeoffset]'2027-01-09T08:00:00Z').ToUnixTimeSeconds()
         $script:Credit.hide_after | Should -Be ([datetimeoffset]'2027-01-01T05:00:00Z').ToUnixTimeSeconds()
         $script:Credit.weekly_usd | Should -Be 500
@@ -1175,10 +1176,17 @@ Describe 'Claude Duet credit' {
         (Get-ListCost -Weights $w -Model 'other-model' -Tokens @(1, 1, 1, 1, 1)) | Should -Be $null
     }
     It 'marks nothing before the start or from the end, and each week up to its amount' {
-        $st = New-DuetState '2026-11-30T16:55:00Z', '2026-11-30T17:00:00Z', '2027-01-09T07:55:00Z', '2027-01-09T08:00:00Z'
+        $st = New-DuetState '2026-11-24T04:55:00Z', '2026-11-24T05:00:00Z', '2027-01-09T07:55:00Z', '2027-01-09T08:00:00Z'
         Get-Marks (Get-DuetDoc $st $script:Credit '2027-01-10T00:00:00Z') | Should -Be '-,100,100,-'
         $st = New-DuetState '2026-12-01T10:00:00Z', '2026-12-01T11:00:00Z', '2026-12-02T10:00:00Z', '2026-12-07T17:00:00Z' -Output 15000000
         Get-Marks (Get-DuetDoc $st $script:Credit '2026-12-08T00:00:00Z') | Should -Be '300,300,-,300'
+    }
+    It 'fills the partial first week from the start, and starts afresh at the Monday noon reset' {
+        $st = New-DuetState '2026-11-23T18:00:00Z', '2026-11-25T10:00:00Z', '2026-11-30T16:55:00Z', '2026-11-30T17:00:00Z' -Output 25000000
+        Get-Marks (Get-DuetDoc $st $script:Credit '2026-12-02T00:00:00Z') | Should -Be '-,500,-,500'
+        $sum = Get-DuetCreditSummary (Get-DuetDoc $st $script:Credit '2026-11-26T00:00:00Z') ([datetimeoffset]'2026-11-26T00:00:00Z')
+        $sum.week_start | Should -Be '2026-11-23T17:00:00Z'
+        $sum.week_end | Should -Be '2026-11-30T17:00:00Z'
     }
     It 'keeps marking past weeks after the hide date, and leaves the document alone when off' {
         $st = New-DuetState '2026-12-01T10:00:00Z'

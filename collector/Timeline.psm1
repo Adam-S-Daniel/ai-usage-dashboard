@@ -1157,7 +1157,8 @@ function Format-Entrypoint([string]$Label) {
 # amount is used up. What the credit paid for does not move the plan meter, so the page keeps it out of the
 # percentages. config.json "timeline" "duetCredit": {} turns this on; each date and the amount can be set.
 $script:DuetDefaults = [ordered]@{
-    start     = '2026-11-30T12:00:00-05:00'   # the first weekly reset counted; later weeks are 7 days each from it
+    start     = '2026-11-24T00:00:00-05:00'   # from here Duet work can be paid by the credit
+    reset     = '2026-11-30T12:00:00-05:00'   # any one of the weekly resets: credit weeks are 7 days each from it, both ways
     until     = '2027-01-09T00:00:00-08:00'   # the credit ends January 8, 2027 at 11:59 PM Pacific
     hideAfter = '2027-01-01T00:00:00-05:00'   # from here the live card and the current week's block are not shown
     weeklyUsd = 500
@@ -1169,7 +1170,7 @@ function Get-DuetCredit($Settings) {
     $given = Get-Key $Settings 'duetCredit'
     if ($null -eq $given -or $given -is [bool] -and -not $given) { return $null }
     $out = [ordered]@{}
-    foreach ($pair in @(@('start', 'start'), @('until', 'until'), @('hideAfter', 'hide_after'))) {
+    foreach ($pair in @(@('start', 'start'), @('reset', 'reset'), @('until', 'until'), @('hideAfter', 'hide_after'))) {
         $v = (Get-Key $given $pair[0]) ?? $script:DuetDefaults[$pair[0]]
         # An offset is required: without one the machine's own zone would decide what the time means.
         $ok = if ($v -is [datetime]) { $v.Kind -ne 'Unspecified' } else { "$v" -match '(Z|[+-]\d{2}:\d{2})$' }
@@ -1212,7 +1213,7 @@ function Set-DuetCovered($Credit, [object[]]$Items) {
     $spent = @{}
     foreach ($x in @($Items | Sort-Object { $_.t }, { $_.i })) {
         if ($x.t -lt $Credit.start -or $x.t -ge $Credit.until -or $null -eq $x.usd) { continue }
-        $week = [long][Math]::Floor(($x.t - $Credit.start) / $script:DuetWeek)
+        $week = [long][Math]::Floor(($x.t - $Credit.reset) / $script:DuetWeek)
         $before = [double]$spent[$week]
         if ($before -ge $Credit.weekly_usd) { continue }
         $spent[$week] = $before + $x.usd
@@ -1227,7 +1228,7 @@ function Get-DuetCreditSummary($Doc, [datetimeoffset]$Now) {
     if ($null -eq $credit) { return $null }
     $at = $Now.ToUnixTimeSeconds()
     if ($at -lt $credit.start -or $at -ge $credit.until) { return $null }
-    $from = $credit.start + [long][Math]::Floor(($at - $credit.start) / $script:DuetWeek) * $script:DuetWeek
+    $from = $credit.reset + [long][Math]::Floor(($at - $credit.reset) / $script:DuetWeek) * $script:DuetWeek
     $to = [Math]::Min($from + $script:DuetWeek, $credit.until)
     $spent = 0.0
     foreach ($r in $Doc.rows) { if ($r.Count -gt 19 -and $r[0] -ge $from -and $r[0] -lt $to) { $spent += $r[19] } }
