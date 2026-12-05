@@ -1814,3 +1814,113 @@ Describe 'Fleet guidance' {
         $t.unfound.ffffffff | Should -Be $script:Now.AddHours(2).ToUnixTimeSeconds()
     }
 }
+
+Describe 'Guidance in sealed weeks' {
+    BeforeAll {
+        function New-SealedArchive {
+            $dir = New-Dir
+            $archive = Join-Path $dir 'archive'; $null = New-Item -ItemType Directory -Path $archive
+            $ids = 'session-local', 'cse_example', 'session-silent', 'session-already'
+            $raw = @{ sessions = @{} }
+            foreach ($id in $ids) { $raw.sessions[$id] = @{ root = $(if ($id -like 'cse_*') { 'cloud' } else { 'windows' }) } }
+            $raw | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $archive 'raw-2026-01-19.json')
+            $sessions = @($ids | ForEach-Object { [ordered]@{ key = Get-TestHash $_; id = $_; title = 'Sample é <title>' } })
+            $sessions[3]['guide'] = 'stub'
+            $sessions += [ordered]@{ key = '0000000000000000'; id = 'unknown'; title = $null }
+            # Numbers and a date written as the collector writes them: none of them may change.
+            $json = '{"schema":1,"generated_at":"2026-02-01T00:00:00Z","usd_per_point":0.1234567890123456789,"from":1768780800,"meter":[],"sessions":' +
+                (ConvertTo-Json -InputObject $sessions -Depth 5 -Compress) + ',"rows":[[1768780800,0,1.10]]}'
+            $block = Join-Path $archive 'block-2026-01-19.json'
+            Set-Content -LiteralPath $block -Value $json -Encoding utf8
+            @{ guidance = @{ tried = $null; versions = @{ aaaa1111 = @{ check = '0000beef'; at = 1760000000 } }; unfound = @{} } }.guidance |
+                ConvertTo-Json -Depth 5 | Set-Content (Join-Path (New-Item -ItemType Directory -Path (Join-Path $archive 'guidance-fill')) 'guidance-versions.json')
+            $logs = New-Dir
+            Write-Lines (Join-Path $logs 'session-local.jsonl') @(
+                (ConvertTo-Line @{ type = 'attachment'; sessionId = 'session-local'; timestamp = '2026-01-19T10:00:00Z'; attachment = @{ type = 'hook_success'; hookEvent = 'SessionStart'; stdout = 'fleet-guidance: current (vaaaa1111, 100 bytes)'; content = 'SECRET-HOOK' } }),
+                (ConvertTo-Line @{ type = 'attachment'; isSidechain = $true; sessionId = 'session-silent'; timestamp = '2026-01-19T10:00:00Z'; attachment = @{ type = 'hook_success'; hookEvent = 'SessionStart'; stdout = 'fleet-guidance: current (vaaaa1111, 100 bytes)' } }),
+                (ConvertTo-Line @{ type = 'user'; sessionId = 'session-silent'; timestamp = '2026-01-19T10:00:00Z'; message = @{ content = 'fleet-guidance: current (vaaaa1111, 100 bytes)' } }))
+            @{ dir = $dir; archive = $archive; block = $block; roots = @(@{ name = 'windows'; path = $logs; ok = $true }) }
+        }
+        $script:Answer = {
+            param($path)
+            if ($path -notlike '*cse_example/teleport-events*') { return @{ status = 404; body = $null } }
+            @{ status = 200; body = @{ data = @(@{ created_at = '2026-01-19T10:00:00Z'; payload = @{ type = 'attachment'; attachment = @{ type = 'hook_success'; hookEvent = 'SessionStart'; stdout = 'fleet-guidance: installed (vaaaa1111, 100 bytes)' } } }) } }
+        }
+        function Invoke-Fill($A, $Fetch = $script:Answer) {
+            Update-SealedGuidance -ArchiveDir $A.archive -Roots $A.roots -Now $script:Now -Fetch $Fetch
+        }
+    }
+    It 'adds the three fields where there is evidence, changes nothing else and keeps the file as it was' {
+        $a = New-SealedArchive
+        $original = Get-Content -Raw -LiteralPath $a.block
+        $r = Invoke-Fill $a
+        $r.weeks_changed | Should -Be 1
+        $r.filled.current | Should -Be 1
+        $r.filled.installed | Should -Be 1
+        $r.no_evidence_local | Should -Be 1
+        $r.unmapped | Should -Be 1
+        $r.cloud_not_asked | Should -Be 0
+        $new = Get-Content -Raw -LiteralPath $a.block
+        $expected = $original
+        foreach ($pair in @(@('session-local', 'current'), @('cse_example', 'installed'))) {
+            $s = @(($new | ConvertFrom-Json).sessions | Where-Object { $_.id -eq $pair[0] })[0]
+            "$($s.guide)|$($s.guide_v)|$($s.guide_at)" | Should -Be "$($pair[1])|aaaa1111|1760000000"
+        }
+        $stripped = $new -replace ',"guide":"(current|installed)","guide_v":"aaaa1111","guide_at":1760000000', ''
+        [Text.Json.Nodes.JsonNode]::DeepEquals([Text.Json.Nodes.JsonNode]::Parse($stripped), [Text.Json.Nodes.JsonNode]::Parse($expected)) | Should -Be $true
+        $new | Should -BeLike '*0.1234567890123456789*'
+        $new | Should -BeLike '*"2026-02-01T00:00:00Z"*'
+        $new | Should -Not -BeLike '*SECRET*'
+        Get-Content -Raw -LiteralPath (Join-Path $a.archive 'before-guidance/block-2026-01-19.json') | Should -Be $original
+    }
+    It 'adds nothing the second time and asks the cloud only once' {
+        $a = New-SealedArchive
+        $null = Invoke-Fill $a
+        $after = Get-Content -Raw -LiteralPath $a.block
+        $r = Invoke-Fill $a { throw 'asked again' }
+        $r.weeks_changed | Should -Be 0
+        Get-Content -Raw -LiteralPath $a.block | Should -Be $after
+    }
+    It 'stops at a rate limit, says what is left and finishes on a later run' {
+        $a = New-SealedArchive
+        $r = Invoke-Fill $a { @{ status = 429; body = $null } }
+        $r.cloud_not_asked | Should -Be 1
+        $r.filled.current | Should -Be 1
+        $r = Invoke-Fill $a
+        $r.cloud_not_asked | Should -Be 0
+        $r.filled.installed | Should -Be 1
+    }
+    It 'keeps no answer from a failing request, so a later run asks again' {
+        $a = New-SealedArchive
+        (Invoke-Fill $a { @{ status = 500; body = $null } }).cloud_not_asked | Should -Be 1
+        (Invoke-Fill $a).filled.installed | Should -Be 1
+    }
+    It 'writes nothing while a named version cannot be looked up' {
+        $a = New-SealedArchive
+        Remove-Item (Join-Path $a.archive 'guidance-fill/guidance-versions.json')
+        $original = Get-Content -Raw -LiteralPath $a.block
+        { Update-SealedGuidance -ArchiveDir $a.archive -Roots $a.roots -Now $script:Now -Fetch $script:Answer -Repo (Join-Path $a.dir 'no-such-repo') } |
+            Should -Throw '*nothing was filled*'
+        Get-Content -Raw -LiteralPath $a.block | Should -Be $original
+    }
+    It 'sends a filled week again under a new name, and an unchanged one not at all' {
+        $a = New-SealedArchive
+        $st = New-TimelineState
+        $key = [Convert]::ToBase64String([byte[]]::new(32)).TrimEnd('=')
+        $sent = [Collections.Generic.List[string]]::new()
+        $publish = { param($id, $files) $sent.AddRange([string[]]@($files.Keys)) }.GetNewClosure()
+        $to = @{ gist = 'example-gist'; owner = 'example' }
+        $first = Send-TimelineArchive -State $st -ArchiveDir $a.archive -Key $key -Archive $to -Publish $publish
+        $null = Send-TimelineArchive -State $st -ArchiveDir $a.archive -Key $key -Archive $to -Publish $publish
+        $sent.Count | Should -Be 1
+        $null = Invoke-Fill $a
+        # A failed publish leaves the old week listed.
+        { Send-TimelineArchive -State $st -ArchiveDir $a.archive -Key $key -Archive $to -Publish { throw 'no' } } | Should -Throw
+        $st.archived['2026-01-19'].name | Should -Be $sent[0]
+        $second = Send-TimelineArchive -State $st -ArchiveDir $a.archive -Key $key -Archive $to -Publish $publish
+        $sent.Count | Should -Be 2
+        $sent[1] | Should -Not -Be $sent[0]
+        $second.blocks[0].name | Should -Be $sent[1]
+        @($second.blocks).Count | Should -Be @($first.blocks).Count
+    }
+}
