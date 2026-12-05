@@ -586,6 +586,34 @@ function Get-CollectDays($Config) {
     [Math]::Min(300, $n)
 }
 
+# The API is asked for the last `days` days only, so every day it ever gave is kept in platform-history.json and
+# published with them: history is never deleted. A day the new answer covers is replaced by it. Returns the source to
+# publish, with the newest rows the page can take if there are ever more.
+function Add-PlatformHistory {
+    param([string]$ConfigDir, $Source)
+    if (-not (Get-Prop $Source 'ok')) { return $Source }
+    $path = Join-Path $ConfigDir 'platform-history.json'
+    # An unreadable file stops here (the source is published as fetched), so it is never overwritten with less.
+    $held = if (Test-Path -LiteralPath $path) {
+        try { Get-Content -Raw -LiteralPath $path | ConvertFrom-Json }
+        catch { Write-Warning 'platform history is unreadable; left as it is'; return $Source }
+    }
+    $out = [ordered]@{}
+    foreach ($k in $Source.Keys) { $out[$k] = $Source[$k] }
+    $all = @{}
+    foreach ($list in 'usage', 'costs') {
+        $new = @($Source[$list])
+        $dates = [Collections.Generic.HashSet[string]]::new([string[]]@($new | ForEach-Object { [string]$_.date }), [StringComparer]::Ordinal)
+        $old = @(Get-Prop $held $list | Where-Object { $null -ne $_ -and -not $dates.Contains([string]$_.date) })
+        $all[$list] = @($old + $new | Sort-Object { [string]$_.date }, { [string]$_.model })
+        $out[$list] = @($all[$list] | Select-Object -Last $script:MaxPlatformRows)
+    }
+    $tmp = "$path.tmp"
+    $all | ConvertTo-Json -Depth 4 -Compress | Set-Content -LiteralPath $tmp -Encoding utf8
+    Move-Item -LiteralPath $tmp -Destination $path -Force
+    $out
+}
+
 function Get-PlatformSource([datetimeoffset]$Now, $Headers, [int]$Days) {
     $end = $Now.UtcDateTime.Date.AddDays(1).ToString('yyyy-MM-ddT00:00:00Z')
     $start = $Now.UtcDateTime.Date.AddDays(1 - $Days).ToString('yyyy-MM-ddT00:00:00Z')
@@ -712,7 +740,7 @@ function Invoke-AiUsageCollect {
     $fetchers = [ordered]@{
         claude   = { Set-ClaudePace (Get-ClaudeSource $now) (Get-ClaudePaceFrom $config $now) }
         codex    = { Get-CodexSource $now }
-        platform = { Get-PlatformSource $now (Get-PlatformHeaders $config $ConfigDir $now) $days }
+        platform = { Add-PlatformHistory -ConfigDir $ConfigDir -Source (Get-PlatformSource $now (Get-PlatformHeaders $config $ConfigDir $now) $days) }
     }
     $sources = [ordered]@{}
     foreach ($name in $fetchers.Keys) {
@@ -855,4 +883,4 @@ function Invoke-MeterHistory {
     else { "$(ConvertTo-IsoUtc $Now) meter history: push failed; $($pending.Count) row(s) kept for the next try" | Add-Content (Join-Path $ConfigDir 'error.log') }
 }
 
-Export-ModuleMember -Function ConvertTo-*, ConvertFrom-Base64Url, New-UsageKey, Protect-UsageJson, Unprotect-UsageJson, Get-WindowLabel, New-Wif*, Select-PlatformAuth, Get-WifKey, Merge-Source, Get-ErrorText, New-PublishPayload, Get-CollectDays, Get-ClaudePaceFrom, Set-ClaudePace, Select-ClaudeCredential, Get-CodexCredential, Save-AdminKey, Read-AdminKey, Invoke-AiUsageCollect, Get-LoopSource, Get-DuetSource, Push-MeterRows, Invoke-MeterHistory, Update-ClaudeLogin
+Export-ModuleMember -Function ConvertTo-*, ConvertFrom-Base64Url, New-UsageKey, Protect-UsageJson, Unprotect-UsageJson, Get-WindowLabel, New-Wif*, Select-PlatformAuth, Get-WifKey, Merge-Source, Get-ErrorText, New-PublishPayload, Get-CollectDays, Get-ClaudePaceFrom, Set-ClaudePace, Select-ClaudeCredential, Get-CodexCredential, Save-AdminKey, Read-AdminKey, Invoke-AiUsageCollect, Get-LoopSource, Get-DuetSource, Add-PlatformHistory, Push-MeterRows, Invoke-MeterHistory, Update-ClaudeLogin

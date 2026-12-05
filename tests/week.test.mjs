@@ -1959,3 +1959,40 @@ test("Duet credit: the index carries the credit through to the drawn page", asyn
   assert.match(p.app(), /≈<b>\$12\.50<\/b> of \$500\.00/);
   assert.match(p.app(), /Sample Duet work/);
 });
+
+// A sealed week two weeks back, listed by the index and served from the second gist.
+const OLD = T - 14 * 86400, OLD_NAME = "block-2026-09-14-0123456789abcdef.json", ARCHIVE_GIST = "b".repeat(32);
+function sealedGist(old, over = {}) {
+  const files = seal(doc());
+  files["timeline.json"] = sealOne({ schema: 1, index: true, generated_at: doc().generated_at, from: T - 5 * 86400, complete: true, roots: [{ name: "windows", ok: true }], days: ["timeline-2026-10-01.json"],
+    archive: { owner: "example", gist: ARCHIVE_GIST, blocks: [{ from: Date.parse("2026-09-14T00:00:00Z") / 1000, name: OLD_NAME, resets: [] }], ...over } }, KEY);
+  files[OLD_NAME] = sealOne(old, KEY);
+  return files;
+}
+const oldWeek = () => doc({ meter: [], rows: [row(OLD, 3)] });
+
+test("a sealed week is fetched only when someone goes back to it, once, from the second gist", async () => {
+  const p = await boot({ file: sealedGist(oldWeek()) });
+  assert.equal(p.fetched.length, 1);
+  assert.ok(p.run("state.weeks.length") >= 3, "weeks reach back to the first sealed one");
+  const at = p.run("state.weeks.findIndex((w) => input >= w.start && input < w.end)", OLD);
+  await p.run("goTo(input)", at);
+  assert.equal(p.fetched.at(-1), `https://gist.githubusercontent.com/example/${ARCHIVE_GIST}/raw/${OLD_NAME}`);
+  assert.equal(p.run("state.week"), at);
+  assert.equal(p.run("state.model.used"), null);
+  assert.equal(p.run("state.model.scale"), 1);
+  assert.equal(p.run("state.model.climb.reduce((a, e) => a + e.points, 0)"), 3);
+  assert.match(p.app(), /No meter readings from this week/);
+  const count = p.fetched.length;
+  await p.run("goTo(state.weeks.length - 1)");
+  await p.run("goTo(input)", at);
+  assert.equal(p.fetched.length, count);
+});
+
+test("an archive that names anything but its own sealed files is refused", async () => {
+  for (const over of [{ owner: "../x" }, { gist: "not-a-gist" }, { blocks: [{ from: 0, name: "../usage.json", resets: [] }] }]) {
+    const p = await boot({ file: sealedGist(oldWeek(), over) });
+    assert.match(p.app(), /timeline\.json is malformed: archive/);
+    assert.equal(p.fetched.length, 1);
+  }
+});

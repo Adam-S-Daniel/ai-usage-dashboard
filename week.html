@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-E27febsfgQUeWHzZ5d5P4NpLlXS9OsSW1EYrtThZrDs=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-XBFD1fiOHO/Ukj9UkK5jJ5qrk3O85aJa75g1TiRvW+8=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -726,9 +726,18 @@ function trace(doc, kept) {
 }
 
 // Weekly windows, oldest first, from the meter's reset times; without a meter, one window ending after the last row.
-function weeks(doc) {
-  const ends = [...new Set(doc.meter.filter((m) => m[3] != null).map((m) => Math.round(m[3] / HOUR) * HOUR))].sort((a, b) => a - b);
+// With `archive` (the sealed weeks the index lists), the windows reach back to the first of them: their reset times
+// count too, and where no meter reading says when a week reset, one is assumed every seven days.
+function weeks(doc, archive) {
+  const blocks = archive ? archive.blocks : [];
+  const resets = doc.meter.filter((m) => m[3] != null).map((m) => m[3]).concat(...blocks.map((b) => b.resets));
+  const ends = [...new Set(resets.map((t) => Math.round(t / HOUR) * HOUR))].sort((a, b) => a - b);
   if (!ends.length && doc.rows.length) ends.push(floorTo(doc.rows[doc.rows.length - 1][0], 86400) + 86400);
+  if (blocks.length && ends.length) {
+    const first = Math.min(...blocks.map((b) => b.from));
+    while (ends[0] - WEEK > first) ends.unshift(ends[0] - WEEK);
+    for (let i = 1; i < ends.length; i++) if (ends[i] - ends[i - 1] > 1.5 * WEEK) ends.splice(i, 0, ends[i - 1] + WEEK);
+  }
   return ends.map((end) => ({ start: end - WEEK, end }));
 }
 
@@ -743,13 +752,13 @@ function weekModel(doc, all, week, split) {
   // The conversion from tokens to percent is approximate, so every logged figure is scaled to what the meter can hold:
   // the logged entries then add up to the part of the meter the logs account for. Never scaled up: a shortfall is
   // use with no log, which stays in "inferred".
-  const scale = estimated > 0 ? Math.min(1, sum(covered) / estimated) : 1;
+  const scale = meter.length && estimated > 0 ? Math.min(1, sum(covered) / estimated) : 1;
   const scaled = scale === 1 ? list : list.map((e) => (e.inferred || e.traced ? e : { ...e, points: e.points * scale }));
   const last = meter.length ? meter[meter.length - 1] : null;
   const pace = last ? Math.min(100, ((last[0] - week.start) / WEEK) * 100) : null;
   // Only the oldest week on record can start above zero.
   const before = meter.length && meter[0] === doc.meter[0] ? meter[0][1] : 0;
-  return { week, list: scaled, scale, meter, before, estimated, covered: sum(covered), inferred: sum(extra.filter((e) => e.inferred)), traced: sum(extra.filter((e) => e.traced)), climb: covered.concat(extra).sort((a, b) => a.t - b.t),
+  return { week, list: scaled, scale, meter, before, estimated, covered: sum(covered), inferred: sum(extra.filter((e) => e.inferred)), traced: sum(extra.filter((e) => e.traced)), climb: (meter.length ? covered.concat(extra) : list.slice()).sort((a, b) => a.t - b.t), unmetered: !meter.length && list.length > 0,
     resets: split.resets.filter((t) => t >= week.start && t < week.end), used: last ? last[1] : null, pace, at: last ? last[0] : null };
 }
 
@@ -1624,7 +1633,7 @@ function draw() {
   const app = $("#app");
   const doc = state.doc;
   if (!doc) { app.innerHTML = state.err ? `<p class="warn">▲ ${esc(state.err)}</p>` : ""; $("#range").textContent = state.err ? "No data" : "Loading…"; return; }
-  const all = weeks(doc);
+  const all = state.weeks || weeks(doc);
   if (!all.length) { app.innerHTML = '<p class="sub">No readings yet.</p>'; $("#range").textContent = "No data"; return; }
   if (state.week < 0 || state.week >= all.length) state.week = all.length - 1;
   const m = weekModel(doc, state.all, all[state.week], state.split);
@@ -1648,6 +1657,7 @@ function draw() {
     <div class="legend" role="group" aria-label="Show only">${state.groups.filter((g) => present.has(g.key)).map((g) => `<button data-only="${esc(g.key)}" aria-pressed="${picked_() === g.key}" class="${picked_() != null && picked_() !== g.key ? "off" : ""}">${sw(g)}${esc(g.label)}</button>`).join("")}</div>` +
     (state.err ? `<p class="warn">▲ Refresh failed: ${esc(state.err)}</p>` : "") +
     (missing.length ? `<p class="warn">▲ Not read last run: ${esc(missing.join(", "))}</p>` : "") +
+    (m.unmetered ? '<p class="sub">No meter readings from this week: the figures are estimates from the logs, not held to the meter.</p>' : "") +
     `<div class="sums"><span>Logged <b>≈${share((e) => !e.inferred && !e.traced)}%</b></span>${m.traced > 0 ? `<span>Traced <b>≈${share((e) => e.traced)}%</b></span>` : ""}<span>Inferred <b>≈${share((e) => e.inferred)}%</b></span>${state.order.includes("project") ? `<span>Project filled in <b>≈${share((e) => e.filed)}%</b></span>` : ""}${m.scale < 0.995 ? `<span>Scaled <b>×${m.scale.toFixed(2)}</b></span>` : ""}</div>` +
     duetBlock(duetWeek(doc, m.week, Date.now() / 1000)) +
     weekCharts(m) + totals(meterParts(m), "w", "week, % of meter") + crossTab(m) + topList(m) + zoom(m) +
@@ -2190,7 +2200,7 @@ document.addEventListener("keydown", (e) => {
   } else return;
   render();
 });
-const step = (d) => { state.week += d; state.from = null; state.bucket = null; state.lane = null; state.open = false; render(); };
+const step = (d) => { state.from = null; state.bucket = null; state.lane = null; state.open = false; goTo(state.week + d); };
 $("#prev").addEventListener("click", () => step(-1));
 $("#next").addEventListener("click", () => step(1));
 
@@ -2237,7 +2247,18 @@ async function unseal(text, key) {
 }
 
 const DAY_FILE = /^timeline-\d{4}-\d{2}-\d{2}\.json$/;
-const MAX_DAYS = 40;
+const MAX_DAYS = 80, MAX_BLOCKS = 2000, WEEK_DAYS = 7 * 86400;
+const BLOCK_FILE = /^block-\d{4}-\d{2}-\d{2}-[0-9a-f]{16}\.json$/;
+// The sealed weeks the index lists, or null. Only these names, in a gist of this owner, are ever asked for.
+function archiveOf(index) {
+  const a = index.archive;
+  if (a == null) return null;
+  const ok = typeof a.owner === "string" && /^[A-Za-z0-9-]{1,39}$/.test(a.owner) && typeof a.gist === "string" && /^[0-9a-f]{20,40}$/.test(a.gist) &&
+    Array.isArray(a.blocks) && a.blocks.length <= MAX_BLOCKS && a.blocks.every((b) => b && Number.isFinite(b.from) && BLOCK_FILE.test(b.name) &&
+      Array.isArray(b.resets) && b.resets.length <= 20 && b.resets.every(Number.isFinite));
+  if (!ok) throw new Error("timeline.json is malformed: archive");
+  return a;
+}
 
 // The index lists one file per UTC day. Each is a whole document of its own; they are checked one by one, then joined.
 function join(index, parts) {
@@ -2267,8 +2288,8 @@ function join(index, parts) {
     // A cloud session split across days is one session again.
     for (const c of part.cloud) {
       const had = c[3] ? traces.get(c[3]) : null;
-      if (had) { had[1].push(...c[1]); for (const k of c[2]) if (!had[2].includes(k) && had[2].length < 8) had[2].push(k); }
-      else { const copy = [c[0], c[1].slice(), c[2].slice(), c[3]]; if (c[3]) traces.set(c[3], copy); out.cloud.push(copy); }
+      if (had) { had[1].push(...c[1]); for (const k of c[2]) if (!had[2].includes(k) && had[2].length < 8) had[2].push(k); for (const r of c[4] || []) if (!had[4].includes(r) && had[4].length < 8) had[4].push(r); }
+      else { const copy = [c[0], c[1].slice(), c[2].slice(), c[3], (c[4] || []).slice()]; if (c[3]) traces.set(c[3], copy); out.cloud.push(copy); }
     }
   }
   out.meter.sort((x, y) => x[0] - y[0]);
@@ -2300,7 +2321,36 @@ async function open(files, key) {
     throw new Error("timeline.json is malformed: days");
   const parts = [];
   for (const name of index.days) parts.push(await unseal(await fileText(files, name), key));
-  return join(index, parts);
+  return { index, parts, key, doc: join(index, parts), archive: archiveOf(index) };
+}
+
+// ---------- sealed weeks ----------
+// A week that has left the daily files is one encrypted file in a second gist, asked for by name when someone looks
+// that far back. A name says what is in the file, so a file once read is kept.
+const sealed = new Map();
+function sealedWeek(archive, block, key) {
+  if (!sealed.has(block.name)) {
+    const get = (async () => {
+      const r = await fetch(`https://gist.githubusercontent.com/${archive.owner}/${archive.gist}/raw/${block.name}`);
+      if (!r.ok) throw new Error("GitHub returned " + r.status);
+      return validate(await unseal(await readText(r, MAX_TEXT), key));
+    })();
+    sealed.set(block.name, get);
+    get.catch(() => sealed.delete(block.name));
+  }
+  return sealed.get(block.name);
+}
+// What drawing a week needs: the week itself and one on each side, for the meter's rises and the traces near its ends.
+// Returns null when the daily files hold all of it.
+function needs(source, week) {
+  const from = week.start - WEEK, to = week.end + WEEK;
+  const blocks = (source.archive ? source.archive.blocks : []).filter((b) => b.from < to && b.from + WEEK_DAYS > from);
+  if (!blocks.length) return null;
+  return { blocks, recent: to > source.index.from, id: blocks.map((b) => b.name).join() };
+}
+async function viewOf(source, need) {
+  const parts = await Promise.all(need.blocks.map((b) => sealedWeek(source.archive, b, source.key)));
+  return join(source.index, need.recent ? parts.concat(source.parts) : parts);
 }
 
 function adopt(doc) {
@@ -2324,19 +2374,52 @@ async function fetchDoc(ref) {
   return open(body && body.files, key);
 }
 
+// Draws the week at `at` (its place in state.weeks), loading the sealed weeks it needs first.
+let wanted = 0;
+async function goTo(at) {
+  const my = ++wanted, source = state.source;
+  if (!source || !state.weeks) { state.week = at; render(); return; }
+  const need = needs(source, state.weeks[at]), id = need ? need.id : "";
+  let doc = source.doc;
+  if (need && id !== state.view) {
+    $("#range").textContent = "Loading that week…";
+    try { doc = await viewOf(source, need); }
+    catch (e) { if (my === wanted) $("#range").textContent = "▲ Could not load that week: " + e.message; return; }
+    if (my !== wanted || source !== state.source) return;
+  }
+  if (id !== state.view) { adopt(doc); state.view = id; }
+  state.week = at;
+  render();
+}
+
+// Takes a fresh read of the gist. A week being looked at stays looked at, found again by when it ends.
+async function use(source) {
+  const shown = state.weeks && state.week >= 0 && state.week < state.weeks.length - 1 ? state.weeks[state.week].end : null;
+  const all = source.archive ? weeks(source.doc, source.archive) : null;
+  const at = all && shown != null ? all.findIndex((w) => w.end >= shown) : -1;
+  let doc = source.doc, id = "";
+  const need = at >= 0 ? needs(source, all[at]) : null;
+  if (need) { doc = await viewOf(source, need); id = need.id; }
+  state.source = source; state.weeks = all; state.view = id;
+  state.week = all ? (at >= 0 ? at : all.length - 1) : state.week;
+  adopt(doc);
+}
+
 let seq = 0;
 async function load() {
   const my = ++seq;
   try {
-    let doc;
+    let doc, source = null;
     if (location.hash === "#demo") doc = validate(demo());
     else {
       const ref = reference();
       if (!ref) throw new Error("Open the dashboard link on the Limits page first, or add #demo for sample data.");
-      doc = await fetchDoc(ref);
+      source = await fetchDoc(ref);
     }
     if (my !== seq) return;
-    adopt(doc); state.err = null;
+    if (source) await use(source);
+    else { state.source = null; state.weeks = null; adopt(doc); }
+    state.err = null;
   } catch (e) { if (my !== seq) return; state.err = e.message; }
   try { render(); }
   catch (e) { state.doc = null; state.err = "Could not display the data: " + e.message; render(); }
