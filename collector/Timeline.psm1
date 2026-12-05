@@ -497,8 +497,7 @@ function Update-FromTranscript {
         $mark = -not $agentId -and $line.Contains('"type":"user"') -and ($line.Contains('"promptSource"') -or $line.Contains('"turnOrigin"') -or $line.Contains('"clientPlatform"'))
         $snapshot = -not $agentId -and (($line.Contains('"prompt_snapshot"') -and $line.Contains('Project: ')) -or
             ($line.Contains('"type":"user"') -and ($line.Contains('Project: ') -or $line.Contains('<project id='))))
-        $guide = -not $agentId -and (($line.Contains('"type":"attachment"') -and ($line.Contains('"type":"instructions"') -or $line.Contains('"hookEvent":"SessionStart"'))) -or
-            ($line.Contains('"type":"assistant"') -and $line.Contains('fleet-guidance check: ')))
+        $guide = -not $agentId -and (Test-GuidanceLine $line)
         if (-not ($assistant -or $meta -or $prompt -or $snapshot -or $mark -or $guide)) { continue }
         try { $e = $line | ConvertFrom-Json -AsHashtable -Depth 100 }
         catch { Write-Verbose 'skipped an unreadable transcript line'; continue }
@@ -579,6 +578,12 @@ $script:GuidanceCheck = '(?m)^fleet-guidance check value: ([0-9a-f]{8})\r?$'
 $script:GuidanceStub = 'guidance-marker: fleet-stub|Fleet guidance is delivered once per session'
 $script:GuidanceEcho = '^[\s`*]*fleet-guidance check: [`*]*(?:fleet-guidance check value: )?([0-9a-f]{8}|none)\b'
 $script:GuidanceRepoUrl = 'https://github.com/Adam-S-Daniel/_agent-guidance.git'
+
+# Whether a transcript line can hold a mark, before it is worth parsing.
+function Test-GuidanceLine([string]$Line) {
+    ($Line.Contains('"type":"attachment"') -and ($Line.Contains('"type":"instructions"') -or $Line.Contains('"hookEvent":"SessionStart"'))) -or
+        ($Line.Contains('"type":"assistant"') -and $Line.Contains('fleet-guidance check: '))
+}
 
 # The earliest mark of each kind wins, so logs read in any order, or twice, give the same answer.
 function Set-GuidanceMark($Session, [string]$Kind, $At, [hashtable]$Mark) {
@@ -856,6 +861,179 @@ function Update-CloudGuidance {
             $State.cloud[$id]['guided'] = $true
             $State['cloud_unguided']--
         }
+    }
+}
+
+# ---------- guidance in sealed weeks ----------
+# Weeks sealed before the guidance marks were kept can still be given them, from the transcripts and cloud logs that
+# are left (see tools/fill-sealed-guidance.ps1). Only `guide`, `guide_v` and `guide_at` are added to a sealed week's
+# sessions that have no `guide`; everything else in it stays, the file as it was is copied to before-guidance/ first,
+# and a session with no evidence stays "Not recorded".
+
+# The sessions of the sealed weeks that have no `guide`, as id -> @{ key; root }. A sealed week names a session by a
+# hash of its id; the id itself is in the raw files.
+function Get-SealedSessions([string]$ArchiveDir) {
+    $ids = @{}
+    foreach ($file in @(Get-ChildItem -LiteralPath $ArchiveDir -Filter 'raw-*.json' -File)) {
+        # By type only: a parser's message can quote the path to a value, which would name a session.
+        try { $raw = Get-Content -Raw -LiteralPath $file.FullName | ConvertFrom-Json -AsHashtable -Depth 20 }
+        catch { throw "timeline: $($file.Name) could not be read ($($_.Exception.GetType().Name))" }
+        $sessions = Get-Key $raw 'sessions'
+        if ($sessions) { foreach ($id in $sessions.Keys) { $ids[(Get-ShortHash $id)] = @{ id = $id; root = [string](Get-Key $sessions[$id] 'root') } } }
+    }
+    $wanted = @{}; $unmapped = 0
+    foreach ($file in @(Get-ChildItem -LiteralPath $ArchiveDir -Filter 'block-*.json' -File)) {
+        $doc = Get-Content -Raw -LiteralPath $file.FullName | ConvertFrom-Json -AsHashtable -Depth 20
+        foreach ($s in @($doc.sessions)) {
+            if (-not $s -or (Get-Key $s 'guide')) { continue }
+            $known = $ids[[string]$s.key]
+            if ($known) { $wanted[$known.id] = @{ key = [string]$s.key; root = $known.root } } else { $unmapped++ }
+        }
+    }
+    @{ sessions = $wanted; unmapped = $unmapped }
+}
+
+# Reads the marks of the sessions in $Sessions (id -> session record) from the transcripts under $Roots. Subagents'
+# files are left out, as everywhere else. Returns how many files or roots could not be read.
+function Read-SealedTranscripts($Sessions, [object[]]$Roots) {
+    $unread = 0
+    foreach ($root in $Roots) {
+        if (-not $root.ok) { $unread++; continue }
+        try { $files = @(Get-TranscriptFiles $root ([datetime]::new(2000, 1, 1, 0, 0, 0, [DateTimeKind]::Utc))) }
+        catch { $unread++; Write-Warning "timeline: $($root.name) transcripts could not be listed ($($_.Exception.GetType().Name))"; continue }
+        foreach ($file in $files) {
+            if ($file.path -match '[\\/]subagents[\\/]') { continue }
+            try {
+                $reader = [IO.StreamReader]::new([IO.File]::Open($file.path, 'Open', 'Read', 'ReadWrite,Delete'))
+                try {
+                    while ($null -ne ($line = $reader.ReadLine())) {
+                        if (-not (Test-GuidanceLine $line)) { continue }
+                        try { $e = $line | ConvertFrom-Json -AsHashtable -Depth 100 }
+                        catch { Write-Verbose 'skipped an unreadable transcript line'; continue }
+                        $sid = [string](Get-Key $e 'sessionId')
+                        if ($sid -and $Sessions.Contains($sid) -and -not (Get-Key $e 'isSidechain')) { Add-GuidanceEntry $Sessions[$sid] $e }
+                    }
+                }
+                finally { $reader.Dispose() }
+            }
+            catch { $unread++; Write-Warning "timeline: one transcript could not be read ($($_.Exception.GetType().Name))" }
+        }
+    }
+    $unread
+}
+
+# Asks the cloud for the marks of the sessions in $Ids that $CachePath has no answer for yet, with the same free
+# read-only GETs as Update-CloudGuidance, saving as it goes. A refused login or a rate limit stops it; another run
+# carries on. Returns @{ found = id -> marks or $null; left = ids still to ask }.
+function Read-SealedCloud {
+    param([string[]]$Ids, [string]$CachePath, [scriptblock]$Fetch, [scriptblock]$FetchMany, [int]$Chunk = 64, [scriptblock]$Report)
+    $found = @{}
+    if (Test-Path -LiteralPath $CachePath) { $found = Get-Content -Raw -LiteralPath $CachePath | ConvertFrom-Json -AsHashtable -Depth 20 }
+    $todo = @($Ids | Where-Object { -not $found.Contains($_) } | Sort-Object)
+    $left = $todo.Count
+    $said = @{ stop = $false }
+    $one = { param($path) $r = & $Fetch $path; if ($r -and $r.status -in 401, 429) { $said.stop = $true }; $r }.GetNewClosure()
+    $many = if ($FetchMany) { { param($paths) foreach ($r in @(& $FetchMany $paths)) { if ($r -and $r.status -in 401, 429) { $said.stop = $true }; $r } }.GetNewClosure() }
+    for ($i = 0; $Fetch -and $i -lt $todo.Count; $i += $Chunk) {
+        $ids = @($todo[$i..([Math]::Min($todo.Count, $i + $Chunk) - 1)])
+        $ask = @{ cloud = @{}; sessions = @{} }
+        foreach ($id in $ids) { $ask.cloud[$id] = @{ at = 1 }; $ask.sessions[$id] = @{} }
+        # A failed request is tried again within this run; one that keeps failing is not saved, so a later run asks.
+        foreach ($try in 1..($script:HistoryTries)) {
+            Update-CloudGuidance -State $ask -Fetch $one -FetchMany $many -Watch ([Diagnostics.Stopwatch]::StartNew()) -BudgetSeconds 600
+            if ($said.stop -or -not $ask.cloud_unguided) { break }
+        }
+        $answered = @($ids | Where-Object { (Get-Key $ask.cloud[$_] 'guided') -and [int](Get-Key $ask.cloud[$_] 'guide_tries') -lt $script:HistoryTries })
+        foreach ($id in $answered) { $found[$id] = Get-Key $ask.sessions[$id] 'guide' }
+        $left -= $answered.Count
+        Write-JsonFile $found $CachePath
+        if ($Report) { & $Report ($todo.Count - $left) $todo.Count }
+        if ($said.stop -or -not $answered.Count) { break }
+    }
+    @{ found = $found; left = $left }
+}
+
+# Adds what $Sessions (id -> @{ key; guide }) came to, to the sealed weeks' sessions that have no `guide`. A changed
+# week is checked to differ from what it was by those fields alone before it replaces the file, and the collector's
+# Send-TimelineArchive then sends it again.
+function Add-SealedGuidance {
+    param([string]$ArchiveDir, $Sessions, $Versions)
+    $facts = @{}
+    foreach ($s in $Sessions.Values) { $f = Get-GuidanceFacts $s $Versions; if ($f.state) { $facts[$s.key] = $f } }
+    $options = [Text.Json.JsonSerializerOptions]::new()
+    $options.Encoder = [Text.Encodings.Web.JavaScriptEncoder]::UnsafeRelaxedJsonEscaping
+    $options.TypeInfoResolver = [Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver]::new()
+    $states = @{}; $weeks = 0
+    foreach ($file in @(Get-ChildItem -LiteralPath $ArchiveDir -Filter 'block-*.json' -File | Sort-Object Name)) {
+        if ($file.Name -notmatch '^block-\d{4}-\d{2}-\d{2}\.json$') { continue }
+        $json = [IO.File]::ReadAllText($file.FullName)
+        $doc = [Text.Json.Nodes.JsonNode]::Parse($json)
+        $added = [Collections.Generic.List[object]]::new()
+        foreach ($node in $doc['sessions'].AsArray()) {
+            if ($node.ContainsKey('guide')) { continue }
+            $f = $facts[[string]$node['key']]
+            if (-not $f) { continue }
+            $node.Add('guide', [Text.Json.Nodes.JsonValue]::Create([string]$f.state))
+            if ($f.v) { $node.Add('guide_v', [Text.Json.Nodes.JsonValue]::Create([string]$f.v)) }
+            if ($null -ne $f.at) { $node.Add('guide_at', [Text.Json.Nodes.JsonValue]::Create([long]$f.at)) }
+            $added.Add($node)
+            $states[$f.state] = 1 + [int]$states[$f.state]
+        }
+        if (-not $added.Count) { continue }
+        $new = $doc.ToJsonString($options)
+        # Taken out again, the two must be the same document.
+        $check = [Text.Json.Nodes.JsonNode]::Parse($new)
+        $had = [Text.Json.Nodes.JsonNode]::Parse($json)
+        $before = $had['sessions'].AsArray()
+        $after = $check['sessions'].AsArray()
+        for ($i = 0; $i -lt $after.Count; $i++) {
+            if ($before[$i].ContainsKey('guide')) { continue }
+            foreach ($name in 'guide', 'guide_v', 'guide_at') { $null = $after[$i].Remove($name) }
+        }
+        if (-not [Text.Json.Nodes.JsonNode]::DeepEquals($had, $check)) { throw "timeline: $($file.Name) would have changed in more than the guidance fields" }
+        $keep = Join-Path $ArchiveDir 'before-guidance'
+        $null = New-Item -ItemType Directory -Force -Path $keep
+        # The first copy is the original: a later run never replaces it.
+        $copy = Join-Path $keep $file.Name
+        if (-not (Test-Path -LiteralPath $copy)) { Copy-Item -LiteralPath $file.FullName -Destination $copy }
+        $tmp = "$($file.FullName).tmp"
+        [IO.File]::WriteAllText($tmp, $new + [Environment]::NewLine)
+        Move-Item -LiteralPath $tmp -Destination $file.FullName -Force
+        $weeks++
+    }
+    @{ weeks = $weeks; states = $states }
+}
+
+# All of it, once. Safe to run again: it only ever adds to sessions that still have no `guide`. Counts only are
+# returned, never an id or a name.
+function Update-SealedGuidance {
+    param([string]$ArchiveDir, [object[]]$Roots, [datetimeoffset]$Now, [scriptblock]$Fetch,
+        [scriptblock]$FetchMany, [string]$Repo = $script:GuidanceRepoUrl, [scriptblock]$Report)
+    # Its own cloud answers and version table, so nothing the running collector writes is written here.
+    $work = Join-Path $ArchiveDir 'guidance-fill'
+    $null = New-Item -ItemType Directory -Force -Path $work
+    $sealed = Get-SealedSessions $ArchiveDir
+    $cloud = @($sealed.sessions.Keys | Where-Object { $sealed.sessions[$_].root -eq 'cloud' })
+    $unread = Read-SealedTranscripts $sealed.sessions $Roots
+    $asked = Read-SealedCloud -Ids $cloud -CachePath (Join-Path $work 'cloud.json') -Fetch $Fetch -FetchMany $FetchMany -Report $Report
+    foreach ($id in $cloud) { if ($asked.found[$id]) { $sealed.sessions[$id]['guide'] = $asked.found[$id] } }
+    $wanted = @(Get-GuidanceWanted @{ sessions = $sealed.sessions })
+    $versions = Update-GuidanceVersions -Dir $work -Repo $Repo -Wanted $wanted -Now $Now -TimeoutSeconds 180
+    # A filled session is never filled again, so nothing is written until every version named has been looked for.
+    $table = Join-Path $work 'guidance-versions.json'
+    $unfound = if (Test-Path -LiteralPath $table) { Get-Key (Get-Content -Raw -LiteralPath $table | ConvertFrom-Json -AsHashtable) 'unfound' }
+    $checks = @($versions.Values | ForEach-Object { $_.check })
+    if (@($wanted | Where-Object { -not $versions.Contains($_) -and $checks -notcontains $_ -and -not ($unfound -and $unfound.Contains($_)) }).Count) {
+        throw 'timeline: the guidance versions could not be read, so nothing was filled; run again in an hour'
+    }
+    $done = Add-SealedGuidance -ArchiveDir $ArchiveDir -Sessions $sealed.sessions -Versions $versions
+    $none = @{ local = 0; cloud = 0 }
+    foreach ($id in $sealed.sessions.Keys) {
+        if (-not (Get-GuidanceFacts $sealed.sessions[$id] $versions).state) { $none[$(if ($sealed.sessions[$id].root -eq 'cloud') { 'cloud' } else { 'local' })]++ }
+    }
+    [ordered]@{
+        sessions = $sealed.sessions.Count; unmapped = $sealed.unmapped; weeks_changed = $done.weeks; filled = $done.states
+        no_evidence_local = $none.local; no_evidence_cloud = $none.cloud; cloud_not_asked = $asked.left; unread_files = $unread
     }
 }
 
@@ -2250,11 +2428,13 @@ function Send-TimelineArchive {
     foreach ($file in @(Get-ChildItem -LiteralPath $ArchiveDir -Filter 'block-*.json' -File -ErrorAction SilentlyContinue | Sort-Object Name -Descending)) {
         if ($file.Name -notmatch '^block-(?<day>\d{4}-\d{2}-\d{2})\.json$') { continue }
         $day = $Matches.day
-        if ($State.archived.Contains($day)) { continue }
         if ($files.Count -ge $Max) { break }
+        # The name carries the content, so a week that was filled in since it was sent goes again under a new one; the
+        # index lists the old one until then, and nothing is removed from the gist.
         $json = Get-Content -Raw -LiteralPath $file.FullName
-        $doc = $json | ConvertFrom-Json -AsHashtable -Depth 20
         $name = "block-$day-$((Get-ShortHash $json).ToLowerInvariant()).json"
+        if ($State.archived.Contains($day) -and $State.archived[$day].name -eq $name) { continue }
+        $doc = $json | ConvertFrom-Json -AsHashtable -Depth 20
         $text = Protect-TimelineJson -Json $json -Key $Key
         if ($text.Length -gt 3500000) { throw 'timeline: one week has too much data for the page' }
         $files[$name] = $text
@@ -2434,4 +2614,4 @@ function Invoke-AiUsageTimeline {
 
 Export-ModuleMember -Function Invoke-AiUsageTimeline, New-TimelineState, Read-TimelineState, Save-TimelineState, Update-FromTranscript,
     Update-TimelineTranscripts, Remove-OldTimelineData, Update-ServiceGaps, Get-ServiceUsage, Send-Timeline, Update-TimelineMeter, Get-CloudActivity, Get-CloudAliases, Get-CallPoints, Get-TimelineWeights,
-    ConvertTo-TimelineDocument, Get-RoutinePromptRules, Get-RoutineAliases, Update-RoutinePrompts, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Format-TaskLine, Update-TaskLines, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows, Save-TimelineBlocks, Get-WeekStart, Get-PublishFrom, Send-TimelineArchive, Start-ContextRebuild, Get-TimelineView, Get-DuetCredit, Get-ListCost, Get-DuetCreditSummary, Get-DuetReadings, Save-DuetReading, Get-GuidanceFacts, Add-GuidanceEntry, Update-GuidanceVersions, Update-CloudGuidance
+    ConvertTo-TimelineDocument, Get-RoutinePromptRules, Get-RoutineAliases, Update-RoutinePrompts, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Format-TaskLine, Update-TaskLines, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows, Save-TimelineBlocks, Get-WeekStart, Get-PublishFrom, Send-TimelineArchive, Start-ContextRebuild, Get-TimelineView, Get-DuetCredit, Get-ListCost, Get-DuetCreditSummary, Get-DuetReadings, Save-DuetReading, Get-GuidanceFacts, Add-GuidanceEntry, Update-GuidanceVersions, Update-CloudGuidance, Update-SealedGuidance

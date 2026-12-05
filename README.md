@@ -100,6 +100,8 @@ The data is more files in the same gist, one per UTC day (`timeline-2026-01-31.j
 | second gist (`archiveGistId` in `config.json`, made by `Install.ps1`) | the sealed weeks, encrypted with the same key. The week page asks for a week's file by name when you go back to it, and never lists this gist |
 | `platform-history.json` | every day of Claude platform usage and cost; the main page shows the last 31 days until "Show all history" |
 
+Weeks sealed before the fleet guidance marks were kept can be given them once, from the transcripts and cloud logs still there (free read-only requests; no model is asked): `pwsh -NoProfile -File tools/fill-sealed-guidance.ps1`. It only adds the three guidance fields to sessions that lack them, keeps each week as it was in `archive/before-guidance/`, and the collector then publishes the changed weeks, a few a run.
+
 A daily file is removed from the first gist only after the second one holds its week. With no `archiveGistId` nothing is removed there. Back up the `archive` folder: it is the full local copy. Claude Code removes its own old transcripts after `cleanupPeriodDays` (30 by default); what the collector has already read stays here either way.
 
 ### Claude Duet's weekly credit (temporary)
