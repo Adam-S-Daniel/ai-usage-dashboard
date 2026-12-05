@@ -1145,6 +1145,193 @@ Describe 'Use the service counted beyond a log' {
     }
 }
 
+Describe 'A session that has compacted' {
+    BeforeAll {
+        # teleport-events holds only what came after the compaction; events holds it all, in the SDK's snake_case shape.
+        function New-CompactedFetch($Asked, [int]$TeleportPages = 1) {
+            $tele = { param($request) @{ created_at = '2026-10-04T10:30:00Z'; payload = @{ type = 'assistant'; requestId = $request; effort = 'high'; timestamp = '2026-10-04T10:30:00Z'
+                        message = @{ id = "msg_$request"; model = 'claude-opus-5-5'; usage = @{ input_tokens = 5; output_tokens = 40; cache_read_input_tokens = 100 }; content = @(@{ type = 'tool_use'; name = 'Bash' }) } } } }
+            $hist = { param($request, $agent, $at) $p = @{ type = 'assistant'; request_id = $request; timestamp = $at; uuid = [guid]::NewGuid().ToString()
+                    message = @{ id = "msg_$request"; model = 'claude-opus-5-5'; usage = @{ input_tokens = 5; output_tokens = 40; cache_read_input_tokens = 100 }; content = @(@{ type = 'tool_use'; name = 'Bash' }) } }
+                if ($agent) { $p.agent_id = $agent; $p.subagent_type = 'Explore'; $p.parent_tool_use_id = 'toolu_1' }
+                @{ created_at = $at; event_type = 'assistant'; payload = $p } }
+            $prompt = @{ created_at = '2026-10-04T08:00:00Z'; payload = @{ type = 'user'; timestamp = '2026-10-04T08:00:00Z'
+                    message = @{ role = 'user'; content = "Project: `"Sample project`" (id: chan_0123abc)`nDo the sample task." } } }
+            {
+                param($Path)
+                $Asked.Add($Path)
+                if ($Path -like 'v1/code/sessions[?]*') { return @{ status = 200; body = @{ data = @(@{ id = 'cse_long'; last_event_at = '2026-10-04T11:00:00Z' }) } } }
+                if ($Path -like '*/events?*') {
+                    if ($Path -like '*cursor=h2*') { return @{ status = 200; body = @{ data = @((& $hist 'req_after' $null '2026-10-04T10:30:00Z')) }; resume_cursor = 'x' } }
+                    return @{ status = 200; body = @{ data = @($prompt, (& $hist 'req_before' $null '2026-10-04T09:00:00Z'), (& $hist 'req_sub_before' 'a1b2c3' '2026-10-04T09:10:00Z')); next_cursor = 'h2' } }
+                }
+                if ($Path -like '*subagents=true*') { return @{ status = 200; body = @{ data = @() } } }
+                if ($Path -like '*cursor=new*') { return @{ status = 200; body = @{ data = @((& $tele 'req_new')) } } }
+                if ($Path -like '*cursor=t*') {
+                    $n = [int]($Path -replace '.*cursor=t', '')
+                    $body = @{ data = @((& $tele "req_after$n")) }
+                    if ($n -lt $TeleportPages) { $body.next_cursor = "t$($n + 1)" }
+                    return @{ status = 200; body = $body }
+                }
+                $body = @{ data = @(@{ created_at = '2026-10-04T10:00:00Z'; is_compaction = $true; payload = @{ type = 'system'; subtype = 'compact_boundary' } }, (& $tele 'req_after')) }
+                if ($TeleportPages -gt 1) { $body.next_cursor = 't2' }
+                @{ status = 200; body = $body }
+            }.GetNewClosure()
+        }
+        function Read-CloudSession($State, $Record, $Fetch, [int]$MaxPages = 20) {
+            InModuleScope Timeline -Parameters @{ st = $State; rec = $Record; f = $Fetch; m = $MaxPages } {
+                param($st, $rec, $f, $m) Update-FromCloudSession -State $st -Session @{ id = 'cse_long'; at = 1 } -Record $rec -Fetch $f -MaxPages $m }
+        }
+    }
+    It 'counts the turns from before the compaction on a first read, each once' {
+        $asked = [Collections.Generic.List[string]]::new()
+        $st = New-TimelineState
+        Update-TimelineCloud -State $st -Fetch (New-CompactedFetch $asked) -Now $script:Now -Days 7 | Should -Be $true
+        (@($st.seen.Keys | Sort-Object) -join ',') | Should -Be 'req_after,req_before,req_sub_before'
+        $st.rows.Count | Should -Be 3
+        # The request teleport-events had keeps its effort and is not counted again from the history.
+        $after = $st.rows[$st.seen['req_after'].k]
+        $after.n | Should -Be 1
+        $after.tools['Bash'] | Should -Be 1
+        $st.seen['req_after'].k.Split('|')[4] | Should -Be 'high'
+        # A subagent's request is filed under its agent, typed from the history.
+        $st.seen['req_sub_before'].k.Split('|')[2] | Should -Be 'a1b2c3'
+        $st.agents['a1b2c3'].type | Should -Be 'Explore'
+        # The first prompt names the project.
+        $st.sessions['cse_long'].project | Should -Be 'Sample project'
+        @($asked | Where-Object { $_ -like '*/events?*' }).Count | Should -Be 2
+        $st.cloud['cse_long'].history | Should -Be $false
+    }
+    It 'reads on from the saved cursor with teleport-events only, counting nothing twice' {
+        $asked = [Collections.Generic.List[string]]::new()
+        $st = New-TimelineState
+        $null = Update-TimelineCloud -State $st -Fetch (New-CompactedFetch $asked) -Now $script:Now -Days 7
+        $record = $st.cloud['cse_long']
+        $record.cursor = 'new'
+        $before = $asked.Count
+        $tokens = ($st.rows.Values | ForEach-Object { $_.k[4] } | Measure-Object -Sum).Sum
+        foreach ($n in 1..2) { Read-CloudSession $st $record (New-CompactedFetch $asked) | Should -Be 200 }
+        $later = @($asked | Select-Object -Skip $before)
+        @($later | Where-Object { $_ -like '*/events?*' }).Count | Should -Be 0
+        @($later | Where-Object { $_ -like '*teleport-events*cursor=new*' }).Count | Should -Be 2
+        $st.seen.Contains('req_new') | Should -Be $true
+        # One call more, and its tokens once, though its page was read twice.
+        ($st.rows.Values | ForEach-Object { $_.n } | Measure-Object -Sum).Sum | Should -Be 4
+        ($st.rows.Values | ForEach-Object { $_.k[4] } | Measure-Object -Sum).Sum | Should -Be ($tokens + 40)
+    }
+    It 'reads the history again after a 400 drops the cursor' {
+        $asked = [Collections.Generic.List[string]]::new()
+        $inner = New-CompactedFetch $asked
+        $fetch = { param($Path) if ($Path -like '*cursor=stale*') { $asked.Add($Path); return @{ status = 400 } }; & $inner $Path }.GetNewClosure()
+        $st = New-TimelineState
+        $record = @{ id = '1'; first = $false; cursor = 'stale'; sub_cursor = $null; at = 0 }
+        Read-CloudSession $st $record $fetch | Should -Be 200
+        $st.seen.Contains('req_before') | Should -Be $true
+        $record.history | Should -Be $false
+    }
+    It 'waits to read the history until teleport-events is read to its end' {
+        $asked = [Collections.Generic.List[string]]::new()
+        $fetch = New-CompactedFetch $asked 3
+        $st = New-TimelineState
+        $record = @{ id = '1'; first = $false; cursor = $null; sub_cursor = $null; at = 0 }
+        Read-CloudSession $st $record $fetch 2 | Should -Be 206
+        @($asked | Where-Object { $_ -like '*/events?*' }).Count | Should -Be 0
+        $record.history | Should -Be $true
+        Read-CloudSession $st $record $fetch 2 | Should -Be 200
+        (@($st.seen.Keys | Sort-Object) -join ',') | Should -Be 'req_after,req_after2,req_after3,req_before,req_sub_before'
+        $record.history | Should -Be $false
+    }
+    It 'is owed again after a context rebuild' {
+        $st = New-TimelineState
+        $st.Remove('ctx_rebuild')
+        $st.rows['x'] = @{ n = 1; k = @(0, 0, 0, 0, 1) }
+        $st.cloud = @{ cse_long = @{ id = '1'; cursor = 'c'; sub_cursor = 'd'; at = 5; first = $true; history = $false; hist_cursor = 'h' } }
+        Start-ContextRebuild $st
+        $st.cloud['cse_long'].Contains('hist_cursor') | Should -Be $false
+        $st.cloud['cse_long'].cursor | Should -BeNullOrEmpty
+    }
+    It 'starts the history over when its saved cursor is refused, and counts nothing twice' {
+        $asked = [Collections.Generic.List[string]]::new()
+        $inner = New-CompactedFetch $asked
+        $fetch = { param($Path) if ($Path -like '*/events?*cursor=hstale*') { $asked.Add($Path); return @{ status = 400 } }; & $inner $Path }.GetNewClosure()
+        $st = New-TimelineState
+        $st.seen['req_before'] = @{ k = 'x' }
+        $record = @{ id = '1'; first = $true; cursor = 'new'; sub_cursor = $null; at = 0; history = $true; hist_cursor = 'hstale' }
+        Read-CloudSession $st $record $fetch | Should -Be 200
+        # The stale cursor once, then the history from its start: the request already counted is not counted again.
+        @($asked | Where-Object { $_ -like '*/events?*cursor=hstale*' }).Count | Should -Be 1
+        @($asked | Where-Object { $_ -like '*/events?limit=1000' }).Count | Should -Be 1
+        $st.seen['req_before'].k | Should -Be 'x'
+        $st.seen.Contains('req_sub_before') | Should -Be $true
+        $record.history | Should -Be $false
+        $record.hist_cursor | Should -BeNullOrEmpty
+    }
+    It 'stops waiting on a history that keeps failing, so the session is not left pending' {
+        $asked = [Collections.Generic.List[string]]::new()
+        $inner = New-CompactedFetch $asked
+        $fetch = { param($Path) if ($Path -like '*/events?*') { $asked.Add($Path); return @{ status = 503 } }; & $inner $Path }.GetNewClosure()
+        $st = New-TimelineState
+        $record = @{ id = '1'; first = $true; cursor = 'new'; sub_cursor = $null; at = 0; history = $true }
+        Read-CloudSession $st $record $fetch | Should -Be 503
+        Read-CloudSession $st $record $fetch | Should -Be 503
+        Read-CloudSession $st $record $fetch | Should -Be 200
+        $record.history | Should -Be $false
+        @($asked | Where-Object { $_ -like '*/events?*' }).Count | Should -Be 3
+    }
+    It 'counts a request whose rows a page break splits once, across runs' {
+        $row = { param($request, $tool) @{ created_at = '2026-10-04T09:00:00Z'; payload = @{ type = 'assistant'; request_id = $request; timestamp = '2026-10-04T09:00:00Z'; uuid = [guid]::NewGuid().ToString()
+                    message = @{ id = "msg_$request"; model = 'claude-opus-5-5'; usage = @{ input_tokens = 5; output_tokens = 40; cache_read_input_tokens = 100 }; content = @(@{ type = 'tool_use'; name = $tool }) } } } }
+        $fetch = {
+            param($Path)
+            if ($Path -like '*cursor=p2*') { return @{ status = 200; body = @{ data = @((& $row 'req_split' 'Read')) } } }
+            @{ status = 200; body = @{ data = @((& $row 'req_one' 'Grep'), (& $row 'req_split' 'Bash')); next_cursor = 'p2' } }
+        }.GetNewClosure()
+        $st = New-TimelineState
+        $record = @{ id = '1'; first = $true; cursor = 'c'; sub_cursor = $null; at = 0; history = $true }
+        $read = { param($s, $r, $f) InModuleScope Timeline -Parameters @{ st = $s; rec = $r; f = $f } { param($st, $rec, $f) Update-FromCloudHistory -State $st -Id 'cse_long' -Record $rec -Fetch $f -MaxPages 1 } }
+        & $read $st $record $fetch | Should -Be 206
+        $record.hist_cursor | Should -Be 'p2'
+        & $read $st $record $fetch | Should -Be 200
+        $split = $st.rows[$st.seen['req_split'].k]
+        $split.tools['Bash'] | Should -Be 1
+        $split.tools['Read'] | Should -Be 1
+        $record.hist_tail | Should -BeNullOrEmpty
+    }
+    It 'skips history older than what the state keeps, and learns the names the log had before its compaction' {
+        $fetch = {
+            param($Path)
+            $old = @{ created_at = '2026-08-01T09:00:00Z'; payload = @{ type = 'assistant'; request_id = 'req_old'; timestamp = '2026-08-01T09:00:00Z'; session_id = 'log-before'
+                    message = @{ id = 'msg_old'; model = 'claude-opus-5-5'; usage = @{ output_tokens = 40 }; content = @() } } }
+            $new = @{ created_at = '2026-10-04T09:00:00Z'; payload = @{ type = 'assistant'; request_id = 'req_kept'; timestamp = '2026-10-04T09:00:00Z'; session_id = 'log-after'
+                    message = @{ id = 'msg_kept'; model = 'claude-opus-5-5'; usage = @{ output_tokens = 40 }; content = @() } } }
+            @{ status = 200; body = @{ data = @($old, $new) } }
+        }
+        $st = New-TimelineState
+        $st.cloud = @{ cse_long = @{ id = '1'; first = $true; cursor = 'c'; sub_cursor = $null; at = 5; history = $true } }
+        $cut = (ConvertTo-Epoch '2026-09-01T00:00:00Z')
+        InModuleScope Timeline -Parameters @{ st = $st; f = $fetch; c = $cut } { param($st, $f, $c) Update-FromCloudHistory -State $st -Id 'cse_long' -Record $st.cloud['cse_long'] -Fetch $f -Cut $c } | Should -Be 200
+        $st.seen.Contains('req_old') | Should -Be $false
+        $st.seen.Contains('req_kept') | Should -Be $true
+        $map = Get-CloudAliases $st
+        $map[(Get-TestHash 'log-before').ToLowerInvariant()] | Should -Be 'cse_long'
+        $map[(Get-TestHash 'log-after').ToLowerInvariant()] | Should -Be 'cse_long'
+    }
+    It 'reads the history of a session read before histories were, once, without reading its log again' {
+        $asked = [Collections.Generic.List[string]]::new()
+        $st = New-TimelineState
+        $st['cloud'] = @{ cse_long = @{ id = '1'; first = $true; cursor = 'new'; sub_cursor = $null; at = (ConvertTo-Epoch '2026-10-04T11:00:00Z'); facts = 3; named = $true } }
+        $st.seen['req_after'] = @{ k = 'x' }
+        $null = Update-TimelineCloud -State $st -Fetch (New-CompactedFetch $asked) -Now $script:Now -Days 7
+        (@($st.seen.Keys | Sort-Object) -join ',') | Should -Be 'req_after,req_before,req_sub_before'
+        $st.seen['req_after'].k | Should -Be 'x'
+        $st.cloud['cse_long'].history | Should -Be $false
+        @($asked | Where-Object { $_ -like '*teleport*' }).Count | Should -Be 0
+        $before = $asked.Count
+        $null = Update-TimelineCloud -State $st -Fetch (New-CompactedFetch $asked) -Now $script:Now -Days 7
+        @($asked | Select-Object -Skip $before | Where-Object { $_ -like '*/events?*' }).Count | Should -Be 0
+    }
+}
+
 Describe 'Keeping up' {
     BeforeAll {
         # Twenty sessions, each with one call in its main stream and none in its subagents'.
@@ -1168,8 +1355,8 @@ Describe 'Keeping up' {
         $many = { param([string[]]$Paths) $batches.Add($Paths.Count); foreach ($p in $Paths) { & $fetch $p } }.GetNewClosure()
         $st = New-TimelineState
         Update-TimelineCloud -State $st -Fetch $fetch -FetchMany $many -Now $script:Now -Days 7 -Batch 8 | Should -Be $true
-        # Twenty sessions, two streams each, eight sessions at a time.
-        ($batches -join ',') | Should -Be '16,16,8'
+        # Twenty sessions, two streams and the first page of the history each, eight sessions at a time.
+        ($batches -join ',') | Should -Be '24,24,12'
         # Every page was asked for once, and none of them one by one.
         @($asked | Where-Object { $_ -like '*teleport-events*' }).Count | Should -Be 40
         @($asked | Where-Object { $_ -like '*teleport-events*' } | Group-Object | Where-Object Count -GT 1).Count | Should -Be 0
