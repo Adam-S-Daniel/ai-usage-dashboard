@@ -304,8 +304,8 @@ test("r1-m: impossible calendar dates are rejected", async () => {
   assert.doesNotMatch((await boot({ hash: "#" + A, gists: { [A]: ok } })).app(), /malformed/);
 });
 
-test("r1-m2: dates at the edges of the 400-day window are accepted, one beyond is not", async () => {
-  for (const [i, good] of [[398, true], [399, false], [-1, true], [-2, false]]) {
+test("r1-m2: dates back five years are accepted, so kept history stays valid; older and future ones are not", async () => {
+  for (const [i, good] of [[399, true], [5 * 365, true], [5 * 365 + 1, false], [-1, true], [-2, false]]) {
     const doc = validDoc();
     doc.sources.platform.costs[0].date = day(i);
     const p = await boot({ hash: "#" + A, gists: { [A]: doc } });
@@ -500,7 +500,7 @@ test("r2-g1: an implausible date says the device clock may be wrong", async () =
   doc.generated_at = iso(30 * 864e5);
   assert.match((await boot({ hash: "#" + A, gists: { [A]: doc } })).app(), /generated_at is far from this device's date; the device clock may be wrong/);
   const old = validDoc();
-  old.sources.platform.costs[0].date = day(500);
+  old.sources.platform.costs[0].date = day(6 * 365);
   assert.match((await boot({ hash: "#" + A, gists: { [A]: old } })).app(), /costs\[0\]\.date is far from this device's date; the device clock may be wrong/);
   const typo = validDoc();
   typo.sources.platform.costs[0].date = "yesterday";
@@ -1050,4 +1050,35 @@ test("platform models are listed and stacked by size, colored by cost", async ()
   assert.deepEqual([...out.matchAll(/background:var\(--s(\d)\)"><\/span>(claude-[^<]*)</g)].map((m) => [m[2], m[1]]),
     want.map((n, i) => [n, ["4", "3", "2", "1"][i]]));
   assert.deepEqual([...out.matchAll(/<rect x="[^>]*fill="var\(--s(\d)\)"/g)].map((m) => m[1]), ["4", "3", "2", "1"]);
+});
+
+test("the Duet credit card shows what is left, and is gone from its hide date and once its week is over", async () => {
+  const duet = (over) => ({ ok: true, fetched_at: iso(), spent_usd: 193.4, weekly_usd: 500, week_end: iso(3 * 864e5), hide_after: iso(30 * 864e5), complete: true, ...over });
+  const drawn = async (over) => {
+    const d = validDoc();
+    d.sources.duet = duet(over);
+    return (await boot({ hash: "#" + A, gists: { [A]: d } })).app();
+  };
+  const live = await drawn({});
+  assert.match(live, /Claude Duet credit/);
+  assert.match(live, /About \$307 of \$500 left/);
+  assert.match(live, /estimate/);
+  assert.match(live, /as of /);
+  for (const over of [{ hide_after: iso(-1) }, { week_end: iso(-1) }]) {
+    const gone = await drawn(over);
+    assert.match(gone, /Claude platform/, "the rest of the page is drawn");
+    assert.doesNotMatch(gone, /duet/i);
+  }
+  assert.match(await drawn({ spent_usd: "<img>" }), /malformed: sources\.duet\.spent_usd/);
+});
+
+test("history older than a month is drawn only when asked for, and none of it is lost", async () => {
+  const p = await boot();
+  p.ctx.src = { ok: true, usage: [], costs: [{ date: day(200), model: "m", usd: 5 }, { date: day(0), model: "m", usd: 2 }] };
+  const recent = vm.runInContext("platformSection(src)", p.ctx);
+  assert.match(recent, /\$2\.00/);
+  assert.match(recent, /data-history="all"/);
+  assert.doesNotMatch(recent, /\$7\.00/);
+  const all = vm.runInContext("allHistory = true; platformSection(src)", p.ctx);
+  assert.match(all, /\$7\.00/);
 });
