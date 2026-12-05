@@ -224,6 +224,7 @@ function Get-ErrorText {
     elseif ($m -like 'Claude Code token expired*') { 'Claude Code login expired; open Claude Code to renew it' }
     elseif ($m -like 'config.json claudePaceFrom*') { 'claudePaceFrom in config.json is invalid; see the README' }
     elseif ($m -like 'No Codex ChatGPT login found*') { 'no Codex login; run codex login' }
+    elseif ($m -like 'Claude usage rate-limited until *') { "rate-limited (HTTP 429); next try after $($m.Substring(32))" }
     elseif ($m -like 'loop: *') { $m.Substring(6) }   # Get-LoopSource throws only fixed phrases
     elseif ($m -like 'Claude platform access is not set up*') { 'platform access is not set up; run Install.ps1 -SetupWif' }
     elseif ($m -like 'Token exchange failed*') { if ($code) { "token exchange failed (HTTP $code)" } else { 'token exchange failed' } }
@@ -547,13 +548,40 @@ function Get-ClaudeSessionFetchMany([datetimeoffset]$Now, $Headers = (Get-Claude
     }.GetNewClosure()
 }
 
-function Get-ClaudeSource([datetimeoffset]$Now) {
+# The time before which the usage endpoint asked not to be called again, from a 429's Retry-After: $null when none,
+# or when the saved time is unreadable or has passed. A missing header waits 10 minutes; a long one is held to an hour.
+function Get-ClaudeRetryAfter([string]$Path, [datetimeoffset]$Now) {
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $null }
+    $t = [datetimeoffset]::MinValue
+    $ok = [datetimeoffset]::TryParse((Get-Content -LiteralPath $Path -Raw).Trim(), [cultureinfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$t)
+    if ($ok -and $t -gt $Now) { $t } else { $null }
+}
+
+function Get-RetryAfterSeconds($Response) {
+    $ra = try { $Response.Headers.RetryAfter } catch { $null }
+    $s = if ($ra -and $null -ne $ra.Delta) { $ra.Delta.TotalSeconds } elseif ($ra -and $null -ne $ra.Date) { ($ra.Date - [datetimeoffset]::UtcNow).TotalSeconds } else { 600 }
+    [Math]::Min(3600, [Math]::Max(60, $s))
+}
+
+function Get-ClaudeSource([datetimeoffset]$Now, [string]$ConfigDir) {
+    # While the endpoint is rate-limiting, calling it every run only keeps the limit going: wait until it says.
+    $hold = if ($ConfigDir) { Join-Path $ConfigDir 'claude-retry-after.txt' }
+    $until = Get-ClaudeRetryAfter $hold $Now
+    if ($until) { throw "Claude usage rate-limited until $(ConvertTo-IsoUtc $until)" }
     $cred = Select-ClaudeCredential -JsonCandidates (Get-ClaudeCredentialCandidates)
     if (-not $cred) { throw 'No Claude Code login found. Run `claude` and log in.' }
     if ([long]$cred.expiresAt -lt $Now.ToUnixTimeMilliseconds()) { throw 'Claude Code token expired. Open Claude Code to renew it.' }
-    $resp = Invoke-RestMethod -Uri 'https://api.anthropic.com/api/oauth/usage' -TimeoutSec 30 -Headers @{
-        Authorization = "Bearer $($cred.accessToken)"; 'anthropic-beta' = 'oauth-2025-04-20'; 'User-Agent' = 'claude-code/2.0.0'
+    try {
+        $resp = Invoke-RestMethod -Uri 'https://api.anthropic.com/api/oauth/usage' -TimeoutSec 30 -Headers @{
+            Authorization = "Bearer $($cred.accessToken)"; 'anthropic-beta' = 'oauth-2025-04-20'; 'User-Agent' = 'claude-code/2.0.0'
+        }
     }
+    catch {
+        $code = try { [int]$_.Exception.Response.StatusCode } catch { 0 }
+        if ($code -eq 429 -and $hold) { Set-Content -LiteralPath $hold -Value (ConvertTo-IsoUtc ($Now.AddSeconds((Get-RetryAfterSeconds $_.Exception.Response)))) -Encoding utf8 }
+        throw
+    }
+    if ($hold) { Remove-Item -LiteralPath $hold -ErrorAction SilentlyContinue }
     ConvertTo-ClaudeSource -Response $resp -Plan (Get-Prop $cred 'subscriptionType') -Now $Now
 }
 
@@ -721,9 +749,14 @@ function Get-DuetSource([string]$ConfigDir, $Config, [datetimeoffset]$Now) {
     catch { return @{ ok = $false; error = 'duet: could not read the credit estimate' } }
     $end = ConvertTo-IsoUtc (Get-Prop $d 'week_end'); $hide = ConvertTo-IsoUtc (Get-Prop $d 'hide_after')
     if (-not $end -or -not $hide -or $Now -ge [datetimeoffset]$end -or $Now -ge [datetimeoffset]$hide) { return $null }
+    $num = { param($n) $x = Get-Prop $d $n; if ($null -eq $x) { $null } else { [double]$x } }
     [ordered]@{
         ok = $true; fetched_at = ConvertTo-IsoUtc (Get-Prop $d 'as_of'); week_end = $end; hide_after = $hide
         spent_usd = [double](Get-Prop $d 'spent_usd'); weekly_usd = [double](Get-Prop $d 'weekly_usd'); complete = [bool](Get-Prop $d 'complete')
+        # Calibration by Duet's own readings (see Set-DuetCovered in Timeline.psm1); absent from an older file.
+        ratio = & $num 'ratio'; ratio_at = ConvertTo-IsoUtc (Get-Prop $d 'ratio_at'); calibrated_usd = & $num 'calibrated_usd'
+        official_usd = & $num 'official_usd'; official_at = ConvertTo-IsoUtc (Get-Prop $d 'official_at')
+        projected_usd = & $num 'projected_usd'; runs_out_at = ConvertTo-IsoUtc (Get-Prop $d 'runs_out_at')
     }
 }
 
@@ -738,7 +771,7 @@ function Invoke-AiUsageCollect {
     try { Update-ClaudeLogin -ConfigDir $ConfigDir -Config $config -Now $now }
     catch { "$(ConvertTo-IsoUtc $now) claude login renewal failed ($($_.Exception.GetType().Name))" | Add-Content (Join-Path $ConfigDir 'error.log') }
     $fetchers = [ordered]@{
-        claude   = { Set-ClaudePace (Get-ClaudeSource $now) (Get-ClaudePaceFrom $config $now) }
+        claude   = { Set-ClaudePace (Get-ClaudeSource $now $ConfigDir) (Get-ClaudePaceFrom $config $now) }
         codex    = { Get-CodexSource $now }
         platform = { Add-PlatformHistory -ConfigDir $ConfigDir -Source (Get-PlatformSource $now (Get-PlatformHeaders $config $ConfigDir $now) $days) }
     }
@@ -883,4 +916,4 @@ function Invoke-MeterHistory {
     else { "$(ConvertTo-IsoUtc $Now) meter history: push failed; $($pending.Count) row(s) kept for the next try" | Add-Content (Join-Path $ConfigDir 'error.log') }
 }
 
-Export-ModuleMember -Function ConvertTo-*, ConvertFrom-Base64Url, New-UsageKey, Protect-UsageJson, Unprotect-UsageJson, Get-WindowLabel, New-Wif*, Select-PlatformAuth, Get-WifKey, Merge-Source, Get-ErrorText, New-PublishPayload, Get-CollectDays, Get-ClaudePaceFrom, Set-ClaudePace, Select-ClaudeCredential, Get-CodexCredential, Save-AdminKey, Read-AdminKey, Invoke-AiUsageCollect, Get-LoopSource, Get-DuetSource, Add-PlatformHistory, Push-MeterRows, Invoke-MeterHistory, Update-ClaudeLogin
+Export-ModuleMember -Function ConvertTo-*, ConvertFrom-Base64Url, New-UsageKey, Protect-UsageJson, Unprotect-UsageJson, Get-WindowLabel, New-Wif*, Select-PlatformAuth, Get-WifKey, Merge-Source, Get-ErrorText, New-PublishPayload, Get-CollectDays, Get-ClaudePaceFrom, Set-ClaudePace, Select-ClaudeCredential, Get-CodexCredential, Save-AdminKey, Read-AdminKey, Invoke-AiUsageCollect, Get-LoopSource, Get-DuetSource, Get-ClaudeRetryAfter, Add-PlatformHistory, Push-MeterRows, Invoke-MeterHistory, Update-ClaudeLogin

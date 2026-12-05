@@ -2037,6 +2037,33 @@ test("Duet credit: the index carries the credit through to the drawn page", asyn
   assert.match(p.app(), /Sample Duet work/);
 });
 
+test("Duet credit: Duet's own reading calibrates the week's figure, is said beside it, and is drawn as a dot", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const week = weekFrom("2026-11-30T17:00:00Z"), d = duetDoc(week, 100);
+  const at = week.start + 2 * H;
+  d.duet_credit = { ...CREDIT, readings: [[at, 125, 100]], ratios: [[week.start, 1.25, at]] };
+  const s = duetState(p, d, week, week.start + 2 * 86400);
+  assert.equal(s.shown.spent, 100);
+  assert.equal(s.shown.calibrated, 125);
+  assert.equal(s.shown.official.used, 125);
+  assert.equal(s.estimated, 2, "the plan figures are unchanged");
+  assert.match(s.block, /≈<b>\$125\.00<\/b> of \$500\.00/);
+  assert.match(s.block, /Duet said <b>\$125\.00<\/b> used/);
+  assert.match(s.block, /came to 80\.0% of Duet’s figure, so this week’s estimate is scaled up by 25\.0%/);
+  assert.match(s.block, /<svg class="duetline"[^]*<circle class="said"/);
+  // The next week has no reading and keeps the ratio, saying so.
+  const next = weekFrom("2026-12-07T17:00:00Z"), n = duetDoc(next, 40);
+  n.duet_credit = d.duet_credit;
+  const later = duetState(p, n, next, next.start + 86400);
+  assert.equal(later.shown.calibrated, 50);
+  assert.equal(later.shown.official, null);
+  assert.match(later.block, /Scaled up by 25\.0%, as Duet’s own figure was on/);
+  // A reading from later than now is not shown yet.
+  assert.equal(duetState(p, d, week, at - 1).shown.official, null);
+  for (const bad of [{ readings: [[at, 1]] }, { ratios: [[week.start, 0, at]] }, { readings: "x" }])
+    assert.throws(() => p.run("validate(input)", { ...d, duet_credit: { ...CREDIT, ...bad } }), /malformed: duet_credit readings/);
+});
+
 // A sealed week two weeks back, listed by the index and served from the second gist.
 const OLD = T - 14 * 86400, OLD_NAME = "block-2026-09-14-0123456789abcdef.json", ARCHIVE_GIST = "b".repeat(32);
 function sealedGist(old, over = {}) {
@@ -2086,6 +2113,29 @@ test("the breakdown tool opens a gist with the page's own open() and reads its t
     const out = JSON.parse(r.stdout);
     assert.ok(out.week.start && typeof out.split.meter_rise === "number");
     assert.equal(typeof out.near.cloud_traces, "number");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the Duet breakdown tool totals a credit week at list prices and compares it with what Duet said", () => {
+  const dir = fs.mkdtempSync(fileURLToPath(new URL("../.tmp-explain-duet-", import.meta.url)));
+  try {
+    const week = weekFrom("2026-11-30T17:00:00Z"), d = duetDoc(week, 100);
+    d.models = ["claude-opus-5-5"];
+    d.rows[1][3] = 0; d.rows[1].splice(6, 5, 0, 0, 0, 0, 5000000);   // $100 of Opus output
+    d.generated_at = new Date((week.start + 2 * 86400) * 1000).toISOString();
+    d.gaps = [[week.start + 3 * H, week.start + 3 * H + 60, 1, 1, 0, 1000000, 0, 0]];   // 1M cache writes: $5 at 5 minutes, $8 at 1 hour
+    const plain = dir + "/plain.json";
+    fs.writeFileSync(plain, JSON.stringify(d));
+    const tool = fileURLToPath(new URL("../tools/explain-duet.mjs", import.meta.url));
+    const r = spawnSync(process.execPath, [tool, "--doc", plain, "--said", "125", "--at", new Date((week.start + 2 * H) * 1000).toISOString()], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout);
+    assert.equal(out.duet_sessions, 1);
+    assert.deepEqual(out.estimate_usd, { total: 105, logged_rows: 100, service_spans: 5, service_spans_if_1h_writes: 8, covered_by_credit: 100 });
+    assert.deepEqual(out.said, { at: new Date((week.start + 2 * H) * 1000).toISOString(), duet_used: 125, estimate_then: 100, gap: 25, ratio: 1.25 });
+    assert.doesNotMatch(r.stdout, /Sample Duet work/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

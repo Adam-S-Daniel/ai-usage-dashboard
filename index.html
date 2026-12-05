@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-slqvbXn35qDGvnQv1sTB593sAPpF4F4o21TWjp9zYL4='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-1hrj24Ysn2uNfOHCs+ew8ZkMyWKLvnrqEpr4XfGgyzA='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="AI Usage">
@@ -156,12 +156,17 @@ function otherLimit(o, now) {
 // the week it was worked out for is over.
 function duetCard(src, now) {
   if (!src || (src.hide_after && now >= Date.parse(src.hide_after)) || (src.week_end && now >= Date.parse(src.week_end))) return "";
+  const at = (iso) => esc(new Date(iso).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }));
   let body = "";
   if (src.weekly_usd > 0) {
-    const left = Math.max(0, src.weekly_usd - src.spent_usd), used = Math.min(100, (src.spent_usd / src.weekly_usd) * 100);
+    // Calibrated by Duet's own reading when the collector has one; otherwise the estimate at list prices.
+    const spent = src.calibrated_usd != null ? src.calibrated_usd : src.spent_usd, scaled = src.ratio != null && src.ratio !== 1;
+    const left = Math.max(0, src.weekly_usd - spent), used = Math.min(100, (spent / src.weekly_usd) * 100);
+    const said = src.official_usd != null && src.official_at ? `<div class="sub">Duet said $${Math.max(0, src.weekly_usd - src.official_usd).toFixed(2)} left, ${at(src.official_at)}</div>` : "";
+    const out = src.runs_out_at && Date.parse(src.runs_out_at) < Date.parse(src.week_end) ? `<div class="sub warn">▲ At this week’s pace it runs out ${at(src.runs_out_at)}, before the reset; Duet work after that counts against the plan.</div>` : "";
     body = `<div class="meter"><div class="row"><span>About $${left.toFixed(0)} of $${src.weekly_usd.toFixed(0)} left</span><span class="big">${used.toFixed(0)}%</span></div>
-      <div class="bar" role="img" aria-label="About ${used.toFixed(0)}% used"><div class="fill" style="width:${used}%"></div></div>
-      <div class="sub">Resets ${esc(new Date(src.week_end).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }))} · estimate from session logs at list prices${src.fetched_at ? `, as of ${esc(new Date(src.fetched_at).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }))}` : ""}${src.complete === false ? ", some logs not read yet" : ""}</div></div>`;
+      <div class="bar" role="img" aria-label="About ${used.toFixed(0)}% used"><div class="fill" style="width:${used}%"></div></div>${said}${out}
+      <div class="sub">Resets ${at(src.week_end)} · estimate from session logs at list prices${scaled ? ", calibrated to Duet’s own figure" : ""}${src.fetched_at ? `, as of ${at(src.fetched_at)}` : ""}${src.complete === false ? ", some logs not read yet" : ""}</div></div>`;
   }
   return `<section class="card"><h2>Claude Duet credit</h2>${srcNote(src)}${body}</section>`;
 }
@@ -634,6 +639,9 @@ function validateUsage(doc) {
     for (const f of ["week_end", "hide_after"]) opt(s[f], when, p + "." + f);
     if (s.weekly_usd != null) { need(s.spent_usd != null, p + ".spent_usd"); need(s.week_end != null, p + ".week_end"); }
     opt(s.complete, (v) => typeof v === "boolean", p + ".complete");
+    for (const f of ["calibrated_usd", "official_usd", "projected_usd"]) opt(s[f], (v) => num(v) && v >= 0, p + "." + f);
+    opt(s.ratio, (v) => num(v) && v > 0, p + ".ratio");
+    for (const f of ["ratio_at", "official_at", "runs_out_at"]) opt(s[f], when, p + "." + f);
   });
   src("loop", (s, p) => {
     if (s.status == null) return;

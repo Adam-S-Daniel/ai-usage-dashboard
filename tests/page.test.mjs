@@ -1072,6 +1072,26 @@ test("the Duet credit card shows what is left, and is gone from its hide date an
   assert.match(await drawn({ spent_usd: "<img>" }), /malformed: sources\.duet\.spent_usd/);
 });
 
+test("the Duet credit card is calibrated by Duet's own figure, says it, and warns when the week runs out early", async () => {
+  const duet = (over) => ({ ok: true, fetched_at: iso(), spent_usd: 296.56, weekly_usd: 500, week_end: iso(3 * 864e5), hide_after: iso(30 * 864e5), complete: true, ...over });
+  const drawn = async (over) => {
+    const d = validDoc();
+    d.sources.duet = duet(over);
+    return (await boot({ hash: "#" + A, gists: { [A]: d } })).app();
+  };
+  const cal = await drawn({ ratio: 1.0889, ratio_at: iso(-36e5), calibrated_usd: 322.91, official_usd: 322.91, official_at: iso(-36e5), projected_usd: 700, runs_out_at: iso(864e5) });
+  assert.match(cal, /About \$177 of \$500 left/);
+  assert.match(cal, /Duet said \$177\.09 left/);
+  assert.match(cal, /calibrated to Duet’s own figure/);
+  assert.match(cal, /class="sub warn">▲ At this week’s pace it runs out/);
+  // A pace that ends after the reset is no warning.
+  assert.doesNotMatch(await drawn({ ratio: 1.0889, calibrated_usd: 322.91, runs_out_at: iso(4 * 864e5) }), /runs out/);
+  // No calibration: the estimate as before.
+  assert.match(await drawn({}), /About \$203 of \$500 left/);
+  assert.match(await drawn({ ratio: 0 }), /malformed: sources\.duet\.ratio/);
+  assert.match(await drawn({ runs_out_at: "soon" }), /malformed: sources\.duet\.runs_out_at/);
+});
+
 test("history older than a month is drawn only when asked for, and none of it is lost", async () => {
   const p = await boot();
   p.ctx.src = { ok: true, usage: [], costs: [{ date: day(200), model: "m", usd: 5 }, { date: day(0), model: "m", usd: 2 }] };
