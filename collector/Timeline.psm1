@@ -588,7 +588,9 @@ function Set-GuidanceMark($Session, [string]$Kind, $At, [hashtable]$Mark) {
     if (-not $had -or $Mark.at -lt [long]$had.at) { $Session.guide[$Kind] = $Mark }
 }
 
-function Add-GuidanceVerdict($Session, [string]$Kind, $At, [string]$Text) {
+function Add-GuidanceVerdict($Session, [string]$Kind, $At, [string]$Text, [switch]$First) {
+    # A session-start hook's own output begins with the verdict: another hook that prints the words further down does not count.
+    if ($First -and $Text.TrimStart() -notmatch '^fleet-guidance: ') { return }
     $m = [regex]::Match($Text, $script:GuidanceVerdict)
     if (-not $m.Success) { return }
     $v = [regex]::Match($m.Value, '\(v([0-9a-f]{8}),').Groups[1].Value
@@ -626,13 +628,13 @@ function Add-GuidanceEntry($Session, $Entry) {
                     try { $texts += Get-Key (Get-Key ($out | ConvertFrom-Json -AsHashtable) 'hookSpecificOutput') 'additionalContext' }
                     catch { Write-Verbose 'a hook output that is not JSON' }
                 }
-                foreach ($text in $texts) { if ($text) { Add-GuidanceVerdict $Session 'hook' $at ([string]$text) } }
+                foreach ($text in $texts) { if ($text) { Add-GuidanceVerdict $Session 'hook' $at ([string]$text) -First } }
             }
         }
         # A cloud history has no attachments: its hook answers and its environment's setup log are what there is.
         'system' {
             if ((Get-Key $Entry 'subtype') -eq 'hook_response' -and (Get-Key $Entry 'hook_event') -eq 'SessionStart') {
-                Add-GuidanceVerdict $Session 'hook' $at ([string](Get-Key $Entry 'stdout'))
+                Add-GuidanceVerdict $Session 'hook' $at ([string](Get-Key $Entry 'stdout')) -First
             }
         }
         # The setup script runs before the session, so its verdict counts only where no session-start hook's is seen.
@@ -642,7 +644,7 @@ function Add-GuidanceEntry($Session, $Entry) {
                 # A reply is text, or, where a thread answers through a tool (Duet's do), that tool's message.
                 $said = @(switch ([string](Get-Key $block 'type')) {
                         'text' { Get-Key $block 'text' }
-                        'tool_use' { if ([string](Get-Key $block 'name') -match '__(reply|send_message)$') { $given = Get-Key $block 'input'; Get-Key $given 'text'; Get-Key $given 'message' } }
+                        'tool_use' { if ([string](Get-Key $block 'name') -match '__reply$') { $given = Get-Key $block 'input'; Get-Key $given 'text'; Get-Key $given 'message' } }
                     })
                 foreach ($text in $said) {
                     $m = [regex]::Match([string]$text, $script:GuidanceEcho)
@@ -664,7 +666,8 @@ function Get-GuidanceFacts($Session, $Versions) {
     $word = [string](Get-Key $hook 'word')
     $kind = [string](Get-Key $load 'kind')
     $echo = [string](Get-Key (Get-Key $g 'echo') 'v')
-    $quoted = if ($echo -match '^[0-9a-f]{8}$') { $echo } else { '' }
+    # A value the model quotes counts only where it is a check value on record: the one it loaded, or a version's.
+    $quoted = if ($echo -match '^[0-9a-f]{8}$' -and ($echo -eq [string](Get-Key $load 'check') -or ($Versions -and @($Versions.Values | Where-Object { $_.check -eq $echo }).Count))) { $echo } else { '' }
     $told = if ($word -in 'installed', 'current') { $word } else { 'loaded' }
     $state = if ($word -eq 'DEGRADED') { 'partial' }
     elseif ($kind -eq 'full') { $told }
@@ -679,84 +682,122 @@ function Get-GuidanceFacts($Session, $Versions) {
     $v = $null; $published = $null
     if ($state -in 'installed', 'current', 'loaded') {
         $check = [string](Get-Key $load 'check'); if (-not $check) { $check = $quoted }
-        # What the session saw says more than what the hook wrote.
+        # The version of what the session saw; where its check value is not on record, the one the hook named.
         if ($check -and $Versions) { $v = @($Versions.Keys | Where-Object { $Versions[$_].check -eq $check }) | Select-Object -First 1 }
-        if (-not $v -and -not $check) { $v = Get-Key $hook 'v' }
-        if (-not $v -and $check -and $word -in 'installed', 'current') { $v = Get-Key $hook 'v' }
+        if (-not $v -and (-not $check -or $word -in 'installed', 'current')) { $v = Get-Key $hook 'v' }
         if ($v -and $Versions) { $published = Get-Key (Get-Key $Versions $v) 'at' }
     }
     @{ state = $state; v = $v; at = $published }
 }
 
-# The bytes of one git object, unchanged (the pipeline would re-encode them).
-function Get-GitBlobBytes([string]$Repo, [string]$Object) {
+# One git command that cannot outlast the run: killed at $Deadline. $Given is written to its input. Returns its output's bytes.
+function Invoke-GuidanceGit {
+    param([string[]]$Arguments, [datetime]$Deadline, [string]$Given)
     $info = [Diagnostics.ProcessStartInfo]::new('git')
-    foreach ($a in '-C', $Repo, 'cat-file', 'blob', $Object) { $info.ArgumentList.Add($a) }
-    $info.RedirectStandardOutput = $true; $info.UseShellExecute = $false; $info.CreateNoWindow = $true
+    # Never prompt, in a terminal or a credential window, and give up on a stalled transfer.
+    foreach ($a in @('-c', 'credential.interactive=false', '-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=20') + $Arguments) { $info.ArgumentList.Add($a) }
+    $info.Environment['GIT_TERMINAL_PROMPT'] = '0'
+    $info.RedirectStandardInput = $true; $info.RedirectStandardOutput = $true; $info.RedirectStandardError = $true
+    $info.UseShellExecute = $false; $info.CreateNoWindow = $true
     $p = [Diagnostics.Process]::Start($info)
-    $into = [IO.MemoryStream]::new()
-    $p.StandardOutput.BaseStream.CopyTo($into)
-    $p.WaitForExit()
-    if ($p.ExitCode -ne 0) { throw "git cat-file failed ($($p.ExitCode))" }
-    , $into.ToArray()
+    try {
+        $into = [IO.MemoryStream]::new()
+        $out = $p.StandardOutput.BaseStream.CopyToAsync($into)
+        $null = $p.StandardError.ReadToEndAsync()
+        if ($Given) { $p.StandardInput.Write($Given) }
+        $p.StandardInput.Close()
+        $left = [int][Math]::Max(0, ($Deadline - [datetime]::UtcNow).TotalMilliseconds)
+        if (-not $p.WaitForExit($left)) {
+            try { $p.Kill($true) } catch { $null = $_ }
+            throw [TimeoutException]::new('git ran out of time')
+        }
+        $null = $out.GetAwaiter().GetResult()
+        if ($p.ExitCode -ne 0) { throw "git failed ($($p.ExitCode))" }
+        , $into.ToArray()
+    }
+    finally { $p.Dispose() }
 }
 
 # The version table: every text the guidance file has had, by the version id the hook gives it (the first 8 hex of its
 # sha256; the check value is the last 8), with LF line ends and with CRLF, since a Windows checkout installs the latter.
 # `at` is when main first held that text (its first-parent commit), null for one only a branch held. Read from a bare
-# clone kept beside the table, which is fetched only when a session names an id the table lacks, at most hourly. A free
-# read of a public repository; no model is asked. A failure leaves the table as it was.
+# clone kept beside the table, which is fetched only when a session names an id the table lacks: at most hourly, and for
+# an id no read has found (an uncommitted edit, say) at most daily. A free read of a public repository; no model is
+# asked. All of its git commands together get $TimeoutSeconds. A failure leaves the table as it was.
 function Update-GuidanceVersions {
-    param([string]$Dir, [string]$Repo = $script:GuidanceRepoUrl, [string[]]$Wanted = @(), [datetimeoffset]$Now)
+    param([string]$Dir, [string]$Repo = $script:GuidanceRepoUrl, [string[]]$Wanted = @(), [datetimeoffset]$Now, [int]$TimeoutSeconds = 25)
     $path = Join-Path $Dir 'guidance-versions.json'
-    $table = @{ tried = $null; versions = @{} }
+    $table = $null
     if (Test-Path -LiteralPath $path) {
         try { $table = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json -AsHashtable }
         catch { Write-Warning 'timeline: the guidance version table is unreadable; read again' }
     }
+    if ($table -isnot [Collections.IDictionary] -or (Get-Key $table 'versions') -isnot [Collections.IDictionary]) { $table = @{ tried = $null; versions = @{}; unfound = @{} } }
     $versions = $table.versions
+    if ((Get-Key $table 'unfound') -isnot [Collections.IDictionary]) { $table['unfound'] = @{} }
+    $unfound = $table.unfound
     $checks = @($versions.Values | ForEach-Object { $_.check })
-    $unknown = @($Wanted | Where-Object { $_ -and -not $versions.Contains($_) -and $checks -notcontains $_ })
+    $at = $Now.ToUnixTimeSeconds()
+    $unknown = @($Wanted | Where-Object { $_ -and -not $versions.Contains($_) -and $checks -notcontains $_ -and (-not $unfound.Contains($_) -or $at - [long]$unfound[$_] -ge 86400) })
     $tried = ConvertTo-Epoch (Get-Key $table 'tried')
-    if (-not $unknown.Count -or ($null -ne $tried -and $Now.ToUnixTimeSeconds() - $tried -lt 3600)) { return $versions }
+    if (-not $unknown.Count -or ($null -ne $tried -and $at - $tried -lt 3600)) { return $versions }
+    # Saved before git starts, so a run that is stopped partway does not try again at once.
     $table['tried'] = $Now.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-    $prompt = $env:GIT_TERMINAL_PROMPT
+    Write-JsonFile $table $path
+    $clone = Join-Path $Dir 'agent-guidance.git'
+    $had = Test-Path -LiteralPath (Join-Path $clone 'HEAD')
     try {
-        $env:GIT_TERMINAL_PROMPT = '0'
-        $quiet = '-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=20'
-        $clone = Join-Path $Dir 'agent-guidance.git'
-        if (Test-Path -LiteralPath (Join-Path $clone 'HEAD')) { $null = git -C $clone @quiet fetch --quiet origin '+refs/heads/*:refs/heads/*' 2>&1 }
-        else { $null = git @quiet clone --quiet --bare -- $Repo $clone 2>&1 }
-        if ($LASTEXITCODE -ne 0) { throw "git failed ($LASTEXITCODE)" }
+        $deadline = [datetime]::UtcNow.AddSeconds($TimeoutSeconds)
+        $text = { param([string[]]$Arguments) [Text.Encoding]::UTF8.GetString((Invoke-GuidanceGit -Arguments $Arguments -Deadline $deadline)) -split "`n" }
+        if ($had) { $null = & $text @('-C', $clone, 'fetch', '--quiet', 'origin', '+refs/heads/*:refs/heads/*') }
+        else {
+            if (Test-Path -LiteralPath $clone) { Remove-Item -LiteralPath $clone -Recurse -Force }
+            $null = & $text @('clone', '--quiet', '--bare', '--', $Repo, $clone)
+        }
         $files = 'agents-md/base.md', '.claude/hooks/fleet-guidance.md'
         $main = @{}
         $when = $null
         # Oldest first, so the first commit to hold a text names it.
-        foreach ($line in @(git -C $clone log --first-parent --diff-merges=first-parent --reverse --raw --no-abbrev --format='C %ct' HEAD -- @files)) {
+        foreach ($line in & $text (@('-C', $clone, 'log', '--first-parent', '--diff-merges=first-parent', '--reverse', '--raw', '--no-abbrev', '--format=C %ct', 'HEAD', '--') + $files)) {
             if ($line -match '^C (\d+)$') { $when = [long]$Matches[1] }
-            elseif ($line -match '^:\S+ \S+ \S+ ([0-9a-f]{40}) ' -and -not $main.Contains($Matches[1])) { $main[$Matches[1]] = $when }
+            elseif ($line -match '^:\S+ \S+ \S+ ([0-9a-f]{40}) ' -and $Matches[1] -notmatch '^0+$' -and -not $main.Contains($Matches[1])) { $main[$Matches[1]] = $when }
         }
-        if ($LASTEXITCODE -ne 0) { throw "git log failed ($LASTEXITCODE)" }
         $blobs = [Collections.Generic.HashSet[string]]::new()
-        foreach ($line in @(git -C $clone log --all --raw --no-abbrev --format=format:C -- @files)) {
+        foreach ($line in & $text (@('-C', $clone, 'log', '--all', '--raw', '--no-abbrev', '--format=format:C', '--') + $files)) {
             if ($line -match '^:\S+ \S+ \S+ ([0-9a-f]{40}) ' -and $Matches[1] -notmatch '^0+$') { $null = $blobs.Add($Matches[1]) }
         }
-        foreach ($blob in $main.Keys) { if ($blob -notmatch '^0+$') { $null = $blobs.Add($blob) } }
+        foreach ($blob in $main.Keys) { $null = $blobs.Add($blob) }
+        # All of them from one process: "<id> blob <size>", the bytes, a newline.
+        $all = Invoke-GuidanceGit -Arguments @('-C', $clone, 'cat-file', '--batch') -Deadline $deadline -Given ((@($blobs) -join "`n") + "`n")
+        $latin = [Text.Encoding]::Latin1
         $found = @{}
-        foreach ($blob in $blobs) {
-            $text = [Text.Encoding]::Latin1.GetString((Get-GitBlobBytes $clone $blob)).Replace("`r`n", "`n")
-            foreach ($form in $text, $text.Replace("`n", "`r`n")) {
-                $hex = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::Latin1.GetBytes($form))).ToLowerInvariant()
+        $pos = 0
+        while ($pos -lt $all.Length) {
+            $end = [Array]::IndexOf($all, [byte]10, $pos)
+            if ($end -lt 0) { break }
+            $head = $latin.GetString($all, $pos, $end - $pos).Split(' ')
+            $pos = $end + 1
+            if ($head.Count -ne 3) { continue }
+            $size = [int]$head[2]
+            $body = $latin.GetString($all, $pos, $size).Replace("`r`n", "`n")
+            $pos += $size + 1
+            foreach ($form in $body, $body.Replace("`n", "`r`n")) {
+                $hex = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($latin.GetBytes($form))).ToLowerInvariant()
                 $id = $hex.Substring(0, 8)
-                $at = Get-Key $main $blob
-                $had = Get-Key $found $id
-                if (-not $had -or ($null -ne $at -and ($null -eq $had.at -or $at -lt $had.at))) { $found[$id] = @{ check = $hex.Substring(56); at = $at } }
+                $first = Get-Key $main $head[0]
+                $was = Get-Key $found $id
+                if (-not $was -or ($null -ne $first -and ($null -eq $was.at -or $first -lt $was.at))) { $found[$id] = @{ check = $hex.Substring(56); at = $first } }
             }
         }
         foreach ($id in $found.Keys) { $versions[$id] = $found[$id] }
+        $checks = @($versions.Values | ForEach-Object { $_.check })
+        foreach ($id in $unknown) { if (-not $versions.Contains($id) -and $checks -notcontains $id) { $unfound[$id] = $at } else { $unfound.Remove($id) } }
     }
-    catch { Write-Warning "timeline: the guidance versions could not be read ($($_.Exception.GetType().Name))" }
-    finally { $env:GIT_TERMINAL_PROMPT = $prompt }
+    catch {
+        Write-Warning "timeline: the guidance versions could not be read ($($_.Exception.GetType().Name))"
+        # A clone that never finished would be in the way of the next one.
+        if (-not $had -and (Test-Path -LiteralPath $clone)) { Remove-Item -LiteralPath $clone -Recurse -Force -ErrorAction SilentlyContinue }
+    }
     Write-JsonFile $table $path
     $versions
 }
@@ -799,14 +840,18 @@ function Update-CloudGuidance {
             $id = $ids[$j]; $r = $got[$j]
             if ($null -eq $r) { continue }
             if ($r.status -in 401, 429) { return }
-            if ($r.status -notin 200, 400, 403, 404) { continue }
+            # A session that keeps failing is given up on, like a history, so it does not stay counted.
+            $failed = { $State.cloud[$id]['guide_tries'] = 1 + [int](Get-Key $State.cloud[$id] 'guide_tries')
+                if ($State.cloud[$id].guide_tries -ge $script:HistoryTries) { $State.cloud[$id]['guided'] = $true; $State['cloud_unguided']-- } }
+            if ($r.status -notin 200, 400, 403, 404) { & $failed; continue }
             if ($r.status -eq 200) { & $apply $id $r $false }
             # Some logs are refused there (Duet's, often) or hold no mark: the history's first page is asked then.
             $g = Get-Key $State.sessions[$id] 'guide'
             if (-not (Get-Key $g 'hook') -and -not (Get-Key $g 'load') -and -not (Get-Key $g 'echo')) {
+                if ($Watch.Elapsed.TotalSeconds -ge $BudgetSeconds) { return }
                 $h = & $Fetch (Get-CloudHistoryPath $id $null)
                 if ($h.status -in 401, 429) { return }
-                if ($h.status -eq 200) { & $apply $id $h $true } elseif ($h.status -notin 400, 403, 404) { continue }
+                if ($h.status -eq 200) { & $apply $id $h $true } elseif ($h.status -notin 400, 403, 404) { & $failed; continue }
             }
             $State.cloud[$id]['guided'] = $true
             $State['cloud_unguided']--
@@ -1259,6 +1304,8 @@ function Update-TimelineCloud {
         # Out of time: what the list says of the sessions still unread is noted all the same, so the page can say so.
         if ($done -ge $MaxSessions -or $watch.Elapsed.TotalSeconds -ge $BudgetSeconds) {
             Update-ServiceGaps -State $State -Listed $listed -Here $here -Now $Now.ToUnixTimeSeconds()
+            # No time left to ask any: this only counts them.
+            Update-CloudGuidance -State $State -Fetch $Fetch -Watch $watch -BudgetSeconds 0
             return $false
         }
         $record = $State.cloud[$session.id]
@@ -1295,8 +1342,10 @@ function Update-TimelineCloud {
         if ($status -in 200, 403, 404) { $State['cloud_pending']-- }
         if ($Checkpoint -and $done % 20 -eq 0) { & $Checkpoint }
     }
-    Update-CloudGuidance -State $State -Fetch $Fetch -FetchMany $FetchMany -Watch $watch -BudgetSeconds $BudgetSeconds
     Update-ServiceGaps -State $State -Listed $listed -Here $here -Now $Now.ToUnixTimeSeconds()
+    # Last, and on its own: a failure here leaves the main read as it was.
+    try { Update-CloudGuidance -State $State -Fetch $Fetch -FetchMany $FetchMany -Watch $watch -BudgetSeconds $BudgetSeconds }
+    catch { Write-Warning "timeline: older cloud sessions' guidance could not be read ($($_.Exception.GetType().Name))" }
     $State['cloud_pending'] -eq 0
 }
 
@@ -1893,6 +1942,7 @@ function ConvertTo-TimelineDocument {
                     project = (Get-ProjectOf $State $s); scheduled = [bool](Get-Key $s 'scheduled'); routine = $routineNames.sessions[$sid]
                     entry = (Format-Entrypoint ([string](Get-Key $s 'entrypoint'))); origin = (Get-Key $s 'origin')
                     repo = $s.repo; branch = (Get-Key $s 'branch'); root = $s.root; remote = [bool]$s.remote; prs = @($s.prs)
+                    link = (Get-SessionLink $sid $s); channel = (Get-ChannelId $s)
                 })
             # Left out where there is nothing to say, like every older document.
             $g = Get-GuidanceFacts $s $GuidanceVersions
@@ -2084,6 +2134,19 @@ function Add-DesktopTitles($State) {
             if ($bridge.Count) { $State.sessions[$sid]['bridge'] = [string]$bridge[-1] }
         }
     }
+}
+
+# Where a piece of work can be opened again, as ids only, published inside the encrypted document alone. A cloud
+# session (the session list's cse_ id) and a local one with a Remote Control bridge share one id space, written here
+# in the session_ form the service's own links use; a transcript's id on this machine is never published. The page
+# decides which of these it links (AGENTS.md, "Links to the work").
+function Get-SessionLink([string]$Id, $Session) {
+    $cloud = if ($Session.root -eq 'cloud') { $Id } else { [string](Get-Key $Session 'bridge') }
+    if ($cloud -match '^(?:cse|session)_(?<id>[A-Za-z0-9_-]{8,80})$') { 'session_' + $Matches.id }
+}
+function Get-ChannelId($Session) {
+    $id = [string](Get-Key $Session 'channel')
+    if ($id -match '^chan_[A-Za-z0-9]{8,80}$') { $id }
 }
 
 # A name that stays the same for one session or subagent in every daily file, without publishing its whole id.
@@ -2335,10 +2398,13 @@ function Invoke-AiUsageTimeline {
     # address, or false to read none. A caller that names its own roots (a test) reads only an address it names.
     $guideRepo = Get-Key $settings 'guidanceRepo'
     if ($null -eq $guideRepo -and -not $own) { $guideRepo = $script:GuidanceRepoUrl }
+    # What has been read is saved first: git may take a while.
+    if ($guideRepo) { Save-TimelineState $state $statePath }
     $guidance = if ($guideRepo) { Update-GuidanceVersions -Dir $ConfigDir -Repo ([string]$guideRepo) -Wanted (Get-GuidanceWanted $state) -Now $Now } else { @{} }
     # Weeks are sealed while the working state still holds them, and only then may rows leave it. Not while a rebuild
     # is partway: the old rows it shows are not the ones kept.
-    if (-not (Get-Key $state 'rows_prev')) {
+    # Nor while sessions are still to be asked about the guidance, since a sealed week is never made again.
+    if (-not (Get-Key $state 'rows_prev') -and -not [int](Get-Key $state 'cloud_unguided')) {
         Save-TimelineBlocks -State $state -ArchiveDir $archiveDir -Weights $weights -Clone $clone -Now $Now -Days $days -ContextWindows (Get-ContextWindows $settings) -RoutineAliases (Get-RoutineAliases $settings) -DuetCredit $credit -GuidanceVersions $guidance
         Remove-OldTimelineData $state $Now -ArchiveDir $archiveDir
     }

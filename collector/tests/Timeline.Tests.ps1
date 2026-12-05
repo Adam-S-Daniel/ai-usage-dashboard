@@ -425,6 +425,36 @@ Describe 'Cloud project names' {
     }
 }
 
+Describe 'Links to the work' {
+    It 'publishes the cloud id of a cloud or bridged session and its channel id, and never a local transcript id' {
+        $dir = New-Dir
+        $bridged = Join-Path $dir 'local-bridged.jsonl'; $plain = Join-Path $dir 'local-plain.jsonl'; $cloud = Join-Path $dir 'cse_01CloudSessionAbcdefgh.jsonl'
+        $project = ConvertTo-Line @{ type = 'user'; sessionId = 'local-bridged'; message = @{ content = "context`nProject: `"Sample project`" (id: ``chan_01SampleChannelAbcd``)`nSECRET" } }
+        $bridge = ConvertTo-Line @{ type = 'bridge-session'; sessionId = 'local-bridged'; bridgeSessionId = 'session_01BridgedSessionAbcd' }
+        Write-Lines $bridged $project, $bridge, (New-Call -Session 'local-bridged' -Request 'a')
+        Write-Lines $plain (New-Call -Session 'local-plain' -Request 'b')
+        Write-Lines $cloud (New-Call -Session 'cse_01CloudSessionAbcdefgh' -Request 'c')
+        $st = New-TimelineState
+        foreach ($f in $bridged, $plain, $cloud) { Update-FromTranscript -State $st -Path $f -Root 'wsl' }
+        $st.sessions['cse_01CloudSessionAbcdefgh'].root = 'cloud'
+        $doc = ConvertTo-TimelineDocument -State $st -Weights (Get-TimelineWeights) -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now $script:Now
+        $by = @{}; foreach ($s in $doc.sessions) { $by[$s.key] = $s }
+        $by[(Get-TestHash 'local-bridged')].link | Should -Be 'session_01BridgedSessionAbcd'
+        $by[(Get-TestHash 'local-bridged')].channel | Should -Be 'chan_01SampleChannelAbcd'
+        $by[(Get-TestHash 'cse_01CloudSessionAbcdefgh')].link | Should -Be 'session_01CloudSessionAbcdefgh'
+        $by[(Get-TestHash 'local-plain')].link | Should -Be $null
+        $by[(Get-TestHash 'local-plain')].channel | Should -Be $null
+        $json = $doc | ConvertTo-Json -Depth 10
+        $json.Contains('local-plain') | Should -Be $false
+        $json.Contains('SECRET') | Should -Be $false
+    }
+    It 'publishes no link from an id of another shape' {
+        & (Get-Module Timeline) { Get-SessionLink 'cse_x' @{ root = 'cloud' } } | Should -Be $null
+        & (Get-Module Timeline) { Get-SessionLink 'local' @{ root = 'wsl'; bridge = 'https://example.com/session_01Abcdefghij' } } | Should -Be $null
+        & (Get-Module Timeline) { Get-ChannelId @{ channel = 'chan_01Abc"defgh' } } | Should -Be $null
+    }
+}
+
 Describe 'Prompt marks' {
     It 'gives each call the client of the latest person prompt and the trigger of the latest turn' {
         $dir = New-Dir; $file = Join-Path $dir 'session-aaaa.jsonl'
@@ -1707,6 +1737,9 @@ Describe 'Fleet guidance' {
         Get-FactsOf (& $reply 'fleet-guidance check: 0000beef') | Should -Be 'loaded|aaaa1111|1790000000'
         Get-FactsOf (& $reply 'fleet-guidance check: none') | Should -Be 'missing||'
         Get-FactsOf (& $reply 'The line reads fleet-guidance check: 0000beef') | Should -Be '||'
+        # A value on no record proves nothing, and neither does another hook that prints the words further down.
+        Get-FactsOf (New-Loaded $null 'guidance-marker: fleet-stub'), (& $reply 'fleet-guidance check: 12345678') | Should -Be 'stub||'
+        Get-FactsOf (New-Hook "sample hook`nfleet-guidance: current (vaaaa1111, 100 bytes)") | Should -Be '||'
         $tool = ConvertTo-Line @{ type = 'assistant'; sessionId = 'session-aaaa'; timestamp = '2026-10-04T10:00:30Z'; message = @{ content = @(@{ type = 'tool_use'; name = 'mcp__sample__reply'; input = @{ text = 'fleet-guidance check: none. SECRET' } }) } }
         Get-FactsOf $tool | Should -Be 'missing||'
         $said = ConvertTo-Line @{ type = 'user'; sessionId = 'session-aaaa'; timestamp = '2026-10-04T10:00:00Z'; message = @{ content = 'fleet-guidance: current (vaaaa1111, 100 bytes)' } }
@@ -1749,6 +1782,12 @@ Describe 'Fleet guidance' {
         Update-CloudGuidance -State $st -Fetch $fetch -Watch ([Diagnostics.Stopwatch]::StartNew()) -BudgetSeconds 0
         $st.cloud_unguided | Should -Be 1
     }
+    It 'gives up on a version read that fails, leaving no half clone and waiting an hour' {
+        $dir = New-Dir
+        (Update-GuidanceVersions -Dir $dir -Repo (Join-Path $dir 'no-such-repo') -Wanted @('ffffffff') -Now $script:Now -WarningAction SilentlyContinue).Count | Should -Be 0
+        Test-Path (Join-Path $dir 'agent-guidance.git') | Should -Be $false
+        [bool](Get-Content -Raw (Join-Path $dir 'guidance-versions.json') | ConvertFrom-Json).tried | Should -Be $true
+    }
     It 'dates each version by when main first held it, for either line ending' {
         $repo = New-Dir; $dir = New-Dir
         $git = { git -C $repo -c user.name=sample -c user.email=sample@example.com -c core.autocrlf=false @args 2>&1 | Out-Null }
@@ -1768,5 +1807,10 @@ Describe 'Fleet guidance' {
         $v[$lf[0]].at | Should -Be ([datetimeoffset]'2026-10-01T00:00:00Z').ToUnixTimeSeconds()
         # Asked again with nothing unknown, or within the hour, it reads nothing more.
         (Update-GuidanceVersions -Dir $dir -Repo 'no-such-repo' -Wanted @($lf[0], 'ffffffff') -Now $script:Now).Contains($lf[0]) | Should -Be $true
+        # An id no read finds is noted, and asked about again only a day later.
+        $null = Update-GuidanceVersions -Dir $dir -Repo $repo -Wanted @('ffffffff') -Now $script:Now.AddHours(2)
+        $null = Update-GuidanceVersions -Dir $dir -Repo $repo -Wanted @('ffffffff') -Now $script:Now.AddHours(4)
+        $t = Get-Content -Raw (Join-Path $dir 'guidance-versions.json') | ConvertFrom-Json -AsHashtable
+        $t.unfound.ffffffff | Should -Be $script:Now.AddHours(2).ToUnixTimeSeconds()
     }
 }
