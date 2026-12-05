@@ -1170,7 +1170,7 @@ test("the order row adds a level with +, removes one with ✕, and says the new 
   assert.match(orderRow(p), /<span class="lvl"><button class="grip" data-grip="where"/);
   assert.equal((orderRow(p).match(/class="then"/g) || []).length, 1);
   const offered = () => [...orderRow(p).match(/<select data-add[\s\S]*?<\/select>/)[0].matchAll(/<option value="([^"]+)"/g)].map((m) => m[1]);
-  assert.equal(offered().length, 15);
+  assert.equal(offered().length, 18);
   assert.ok(!offered().includes("parent") && !offered().includes("where"));
   pick(p, { add: "" }, "project");
   assert.deepEqual(order(p), ["parent", "where", "project"]);
@@ -1194,7 +1194,7 @@ test("the order row adds a level with +, removes one with ✕, and says the new 
   // With every category in the order there is nothing left to add.
   p.run("setOrder(DIMS.map(([k]) => k)); render()");
   assert.doesNotMatch(orderRow(p), /data-add|class="add"/);
-  assert.equal((orderRow(p).match(/data-grip=/g) || []).length, 17);
+  assert.equal((orderRow(p).match(/data-grip=/g) || []).length, 20);
 });
 
 test("with a chip's grip focused, Left and Right move it along the order and the focus stays on it", async () => {
@@ -2271,6 +2271,25 @@ test("the kit exporter writes clean stretches of everyday use as segments the me
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the week can be sliced by whether the guidance loaded, its version and when it was published", async () => {
+  const base = doc().sessions[0];
+  const d = doc({ sessions: [{ ...base, guide: "current", guide_v: "bbbb2222", guide_at: T - 3 * 86400 }, { ...base, id: "def", guide: "installed", guide_v: "aaaa1111", guide_at: T - 9 * 86400 },
+    { ...base, id: "ghi", guide: "missing" }, { ...base, id: "jkl" }],
+    rows: [0, 1, 2, 3].map((i) => { const r = row(T - 2 * H + 300 * (i + 1), 1); r[1] = i; return r; }) });
+  const p = await boot({ file: seal(d) });
+  const of = (dim) => plain(p.run(`state.all.filter((e) => !e.inferred).map((e) => keyOf(e, ${JSON.stringify(dim)}))`));
+  assert.deepEqual(of("guide"), ["Current", "Installed at start", "Missing", "Not recorded"]);
+  assert.deepEqual(of("gver"), ["bbbb2222", "aaaa1111", "No version loaded", "Not recorded"]);
+  assert.deepEqual(of("gpub"), ["pub:" + (T - 3 * 86400), "pub:" + (T - 9 * 86400), "No version loaded", "Not recorded"]);
+  const labels = (dim) => plain(p.run(`groups(${JSON.stringify(dim)}, state.all).filter((g) => !g.hatch).map((g) => g.label)`));
+  assert.deepEqual(labels("guide"), ["Current", "Installed at start", "Missing", "Not recorded"]);
+  assert.deepEqual(labels("gver"), ["aaaa1111", "bbbb2222", "No version loaded", "Not recorded"]);
+  assert.match(labels("gpub")[0], /^Sep 25, 2026, 8:00\sAM$/);
+  click(p, { dim: "gver" });
+  assert.match(p.app(), /aaaa1111/);
+  assert.throws(() => p.run("validate(input)", { ...d, sessions: [{ ...base, guide_at: "x" }] }), /malformed/);
 });
 
 // ---------- Links to the work ----------
