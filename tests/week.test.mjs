@@ -2272,3 +2272,18 @@ test("the kit exporter writes clean stretches of everyday use as segments the me
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("the re-fit script checks what it needs before it builds or reads anything", () => {
+  const script = fileURLToPath(new URL("../tools/refit-weights.sh", import.meta.url));
+  assert.equal(spawnSync("bash", ["-n", script]).status, 0);
+  const run = (argv, env = {}) => spawnSync("bash", [script, ...argv], { encoding: "utf8", env: { PATH: process.env.PATH, ...env } });
+  let r = run([]);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /--gist-id <id> or --gist <file>/);
+  r = run(["--gist", "x.json"]);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /AI_USAGE_KEY/);
+  r = run(["--gist", "x.json", "--estimator", "/nonexistent"], { AI_USAGE_KEY: "k" });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /no claude-plan-usage-estimator clone/);
+});
