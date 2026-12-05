@@ -1,6 +1,8 @@
 BeforeAll {
     Import-Module "$PSScriptRoot/../Timeline.psm1" -Force
     $script:Now = [datetimeoffset]'2026-10-04T12:00:00Z'
+    # The module's own short hash, which it does not export.
+    function Get-TestHash([string]$Text) { & (Get-Module Timeline) { param($t) Get-ShortHash $t } $Text }
 
     function New-Dir {
         $d = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
@@ -356,7 +358,7 @@ Describe 'Get-CloudActivity' {
         Write-Lines (Join-Path $dir 'events/2026-10/cloud-guidance.jsonl') '{"ts":"2026-10-03T10:00:00Z","session":"session_01abc","surface":"remote_projects"}', '{"ts":"2026-10-03T10:30:00Z","session":"cse_01abc","surface":"remote_projects"}'
         $c = Get-CloudActivity -Clone $dir -Since ([datetimeoffset]'2026-09-30T00:00:00Z')
         $c.sessions.Count | Should -Be 1
-        $c.sessions[0].id | Should -Be (Get-ShortHash 'cse_01abc')
+        $c.sessions[0].id | Should -Be (Get-TestHash 'cse_01abc')
         $c.sessions[0].times.Count | Should -Be 2
     }
 }
@@ -1068,15 +1070,15 @@ Describe 'Use the service counted beyond a log' {
         # over stops changing.
         $times = [Collections.Generic.SortedSet[long]]::new()
         foreach ($t in ($script:Start - 86400), $script:Start, ($script:End + 3600)) { $null = $times.Add($t) }
-        $cloud = @{ sessions = @(@{ id = Get-ShortHash 'cse_g1'; times = $times; skills = [Collections.Generic.SortedSet[string]]::new(); surface = 'remote_projects' },
-                @{ id = Get-ShortHash 'cse_other'; times = $times; skills = [Collections.Generic.SortedSet[string]]::new(); surface = 'remote_projects' }); routines = @() }
+        $cloud = @{ sessions = @(@{ id = Get-TestHash 'cse_g1'; times = $times; skills = [Collections.Generic.SortedSet[string]]::new(); surface = 'remote_projects' },
+                @{ id = Get-TestHash 'cse_other'; times = $times; skills = [Collections.Generic.SortedSet[string]]::new(); surface = 'remote_projects' }); routines = @() }
         $doc = ConvertTo-TimelineDocument -State $st -Weights (Get-TimelineWeights) -Cloud $cloud -Roots @() -Complete $true -Now $script:Now
-        $mine = $doc.cloud | Where-Object { $_[3] -eq (Get-ShortHash 'cse_g1') }
+        $mine = $doc.cloud | Where-Object { $_[3] -eq (Get-TestHash 'cse_g1') }
         $mine[5] | Should -Be ($script:End + 1800)
-        ($doc.cloud | Where-Object { $_[3] -eq (Get-ShortHash 'cse_other') })[5] | Should -Be $null
+        ($doc.cloud | Where-Object { $_[3] -eq (Get-TestHash 'cse_other') })[5] | Should -Be $null
         $parts = Split-TimelineDocument $doc
-        ($parts['timeline-2026-10-03.json'].cloud | Where-Object { $_[3] -eq (Get-ShortHash 'cse_g1') })[5] | Should -Be ($script:Start - 86400)
-        ($parts['timeline-2026-10-04.json'].cloud | Where-Object { $_[3] -eq (Get-ShortHash 'cse_g1') })[5] | Should -Be ($script:End + 1800)
+        ($parts['timeline-2026-10-03.json'].cloud | Where-Object { $_[3] -eq (Get-TestHash 'cse_g1') })[5] | Should -Be ($script:Start - 86400)
+        ($parts['timeline-2026-10-04.json'].cloud | Where-Object { $_[3] -eq (Get-TestHash 'cse_g1') })[5] | Should -Be ($script:End + 1800)
     }
     It 'keeps a session only a segment names when old rows leave, and drops it with its segments by age' {
         $st = New-TimelineState
