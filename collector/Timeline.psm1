@@ -752,6 +752,9 @@ function Update-ServiceGaps {
     # While rows are being rebuilt they do not add up to anything yet.
     if (Get-Key $State 'rows_prev') { return }
     if (-not $State.Contains('gaps')) { $State['gaps'] = @{} }
+    # The latest time each session's log was seen to hold all the service counted for it: by then, all of its use is in
+    # the log. Kept as the latest such time, so a later difference (kept in gaps, from the last look on) does not undo it.
+    if (-not $State.Contains('checked')) { $State['checked'] = @{} }
     $logged = @{}
     $advised = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($key in $State.rows.Keys) {
@@ -771,7 +774,7 @@ function Update-ServiceGaps {
         $service = Get-ServiceUsage $item
         $created = ConvertTo-Epoch (Get-Key $item 'created_at')
         if ($null -eq $service -or $null -eq $created) { continue }
-        if ($created -lt $oldest -or $advised.Contains($id) -or (Get-Key $State.cloud[$id] 'shared')) { $State.gaps.Remove($id); continue }
+        if ($created -lt $oldest -or $advised.Contains($id) -or (Get-Key $State.cloud[$id] 'shared')) { $State.gaps.Remove($id); $State.checked.Remove($id); continue }
         $g = $State.gaps[$id]
         if (-not $g) { $g = @{ at = $created; base = @(0, 0, 0, 0); segs = @() }; $State.gaps[$id] = $g }
         $l = $logged[$id] ?? [long[]]::new(4)
@@ -799,6 +802,7 @@ function Update-ServiceGaps {
         foreach ($seg in $segs) { if ([long]$seg[2] + [long]$seg[3] + [long]$seg[4] + [long]$seg[5] -gt 0) { $kept.Add($seg) } }
         $g.segs = $kept.ToArray()
         $g.at = $to
+        if (-not $kept.Count -and -not ($g.base | Where-Object { [long]$_ -gt 0 })) { $State.checked[$id] = [Math]::Max([long]($State.checked[$id] ?? 0), $to) }
         $external = Get-Key $item 'external_metadata'
         $g['model'] = ([string]((Get-Key $external 'last_served_model') ?? (Get-Key (Get-Key $item 'config') 'model'))) -replace '[^A-Za-z0-9._\[\]-]', ''
         # A session whose log gave nothing still needs a record to be named by.
@@ -1002,6 +1006,7 @@ function Remove-OldTimelineData($State, [datetimeoffset]$Now) {
     if ($State.Contains('cloud')) { foreach ($id in @($State.cloud.Keys)) { if ([long]$State.cloud[$id].at -lt $cut) { $State.cloud.Remove($id) } } }
     # Whole sessions only: a session's segments are what its difference was added up from (see Update-ServiceGaps).
     if (Get-Key $State 'gaps') { foreach ($id in @($State.gaps.Keys)) { if ([long]$State.gaps[$id].at -lt $cut) { $State.gaps.Remove($id) } } }
+    if (Get-Key $State 'checked') { foreach ($id in @($State.checked.Keys)) { if ([long]$State.checked[$id] -lt $cut) { $State.checked.Remove($id) } } }
 }
 
 # ---------- meter ----------
@@ -1074,6 +1079,9 @@ function Get-CloudActivity {
                 foreach ($e in Read-JsonLines $file.FullName) {
                     $id = [string](Get-Key $e 'session'); $t = ConvertTo-Epoch (Get-Key $e 'ts')
                     if (-not $id -or $null -eq $t -or $t -lt $from) { continue }
+                    # The session list names a cloud session cse_..., where an event may carry the same id as session_...:
+                    # one form, so that a trace is known by the same key as the session's record.
+                    if ($id.StartsWith('session_')) { $id = 'cse_' + $id.Substring(8) }
                     # Only the moments a session left a trace: a session can sit idle for days between them.
                     if (-not $sessions.Contains($id)) {
                         $sessions[$id] = @{ id = Get-ShortHash $id; times = [Collections.Generic.SortedSet[long]]::new(); skills = [Collections.Generic.SortedSet[string]]::new(); surface = 'cloud' }
@@ -1256,6 +1264,8 @@ function ConvertTo-TimelineDocument {
     $duet = [Collections.Generic.List[object]]::new()
     $isDuet = { param([int]$i) $DuetCredit -and $sessions[$i].surface -eq 'duet' }
     $routineNames = Get-RoutineNames $State $Cloud $RoutineAliases
+    $checkedAt = @{}
+    if (Get-Key $State 'checked') { foreach ($id in $State.checked.Keys) { $checkedAt[(Get-ShortHash $id)] = [long]$State.checked[$id] } }
     # A session's place in the document's table, added the first time something names it.
     $place = {
         param([string]$sid)
@@ -1363,8 +1373,9 @@ function ConvertTo-TimelineDocument {
         meter = @($meter); sessions = @($sessions); agents = @($agents); models = @($models); efforts = @($efforts); rows = @($rows)
         context_windows = $ContextWindows
         gaps = @($gaps)
+        # Fifth: the latest time the session's log was seen to hold all the service counted for it, or null.
         cloud = @($Cloud.sessions | Where-Object { $_.times.Max -ge $from } |
-                ForEach-Object { , @($_.surface, @($_.times | Where-Object { $_ -ge $from }), @($_.skills | Select-Object -First 5), $_.id) })
+                ForEach-Object { , @($_.surface, @($_.times | Where-Object { $_ -ge $from }), @($_.skills | Select-Object -First 5), $_.id, $checkedAt[$_.id]) })
         routines = @($Cloud.routines | Where-Object { $_.end -ge $from -and -not ($_.id -and $sessionIndex.Contains($_.id)) } | ForEach-Object { , @($_.start, $_.end, ($routineNames.triggers[[string](Get-Key $_ 'trigger')] ?? $(if ($RoutineAliases -and $RoutineAliases.ContainsKey([string]$_.name)) { $RoutineAliases[[string]$_.name] } else { $_.name })), $_.model, $_.usd) })
     }
     if ($DuetCredit) { $doc['duet_credit'] = $DuetCredit }
@@ -1492,7 +1503,9 @@ function Split-TimelineDocument($Doc) {
     foreach ($c in $Doc.cloud) {
         foreach ($group in @($c[1] | Group-Object { & $dayOf $_ })) {
             $times = @($group.Group)
-            (& $part $times[0]).cloud.Add(@($c[0], $times, @($c[2]), $(if ($c.Count -gt 3) { $c[3] })))
+            # Held to the day's own last trace, so a day that is over stops changing while the session goes on.
+            $matched = if ($c.Count -gt 4 -and $null -ne $c[4] -and [long]$c[4] -ge [long]$times[0]) { [Math]::Min([long]$c[4], [long]$times[-1]) }
+            (& $part $times[0]).cloud.Add(@($c[0], $times, @($c[2]), $(if ($c.Count -gt 3) { $c[3] }), $matched))
         }
     }
     foreach ($x in $Doc.routines) { (& $part $x[0]).routines.Add($x) }

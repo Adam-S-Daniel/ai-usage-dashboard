@@ -351,6 +351,14 @@ Describe 'Get-CloudActivity' {
         $c.routines.Count | Should -Be 1
         $c.routines[0].usd | Should -Be 1.5
     }
+    It 'knows a session by one id whichever form an event names it by' {
+        $dir = New-Dir
+        Write-Lines (Join-Path $dir 'events/2026-10/cloud-guidance.jsonl') '{"ts":"2026-10-03T10:00:00Z","session":"session_01abc","surface":"remote_projects"}', '{"ts":"2026-10-03T10:30:00Z","session":"cse_01abc","surface":"remote_projects"}'
+        $c = Get-CloudActivity -Clone $dir -Since ([datetimeoffset]'2026-09-30T00:00:00Z')
+        $c.sessions.Count | Should -Be 1
+        $c.sessions[0].id | Should -Be (Get-ShortHash 'cse_01abc')
+        $c.sessions[0].times.Count | Should -Be 2
+    }
 }
 
 Describe 'Project and schedule' {
@@ -1030,6 +1038,46 @@ Describe 'Use the service counted beyond a log' {
         # A document made before gaps were collected still splits.
         $doc.Remove('gaps')
         (@((Split-TimelineDocument $doc).Keys) -join ',') | Should -Be 'timeline-2026-10-04.json'
+    }
+    It 'remembers when a session''s log last held all the service counted, and publishes it on that session''s traces' {
+        $st = New-TimelineState
+        Add-Logged $st 'cse_g1' 100, 200, 3000, 40
+        Update-Gaps $st (New-Listed)
+        $st.checked['cse_g1'] | Should -Be $script:End
+        # A difference after that is kept from then on, and leaves the time where it was; the log catching up moves it on.
+        $later = New-Listed -At '2026-10-04T11:30:00Z' -Usage @(100, 200, 3500, 40)
+        Update-Gaps $st $later
+        $st.checked['cse_g1'] | Should -Be $script:End
+        Add-Logged $st 'cse_g1' 100, 200, 3500, 40
+        Update-Gaps $st $later
+        $st.checked['cse_g1'] | Should -Be ($script:End + 1800)
+        # It survives the state file.
+        $path = Join-Path (New-Dir) 'state.json'
+        Save-TimelineState $st $path
+        $st = Read-TimelineState $path
+        [long]$st.checked['cse_g1'] | Should -Be ($script:End + 1800)
+        # A session whose log is short of the count, or whose numbers cannot be trusted, has none.
+        $short = New-TimelineState
+        Add-Logged $short 'cse_g1' 60, 200, 1000, 40
+        Update-Gaps $short (New-Listed)
+        $short.checked.Contains('cse_g1') | Should -Be $false
+        $here = New-TimelineState
+        Add-Logged $here 'cse_g1' 100, 200, 3000, 40
+        Update-Gaps $here (New-Listed) -Here 'cse_g1'
+        $here.checked.Contains('cse_g1') | Should -Be $false
+        # On the traces: the whole document has the time; each day has it only up to its own last trace, so a day that is
+        # over stops changing.
+        $times = [Collections.Generic.SortedSet[long]]::new()
+        foreach ($t in ($script:Start - 86400), $script:Start, ($script:End + 3600)) { $null = $times.Add($t) }
+        $cloud = @{ sessions = @(@{ id = Get-ShortHash 'cse_g1'; times = $times; skills = [Collections.Generic.SortedSet[string]]::new(); surface = 'remote_projects' },
+                @{ id = Get-ShortHash 'cse_other'; times = $times; skills = [Collections.Generic.SortedSet[string]]::new(); surface = 'remote_projects' }); routines = @() }
+        $doc = ConvertTo-TimelineDocument -State $st -Weights (Get-TimelineWeights) -Cloud $cloud -Roots @() -Complete $true -Now $script:Now
+        $mine = $doc.cloud | Where-Object { $_[3] -eq (Get-ShortHash 'cse_g1') }
+        $mine[4] | Should -Be ($script:End + 1800)
+        ($doc.cloud | Where-Object { $_[3] -eq (Get-ShortHash 'cse_other') })[4] | Should -Be $null
+        $parts = Split-TimelineDocument $doc
+        ($parts['timeline-2026-10-03.json'].cloud | Where-Object { $_[3] -eq (Get-ShortHash 'cse_g1') })[4] | Should -Be ($script:Start - 86400)
+        ($parts['timeline-2026-10-04.json'].cloud | Where-Object { $_[3] -eq (Get-ShortHash 'cse_g1') })[4] | Should -Be ($script:End + 1800)
     }
     It 'keeps a session only a segment names when old rows leave, and drops it with its segments by age' {
         $st = New-TimelineState

@@ -1,4 +1,5 @@
-// What "Cloud, inferred" and "Not logged" are made of, for one week, from the decrypted timeline.
+// What the inferred groups ("Cloud, one of several sessions", "Cloud, inferred", "Chats or other apps, inferred") are made of,
+// for one week, from the decrypted timeline.
 // Read-only and offline: it runs week.html's own functions on a document already on disk, calls no model and
 // spends no allowance. It prints counts and points only, never a session title, name, project or repository,
 // so its output can be pasted into an issue.
@@ -54,18 +55,18 @@ const HOUR = 3600, BUCKET = 300, NEAR = 900;
 
 // ---------- 1. the week as the page splits it ----------
 const extra = split.extra.filter((e) => inWeek(e.t)), traced = split.traced.filter((e) => inWeek(e.t)), covered = split.covered.filter((e) => inWeek(e.t));
-const guess = extra.filter((e) => e.surface === "guess"), none = extra.filter((e) => e.surface !== "guess");
+const guess = extra.filter((e) => e.surface === "guess"), several = extra.filter((e) => e.surface === "several"), none = extra.filter((e) => e.surface === "unlogged");
 const rise = sum(covered) + sum(extra) + sum(traced);
 const out = {
   week: { start: new Date(week.start * 1000).toISOString(), end: new Date(week.end * 1000).toISOString(), meter_now: m.used, complete: doc.complete, pending_cloud: doc.pending_cloud, pending_files: doc.pending_files },
-  split: { meter_rise: r2(rise), covered_by_logs: r2(sum(covered)), traced: r2(sum(traced)), cloud_inferred: r2(sum(guess)), not_logged: r2(sum(none)), logged_estimate: r2(m.estimated), scale: r2(m.scale) },
+  split: { meter_rise: r2(rise), covered_by_logs: r2(sum(covered)), traced: r2(sum(traced)), one_of_several_sessions: r2(sum(several)), cloud_inferred: r2(sum(guess)), chats_or_other_apps: r2(sum(none)), logged_estimate: r2(m.estimated), scale: r2(m.scale) },
 };
 
 // ---------- 2. what lies near each inferred bucket ----------
 // The same windows the page uses: a gap span within NEAR of the bucket, a cloud trace within NEAR.
 const gaps = (doc.gaps || []).filter((g) => !doc.duet_credit || g[8] == null);
 const nearGaps = (t) => new Set(gaps.filter((g) => g[0] - NEAR < t + BUCKET && g[1] + NEAR >= t).map((g) => g[2]));
-const traces = doc.cloud.map(([surface, times, , id]) => ({ surface, times: new Set(times), id }));
+const traces = doc.cloud.map(([surface, times, , id, matched]) => ({ surface, times: new Set(times), id, matched }));
 const nearTraces = (t) => traces.filter((c) => { for (let a = t - NEAR; a <= t + NEAR; a += BUCKET) if (c.times.has(a)) return true; return false; });
 const keys = new Set(doc.sessions.map((s) => s.key).filter(Boolean));
 const classes = {};
@@ -79,7 +80,9 @@ for (const e of extra) {
 }
 for (const v of Object.values(classes)) v.points = r2(v.points);
 const linked = traces.filter((c) => c.id && keys.has(c.id)).length;
-out.near = { classes, cloud_traces: traces.length, traces_linked_to_a_logged_session: linked };
+// A session whose log was seen to hold all the service counted for it carries that time on its traces (newer collectors).
+const matched = traces.filter((c) => c.matched != null).length;
+out.near = { classes, cloud_traces: traces.length, traces_linked_to_a_logged_session: linked, traces_with_a_matched_time: matched };
 
 // ---------- 3. uncounted tokens the service reported ----------
 const weekGaps = gaps.filter((g) => inWeek(g[0]));
