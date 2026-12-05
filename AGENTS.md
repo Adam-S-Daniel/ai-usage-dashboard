@@ -100,6 +100,8 @@ A rise of the meter beyond the logs is put down to a session only by the rule in
 
 `collector/timeline-weights.json` is claude-plan-usage-estimator's dated table (2026-11-20), and only each weight's single value is used. Measured 2026-12-05 on the owner's data: the logs at those weights came to 74.3 points against a 72-point rise in the week of Nov 30, and 107.4 against 98 the week before; the median three-hour ratio of rise to estimate was 0.81 and 0.84. The weights run high by about the same share for every model, and `weekModel()` already scales logged figures down to the meter, so no group moves. List-price ratios would be far worse (Opus 61.7 points against 39.1 that week), so never price plan use from list prices. Decisions: the page does not show the table's low and high ranges, since scaling to the meter hides them; the weights are checked with the estimator's kit from everyday use (`tools/export-kit-run.mjs`, at no cost), and a paid measuring run (blocks.py, about $96 of API use and 8 points of the week) is proposed only when that fit puts a model's table value outside its range, and only on the owner's yes.
 
+To re-fit, run `tools/refit-weights.sh` (see the README's tools paragraph); it sets up the estimator's Python itself, so the fit is one command on any machine with the two clones.
+
 That week's inferred rise, for scale: 7.9 points "Cloud, inferred", 7.5 of it beside cloud sessions with no log on the laptop and 6.8 between midnight and 10 AM Eastern; 30 cloud sessions had 13.6 points of tokens the service counted beyond their logs, of which `trace()` placed 2.4 before traces linked to sessions.
 
 ### Filling in a missing project
