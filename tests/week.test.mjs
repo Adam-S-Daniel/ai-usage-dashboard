@@ -2050,3 +2050,46 @@ test("the breakdown tool opens a gist with the page's own open() and reads its t
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("the kit exporter writes clean stretches of everyday use as segments the measuring kit can fit", () => {
+  const dir = fs.mkdtempSync(fileURLToPath(new URL("../.tmp-kit-", import.meta.url)));
+  try {
+    const weights = JSON.parse(fs.readFileSync(new URL("../collector/timeline-weights.json", import.meta.url), "utf8"));
+    const w = weights.models["claude-opus-5-5"];
+    const start = RESET - 3 * 86400, B = 300, M = 60;
+    const rows = [], meter = [];
+    let used = 20;
+    for (let k = 0; k < 48; k++) {
+      const t = start + k * B, tokens = [1000, 20000, 0, 400000, 3000];
+      const points = (tokens[0] * w.input.point + tokens[1] * w.cache_write_5m.point + tokens[3] * w.cache_read.point + tokens[4] * w.output.point) / 1e6;
+      rows.push([t, 0, -1, 0, 0, 2, ...tokens, points, 0.1, []]);
+      used += points;
+      if (k % 3 === 2) meter.push([t + B, Math.floor(used * 100) / 100, null, RESET]);
+    }
+    // A cloud session's trace two hours in: the readings around it hold use no log here explains.
+    const cloud = [["thread", [start + 2 * H], [], null, null]];
+    const plainDoc = dir + "/doc.json", out = dir + "/run";
+    fs.writeFileSync(plainDoc, JSON.stringify(doc({ meter, rows, cloud })));
+    const tool = fileURLToPath(new URL("../tools/export-kit-run.mjs", import.meta.url));
+    const r = spawnSync(process.execPath, [tool, "--doc", plainDoc, "--out", out], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const summary = JSON.parse(r.stdout);
+    assert.equal(summary.segments, 2);
+    const read = (f) => fs.readFileSync(`${out}/${f}`, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    const calls = read("calls.jsonl"), readings = read("readings.jsonl");
+    const near = (iso) => Math.abs(Date.parse(iso) / 1000 - (start + 2 * H)) < 900;
+    assert.ok(readings.every((x) => !near(x.at) && x.reader === "usage_endpoint" && x.meter === "all_models"));
+    assert.deepEqual([...new Set(readings.map((x) => x.segment))], ["s1", "s2"]);
+    assert.ok(calls.every((c) => c.model === "claude-opus-5-5" && Date.parse(c.ended) - Date.parse(c.started) === B * 1000 && ["s1", "s2"].includes(c.segment)));
+    assert.equal(calls[0].tokens.cache_read, 400000);
+    const spec = JSON.parse(fs.readFileSync(`${out}/fit-spec.json`, "utf8"));
+    assert.equal(spec.charge, "bounds");
+    assert.equal(spec.prior, weights.id);
+    assert.deepEqual(spec.free.map((e) => e.name), ["opus.output", "opus.cache_read", "opus.cache_write_5m"]);
+    // Nothing in the run names a session, a title or a repository.
+    const all = fs.readdirSync(out).map((f) => fs.readFileSync(`${out}/${f}`, "utf8")).join("");
+    assert.ok(!/Sample work|sample-repo|abc/.test(all));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

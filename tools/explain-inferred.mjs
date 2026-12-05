@@ -11,38 +11,12 @@
 // open() decrypts it with the key from the dashboard link (the part after the dot), read from AI_USAGE_KEY.
 // --week -1 is the week still running, -2 the one before.
 import fs from "node:fs";
-import vm from "node:vm";
+import { args as readArgs, page, loadDoc } from "./page.mjs";
 
-const args = Object.fromEntries(process.argv.slice(2).reduce((out, a, i, all) => (a.startsWith("--") ? out.concat([[a.slice(2), all[i + 1]]]) : out), []));
-const html = fs.readFileSync(new URL("../week.html", import.meta.url), "utf8").replace(/\r\n?/g, "\n");
-const script = html.match(/<script>([\s\S]*?)<\/script>/i)[1];
+const args = readArgs();
 const weights = JSON.parse(fs.readFileSync(new URL("../collector/timeline-weights.json", import.meta.url), "utf8"));
-
-// The page needs a document and a few browser objects to load; none of them is used for what is measured here.
-const el = () => ({ textContent: "", innerHTML: "", disabled: false, style: {}, clientWidth: 900, addEventListener() {} });
-const els = {};
-const ctx = {
-  document: { querySelector: (s) => (els[s] ||= el()), querySelectorAll: () => [], addEventListener() {}, hidden: true },
-  addEventListener() {}, history: null, setInterval() {}, setTimeout, clearTimeout, console, Date, Intl, atob, TextDecoder, Response, DecompressionStream,
-  crypto: globalThis.crypto, URL, location: { hash: "" }, localStorage: { getItem: () => null, setItem() {} },
-  // Offline, except that --gist may download a file the gist listing cut short (over about 1 MB), from GitHub's raw host
-  // only, as the page itself does.
-  fetch: async (url, init) => {
-    if (args.gist && new URL(url).hostname === "gist.githubusercontent.com") return fetch(url, init);
-    throw new Error("offline");
-  },
-};
-vm.createContext(ctx);
-vm.runInContext(script, ctx);
-const run = (code, input) => { ctx.input = input; return vm.runInContext(code, ctx); };
-
-let doc;
-if (args.doc) doc = run("validate(input)", JSON.parse(fs.readFileSync(args.doc, "utf8")));
-else if (args.gist) {
-  const key = process.env.AI_USAGE_KEY;
-  if (!key) throw new Error("Set AI_USAGE_KEY to the key part of the dashboard link.");
-  doc = (await run("open(input.files, input.key)", { files: JSON.parse(fs.readFileSync(args.gist, "utf8")).files, key })).doc;
-} else throw new Error("Give --doc plain.json or --gist gist.json");
+const doc = await loadDoc(args);
+const run = page();
 
 const list = run("entries(input)", doc);
 const split = run("infer(input.doc, input.list)", { doc, list });
