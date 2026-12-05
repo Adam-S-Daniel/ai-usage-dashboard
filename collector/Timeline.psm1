@@ -1181,11 +1181,16 @@ function Get-CloudActivity {
                     elseif ($id.StartsWith('session_')) { $id = 'cse_' + $id.Substring(8) }
                     # Only the moments a session left a trace: a session can sit idle for days between them.
                     if (-not $sessions.Contains($id)) {
-                        $sessions[$id] = @{ id = Get-ShortHash $id; times = [Collections.Generic.SortedSet[long]]::new(); skills = [Collections.Generic.SortedSet[string]]::new(); surface = 'cloud' }
+                        $sessions[$id] = @{ id = Get-ShortHash $id; times = [Collections.Generic.SortedSet[long]]::new(); skills = [Collections.Generic.SortedSet[string]]::new(); repos = [Collections.Generic.SortedSet[string]]::new(); surface = 'cloud' }
                     }
                     $s = $sessions[$id]
                     $null = $s.times.Add([long]($t - ($t % $script:BucketSeconds)))
                     if ((Get-Key $e 'kind') -eq 'skill' -and (Get-Key $e 'name')) { $null = $s.skills.Add([string](Get-Key $e 'name')) }
+                    # The repository a hook or guidance event ran in: its name alone, without the owner.
+                    foreach ($repo in @(Get-Key $e 'repo')) {
+                        $name = ([string]$repo -split '/')[-1]
+                        if ($name -match '^[A-Za-z0-9._-]{1,100}$') { $null = $s.repos.Add($name) }
+                    }
                     $surface = [string](Get-Key $e 'surface')
                     if ($surface -like 'remote*') { $s.surface = $surface }
                 }
@@ -1490,9 +1495,9 @@ function ConvertTo-TimelineDocument {
         meter = @($meter); sessions = @($sessions); agents = @($agents); models = @($models); efforts = @($efforts); rows = @($rows)
         context_windows = $ContextWindows
         gaps = @($gaps)
-        # Sixth: the latest time the session's log was seen to hold all the service counted for it, or null.
+        # Fifth: the repositories its events ran in. Sixth: the latest time the session's log was seen to hold all the service counted for it, or null.
         cloud = @($Cloud.sessions | Where-Object { @($_.times | Where-Object { $_ -ge $from -and $_ -lt $until }).Count } |
-                ForEach-Object { , @($_.surface, @($_.times | Where-Object { $_ -ge $from -and $_ -lt $until }), @($_.skills | Select-Object -First 5), $_.id, $null, $checkedAt[$_.id]) })
+                ForEach-Object { , @($_.surface, @($_.times | Where-Object { $_ -ge $from -and $_ -lt $until }), @($_.skills | Select-Object -First 5), $_.id, @($_.repos | Select-Object -First 8), $checkedAt[$_.id]) })
         routines = @($Cloud.routines | Where-Object { $_.end -ge $from -and $_.start -lt $until -and -not ($_.id -and $sessionIndex.Contains($_.id)) } | ForEach-Object { , @($_.start, $_.end, ($routineNames.triggers[[string](Get-Key $_ 'trigger')] ?? $(if ($RoutineAliases -and $RoutineAliases.ContainsKey([string]$_.name)) { $RoutineAliases[[string]$_.name] } else { $_.name })), $_.model, $_.usd) })
     }
     if ($DuetCredit) { $doc['duet_credit'] = $DuetCredit }
@@ -1622,7 +1627,7 @@ function Split-TimelineDocument($Doc) {
             $times = @($group.Group)
             # Held to the day's own last trace, so a day that is over stops changing while the session goes on.
             $matched = if ($c.Count -gt 5 -and $null -ne $c[5] -and [long]$c[5] -ge [long]$times[0]) { [Math]::Min([long]$c[5], [long]$times[-1]) }
-            (& $part $times[0]).cloud.Add(@($c[0], $times, @($c[2]), $(if ($c.Count -gt 3) { $c[3] }), $null, $matched))
+            (& $part $times[0]).cloud.Add(@($c[0], $times, @($c[2]), $(if ($c.Count -gt 3) { $c[3] }), @(if ($c.Count -gt 4) { $c[4] }), $matched))
         }
     }
     foreach ($x in $Doc.routines) { (& $part $x[0]).routines.Add($x) }

@@ -98,7 +98,7 @@ A rise of the meter beyond the logs is put down to a session only by the rule in
 
 ### Filling in a missing project
 
-`projectFiler()` (`week.html`) files a session whose log names no project, at load time, on the rules in its comment: never write the filing into the document, never count a filled-in session as evidence, and never file use with no log by timing. Measured 2026-12-05 over 21 days: extending `trace()` to several candidate sessions of one project would have moved 0.007 points of the meter, so the inferred groups are left to the rule above.
+`projectFiler()` (`week.html`) files a session whose log names no project, at load time, on the rules in its comment: never write the filing into the document and never count a filled-in session as evidence. On the owner's word (2026-12-05), `placeProjects()` goes further in the Project slice only: what stays unfiled stands under its routine's or repository's name, and inferred cloud use is placed by timing when every cloud trace around it points at one project (`guessedProject()`; one trace pointing elsewhere or nowhere leaves it in its inferred group); "Cloud, one of several sessions" is placed the same way. That guess never changes another slice, the meter or `trace()`, and "Chats or other apps, inferred" is never placed. Measured 2026-12-05 over 21 days: extending `trace()` itself to several candidate sessions of one project would have moved 0.007 points of the meter, so `trace()` stays as it is.
 
 ### Keeping up, and saying so when not
 

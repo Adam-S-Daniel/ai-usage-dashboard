@@ -271,7 +271,7 @@ test("project threads count as project threads wherever they ran, and where they
   assert.deepEqual(by("trigger"), { "A person": 2.25, "A schedule": 0.5, "Not recorded": 1 });
   // The program is named by its own entrypoint label, whatever it ran.
   assert.deepEqual(by("app"), { "sdk-cli": 2.75, "Cloud container": 1 });
-  assert.deepEqual(by("project"), { "Project A": 2.25, "Project B": 1, "No project": 0.5 });
+  assert.deepEqual(by("project"), { "Project A": 2.25, "Project B": 1, "Repo · gamma": 0.5 });
   assert.deepEqual(by("repo"), { alpha: 2.25, beta: 1, gamma: 0.5 });
   assert.deepEqual(by("sched"), { "On demand": 3.25, Scheduled: 0.5 });
 });
@@ -398,7 +398,7 @@ test("a third slice turns each cell of the table into a stack whose blocks add u
   assert.match(offered(), /<option value="">Flat<\/option>/);
   assert.match(p.app(), /class="cross"/);
   const cb = plain(p.run("state.cube"));
-  assert.deepEqual(cb.rows.map((r) => r.label), ["Project A", "Project B", "No project", "Chats or other apps, inferred"]);
+  assert.deepEqual(cb.rows.map((r) => r.label), ["Project A", "Project B", "Repo · gamma", "Chats or other apps, inferred"]);
   assert.deepEqual(cb.layers.map((l) => l.label), ["Project threads", "Subagents", "sdk-cli", "Chats or other apps, inferred"]);
   // Project A on WSL is a thread with its subagent on top, in the surface slice's own order and colors.
   const stack = cb.towers.find((t) => cb.rows[t.r].key === "Project A" && cb.cols[t.c].key === "WSL");
@@ -567,7 +567,7 @@ test("Duet's channels are marked as Duet's among the projects", async () => {
   d.sessions[0] = { ...d.sessions[0], surface: "duet", kind: "Claude Duet", root: "cloud", project: "Claude" };
   d.sessions[1] = { ...d.sessions[1], surface: "duet", kind: "Claude Duet", project: "meta" };
   const p = await boot({ file: seal(d) });
-  assert.deepEqual(plain(p.run("[...new Set(state.all.filter((e) => !e.inferred).map((e) => keyOf(e, 'project')))].sort()")), ["Claude Duet", "Duet · meta", "No project"]);
+  assert.deepEqual(plain(p.run("[...new Set(state.all.filter((e) => !e.inferred).map((e) => keyOf(e, 'project')))].sort()")), ["Claude Duet", "Duet · meta", "Repo · gamma"]);
   assert.ok(plain(p.run("[...new Set(state.all.filter((e) => !e.inferred).map((e) => keyOf(e, 'parent')))]")).includes("duet"));
 });
 
@@ -593,7 +593,7 @@ test("a session with no project is filed by Duet, then its routine, then its rep
   ]);
   const p = await boot({ file: seal(d) });
   const got = filedAs(p);
-  assert.deepEqual([got.duet, got.byRoutine, got.byRepo, got.byName, got.byPrs, got.unknown, got.noRepo], ["Claude Duet", "Alpha", "Beta", "Gamma", "Beta", "No project", "No project"]);
+  assert.deepEqual([got.duet, got.byRoutine, got.byRepo, got.byName, got.byPrs, got.unknown, got.noRepo], ["Claude Duet", "Alpha", "Beta", "Gamma", "Beta", "Repo · never-seen", "No project"]);
   assert.equal(got.a1, "Alpha");
   // The log's own answer is kept: the document is untouched, and the card says the project was filled in.
   assert.equal(p.run("state.doc.sessions.find((s) => s.id === 'byRepo').project"), null);
@@ -615,7 +615,9 @@ test("a repository or routine that does not clearly belong to one project files 
   ]);
   const p = await boot({ file: seal(d) });
   const got = filedAs(p);
-  for (const id of ["split", "single", "fromChannel", "crossing", "chained"]) assert.equal(got[id], "No project", id);
+  // Unfiled work stands under its routine's name, else its repository's: never under a project it did not clearly belong to.
+  assert.deepEqual([got.split, got.single, got.fromChannel, got.crossing, got.chained], ["Repo · shared", "Repo · thin", "Repo · duo", "Repo · mine", "Routine · weekly"]);
+  assert.match(p.run("card(state.all.find((e) => e.session?.id === 'split'))"), /No project on record: shown under its repository/);
   assert.equal(got.filed, "Delta");
 });
 
@@ -627,7 +629,7 @@ test("a routine and a repository that disagree file nothing, and a project's nam
   ]);
   const p = await boot({ file: seal(d) });
   const got = filedAs(p);
-  assert.deepEqual([got.disagree, got.outweighed], ["No project", "No project"]);
+  assert.deepEqual([got.disagree, got.outweighed], ["Routine · nightly", "Repo · gamma"]);
   p.run('setOrder(["project"]); render()');
   assert.match(p.app(), /Project filled in <b>≈/);
 });
@@ -642,7 +644,7 @@ test("either Duet mark files as Duet's, a routine's filing heeds the pull reques
   ]);
   const p = await boot({ file: seal(d) });
   const got = filedAs(p);
-  assert.deepEqual([got.oldDuet, got.routinePrs, got.tie], ["Claude Duet", "No project", "Gamma"]);
+  assert.deepEqual([got.oldDuet, got.routinePrs, got.tie], ["Claude Duet", "Routine · nightly", "Gamma"]);
 });
 
 test("a routine known only from the fire ledger is filed with its other runs, and use with no log is not filed", async () => {
@@ -653,6 +655,31 @@ test("a routine known only from the fire ledger is filed with its other runs, an
   assert.equal(p.run("keyOf(state.all.find((e) => e.routine), 'project')"), "Alpha");
   assert.match(p.run("card(state.all.find((e) => e.routine))"), /filled in by its routine: no session log names one/);
   assert.deepEqual(plain(p.run("[...new Set(state.all.filter((e) => e.inferred).map((e) => keyOf(e, 'project')))]")), ["~none"]);
+});
+
+test("inferred cloud use is placed by timing only when every trace around it points at one project", async () => {
+  const d = filing([["a1", "Alpha", "tools"], ["a2", "Alpha", "tools"], ["b1", "Beta", "lab"], ["b2", "Beta", "lab"]]);
+  d.sessions[0].key = "KA";
+  d.sessions[2].key = "KB";
+  d.meter = [[T - 2 * H, 10, 1, RESET], [T - H, 40, 1, RESET]];
+  const trace = (key, ...repos) => ["remote", [T - 2 * H + 900], [], key, repos];
+  const timed = async (...cloud) => {
+    const p = await boot({ file: seal({ ...d, cloud }) });
+    return [plain(p.run("[...new Set(state.all.filter((e) => e.surface === 'guess').map((e) => keyOf(e, 'project')))]")), p];
+  };
+  const [one, p] = await timed(trace("KA"), trace(null, "tools"));
+  // Five-minute stretches with a trace nearby are the cloud's; each is placed from the traces near it.
+  assert.deepEqual(one, ["Alpha"]);
+  assert.equal(p.run("keyOf(state.all.find((e) => e.surface === 'guess'), 'surface')"), "~cloud");
+  assert.match(p.run("card(state.all.find((e) => e.timed))"), /placed by timing/);
+  p.run('setOrder(["project"]); render()');
+  assert.match(p.app(), /Placed by timing <b>≈/);
+  assert.deepEqual((await timed(trace("KA"), trace("KB")))[0], ["~cloud"]);
+  assert.deepEqual((await timed(trace("KA"), trace(null, "never-seen")))[0], ["~cloud"]);
+  assert.deepEqual((await timed(trace("KA"), trace(null)))[0], ["~cloud"]);
+  // A trace from before its session's log was seen to hold everything made nothing the cloud's, so it neither places
+  // nor stops a placement.
+  assert.deepEqual((await timed(trace("KA"), [...trace("KB"), T - 2 * H + 900]))[0], ["Alpha"]);
 });
 
 test("tapping a week chart reads out the hour and leaves the zoom where it is", async () => {
@@ -1246,7 +1273,7 @@ test("totals nest in the order: a line opens to the next level's groups, which a
   const p = await boot({ file: seal(mixed()) });
   click(p, { dim: "project" });
   // Shut, the outline is level 1 as ever, each line with a chevron except use with no log, which is the same at every level.
-  assert.deepEqual(outlineOf(p, false).map((l) => [l.level, l.key, l.kids]), [[1, "Project A", true], [1, "Project B", true], [1, "No project", true], [1, "~none", false]]);
+  assert.deepEqual(outlineOf(p, false).map((l) => [l.level, l.key, l.kids]), [[1, "Project A", true], [1, "Project B", true], [1, "Repo · gamma", true], [1, "~none", false]]);
   assert.match(weekTotals(p), /<div class="headrow"><h2>Totals <span class="sub">week, % of meter<\/span><\/h2><button data-openall="w">Open all<\/button><\/div><ul class="bars tree">/);
   assert.match(weekTotals(p), /<li class="l1"><button class="tw" data-tw="w\[\[&quot;project&quot;,&quot;Project A&quot;\]\]" aria-expanded="false" aria-label="Project A by Ran on">/);
   assert.match(weekTotals(p), /<li class="l1"><span><\/span><button data-only="~none"/);
@@ -1267,7 +1294,7 @@ test("totals nest in the order: a line opens to the next level's groups, which a
   click(p, { openall: "w" });
   assert.match(weekTotals(p), /<button data-openall="w">Close all<\/button>/);
   const lines = outlineOf(p);
-  assert.deepEqual(lines.map((l) => [l.level, l.key]), [[1, "Project A"], [2, "WSL"], [3, "thread"], [3, "subagent"], [1, "Project B"], [2, "Cloud"], [3, "thread"], [1, "No project"], [2, "Windows"], [3, "entry:sdk-cli"], [1, "~none"]]);
+  assert.deepEqual(lines.map((l) => [l.level, l.key]), [[1, "Project A"], [2, "WSL"], [3, "thread"], [3, "subagent"], [1, "Project B"], [2, "Cloud"], [3, "thread"], [1, "Repo · gamma"], [2, "Windows"], [3, "entry:sdk-cli"], [1, "~none"]]);
   assert.equal((weekTotals(p).match(/<li /g) || []).length, lines.length);
   // Every line's children add up to it, and a child's bar is on level 1's scale in its top line's color.
   const top = Math.max(...lines.filter((l) => l.level === 1).map((l) => l.value));
@@ -1763,7 +1790,7 @@ const gapped = (gaps, over = {}) => {
 test("unexplained rise is put down to the one session the service counted more for, up to that difference", async () => {
   const p = await boot({ file: seal(gapped([[T - 2 * H, T - H, 1, 2, 10, 20, 3000, 40]])) });
   assert.deepEqual(sumBy(p, "parent"), { thread: 4, "~none": 1 });
-  assert.deepEqual(sumBy(p, "project"), { "No project": 2, "Project G": 2, "~none": 1 });
+  assert.deepEqual(sumBy(p, "project"), { "Repo · sample-repo": 2, "Project G": 2, "~none": 1 });
   assert.deepEqual(sumBy(p, "repo"), { "sample-repo": 2, gamma: 2, "~none": 1 });
   assert.deepEqual(sumBy(p, "where"), { WSL: 2, Cloud: 2, "~none": 1 });
   // What the log would have said is not known, and reads so.
@@ -1789,6 +1816,19 @@ test("unexplained rise is put down to the one session the service counted more f
   const q = await boot({ file: seal(gapped([[T - 2 * H, T - H, 2, 9]])) });
   assert.deepEqual(sumBy(q, "routine"), { Digest: 3, "Not a routine": 2 });
   assert.doesNotMatch(q.app(), /<span>Inferred <b>≈[1-9]/);
+});
+
+test("use put down to several cloud sessions together is placed by timing too, and only in the Project slice", async () => {
+  const d = gapped([[T - 2 * H, T - H, 1, 2], [T - 2 * H, T - H, 2, 2]]);
+  d.sessions[1].key = "KG";
+  const every = Array.from({ length: 13 }, (_, i) => T - 2 * H + 300 * i);
+  const placed = await boot({ file: seal({ ...d, cloud: [["remote", every, [], "KG", []]] }) });
+  assert.deepEqual(sumBy(placed, "project"), { "Repo · sample-repo": 2, "Project G": 3 });
+  assert.deepEqual(sumBy(placed, "parent"), { thread: 2, "~several": 3 });
+  assert.match(placed.run("card(state.all.find((e) => e.timed))"), /placed by timing/);
+  // A trace that points nowhere leaves it where it was.
+  const left = await boot({ file: seal({ ...d, cloud: [["remote", every, [], "KG", []], ["remote", every, [], null, []]] }) });
+  assert.deepEqual(sumBy(left, "project"), { "Repo · sample-repo": 2, "~several": 3 });
 });
 
 test("with two candidate sessions the rise goes to both together, still inferred; with none near it stays as it was", async () => {
@@ -1840,7 +1880,7 @@ test("a log read later takes the rise back from the trace: logged use covers it 
   const late = row(T - 2 * H + 600, 3); late[1] = 1;
   d.rows.push(late);
   const p = await boot({ file: seal(d) });
-  assert.deepEqual(sumBy(p, "project"), { "No project": 2, "Project G": 3 });
+  assert.deepEqual(sumBy(p, "project"), { "Repo · sample-repo": 2, "Project G": 3 });
   assert.equal(p.run("state.split.traced.length"), 0);
   // And while both are on record, logged use is matched before anything is traced.
   d.gaps = [[T - 2 * H, T - H, 2, 9]];
@@ -1857,7 +1897,7 @@ test("differences in daily files are joined with their sessions, and a malformed
   const p = await boot({ file: seal(one, KEY, [one, two]) });
   assert.deepEqual(plain(p.run("state.doc.gaps.map((g) => [state.doc.sessions[g[2]].id, g[3]])")), [["g", 2], ["g", 0.5]]);
   // Two differences of the one session count as one candidate where they meet, each used up to its own limit.
-  assert.deepEqual(sumBy(p, "project"), { "No project": 2, "Project G": 2.5, "~none": 0.5 });
+  assert.deepEqual(sumBy(p, "project"), { "Repo · sample-repo": 2, "Project G": 2.5, "~none": 0.5 });
   for (const bad of [[[T, T, 9, 1]], [[T, T - 1, 1, 1]], [[T, T, 1, -1]], [[T, T, 1, "1"]], [["x", T, 1, 1]], [[T, T, 1.5, 1]], "none", [5]]) {
     assert.match((await boot({ file: seal(gapped(bad)) })).app(), /timeline\.json is malformed: gaps/, JSON.stringify(bad));
   }

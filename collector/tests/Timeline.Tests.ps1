@@ -369,6 +369,16 @@ Describe 'Get-CloudActivity' {
         $c.sessions.Count | Should -Be 1
         $c.sessions[0].id | Should -Be (Get-TestHash 'cse_01abc')
     }
+    It 'names the repositories a cloud trace ran in, without their owner, and carries them into the daily files' {
+        $dir = New-Dir
+        Write-Lines (Join-Path $dir 'events/2026-10/cloud-guidance.jsonl') '{"ts":"2026-10-03T10:00:00Z","session":"s1","surface":"cloud","repo":"example/sample-repo"}', '{"ts":"2026-10-03T10:05:00Z","session":"s1","repo":"bad name"}'
+        $c = Get-CloudActivity -Clone $dir -Since ([datetimeoffset]'2026-09-30T00:00:00Z')
+        (@($c.sessions[0].repos) -join ',') | Should -Be 'sample-repo'
+        $doc = ConvertTo-TimelineDocument -State (New-TimelineState) -Weights (Get-TimelineWeights) -Cloud $c -Roots @() -Complete $true -Now ([datetimeoffset]'2026-10-04T12:00:00Z') -Days 21
+        (@($doc.cloud[0][4]) -join ',') | Should -Be 'sample-repo'
+        $part = (Split-TimelineDocument $doc)['timeline-2026-10-03.json']
+        (@($part.cloud[0][4]) -join ',') | Should -Be 'sample-repo'
+    }
 }
 
 Describe 'Project and schedule' {
