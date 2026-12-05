@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-/IKoFTamkBHoYAPjJvnjn1CNkbjTsoTxKIHfS7MSfZU='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-kt6oONk++sogseuu32oYILQBpVPvw4nqFmA/xDxJhjo='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="AI Usage">
@@ -152,6 +152,25 @@ function otherLimit(o, now) {
     <div class="sub">${reset}${usd}${lock}</div></div>`;
 }
 
+// Claude Duet's weekly credit, estimated by the collector from session logs. Gone from the date it names, and once
+// the week it was worked out for is over.
+function duetCard(src, now) {
+  if (!src || (src.hide_after && now >= Date.parse(src.hide_after)) || (src.week_end && now >= Date.parse(src.week_end))) return "";
+  const at = (iso) => esc(new Date(iso).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }));
+  let body = "";
+  if (src.weekly_usd > 0) {
+    // Calibrated by Duet's own reading when the collector has one; otherwise the estimate at list prices.
+    const spent = src.calibrated_usd != null ? src.calibrated_usd : src.spent_usd, scaled = src.ratio != null && src.ratio !== 1;
+    const left = Math.max(0, src.weekly_usd - spent), used = Math.min(100, (spent / src.weekly_usd) * 100);
+    const said = src.official_usd != null && src.official_at ? `<div class="sub">Duet said $${Math.max(0, src.weekly_usd - src.official_usd).toFixed(2)} left, ${at(src.official_at)}</div>` : "";
+    const out = src.runs_out_at && Date.parse(src.runs_out_at) < Date.parse(src.week_end) ? `<div class="sub warn">▲ At this week’s pace it runs out ${at(src.runs_out_at)}, before the reset; Duet work after that counts against the plan.</div>` : "";
+    body = `<div class="meter"><div class="row"><span>About $${left.toFixed(0)} of $${src.weekly_usd.toFixed(0)} left</span><span class="big">${used.toFixed(0)}%</span></div>
+      <div class="bar" role="img" aria-label="About ${used.toFixed(0)}% used"><div class="fill" style="width:${used}%"></div></div>${said}${out}
+      <div class="sub">Resets ${at(src.week_end)} · estimate from session logs at list prices${scaled ? ", calibrated to Duet’s own figure" : ""}${src.fetched_at ? `, as of ${at(src.fetched_at)}` : ""}${src.complete === false ? ", some logs not read yet" : ""}</div></div>`;
+  }
+  return `<section class="card"><h2>Claude Duet credit</h2>${srcNote(src)}${body}</section>`;
+}
+
 function srcNote(src) {
   if (!src) return `<div class="sub">No data yet.</div>`;
   if (src.ok) return "";
@@ -167,6 +186,49 @@ function limitCard(title, src, now, other) {
   return `<section class="card"><h2>${title}${plan}</h2>${srcNote(src)}${meters}${key}${extra}</section>`;
 }
 
+// ---------- the one order (the same lines in index.html and week.html; a test compares them) ----------
+// Every list of a dimension's values is put in order here: first the values with a place of their own (`known`), then
+// the others (by `rest`), then the buckets that stand for no value (`last`), in the order those are given.
+const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+function inOrder(keys, { known = [], rest = compareText, last = [] } = {}) {
+  const place = (k) => (last.includes(k) ? [2, last.indexOf(k)] : known.includes(k) ? [0, known.indexOf(k)] : [1, 0]);
+  return [...keys].sort((a, b) => {
+    const [g, i] = place(a), [h, j] = place(b);
+    return g - h || i - j || (g === 1 ? rest(a, b) || compareText(a, b) : 0);
+  });
+}
+// Models by size, and within a size from older to newer. The version is the name's short numbers; a date is not one.
+const MODEL_TIERS = ["haiku", "sonnet", "opus", "fable"];
+function compareModels(a, b) {
+  const read = (name) => {
+    const parts = String(name).toLowerCase().split(/[^a-z0-9]+/), tier = MODEL_TIERS.findIndex((t) => parts.includes(t));
+    return { tier: tier < 0 ? MODEL_TIERS.length : tier, version: tier < 0 ? [] : parts.filter((p) => /^\d{1,3}$/.test(p)).map(Number) };
+  };
+  const x = read(a), y = read(b);
+  if (x.tier !== y.tier) return x.tier - y.tier;
+  for (let i = 0; i < Math.max(x.version.length, y.version.length); i++) {
+    const d = (x.version[i] ?? -1) - (y.version[i] ?? -1);
+    if (d) return d;
+  }
+  return compareText(a, b);
+}
+// ---------- end of the one order ----------
+
+// The collector keeps every day of platform history. The card shows the last RECENT_DAYS of it unless all of it is
+// asked for, so it reads and draws the same however long the history grows.
+const RECENT_DAYS = 31;
+let allHistory = false;
+function platformSection(src) {
+  const rows = src && src.usage ? src.usage.concat(src.costs || []) : [];
+  const latest = rows.reduce((m, r) => (r.date > m ? r.date : m), "");
+  if (!latest) return platformCard(src);
+  const from = new Date(Date.parse(latest + "T00:00:00Z") - (RECENT_DAYS - 1) * DAY).toISOString().slice(0, 10);
+  const older = rows.some((r) => r.date < from);
+  const recent = (list) => (list || []).filter((r) => r.date >= from);
+  const html = platformCard(allHistory || !older ? src : { ...src, usage: recent(src.usage), costs: recent(src.costs) });
+  return older ? html.replace(/<\/section>$/, `<button data-history="${allHistory ? "recent" : "all"}">${allHistory ? `Show the last ${RECENT_DAYS} days` : "Show all history"}</button></section>`) : html;
+}
+
 function platformCard(src) {
   let body = "";
   if (src && src.usage) {
@@ -174,11 +236,13 @@ function platformCard(src) {
     const add = (m) => (models[m] ||= { input: 0, cache_write: 0, cache_read: 0, output: 0, usd: 0 });
     src.usage.forEach((r) => { const m = add(r.model); for (const k of ["input", "cache_write", "cache_read", "output"]) m[k] += r[k]; });
     (src.costs || []).forEach((c) => (add(c.model).usd += c.usd));
-    const names = Object.keys(models).sort((a, b) => models[b].usd - models[a].usd || models[b].output - models[a].output);
+    const byCost = Object.keys(models).sort((a, b) => models[b].usd - models[a].usd || models[b].output - models[a].output);
+    const names = inOrder(byCost, { rest: compareModels });
     const total = names.reduce((t, n) => t + models[n].usd, 0);
-    // Color follows the model (top 5 by cost, rest folded into Other).
-    const top = names.filter((n) => models[n].usd > 0).slice(0, 5);
-    const slot = (n) => (top.includes(n) ? top.indexOf(n) : 5);
+    // Color follows the model (top 5 by cost, rest folded into Other); the five are stacked and named in model order.
+    const top = byCost.filter((n) => models[n].usd > 0).slice(0, 5), shown = names.filter((n) => top.includes(n));
+    const slot = (n) => (shown.includes(n) ? shown.indexOf(n) : 5);
+    const color = (k) => `var(--s${k < 5 ? top.indexOf(shown[k]) + 1 : 6})`;
     const days = Object.create(null);
     (src.costs || []).forEach((c) => { const d = (days[c.date] ||= [0, 0, 0, 0, 0, 0]); d[slot(c.model)] += c.usd; });
     const dates = Object.keys(days).sort();
@@ -195,14 +259,14 @@ function platformCard(src) {
       for (const f of [0, 0.5, 1]) { const y = (H - B) * (1 - f) + 4; g += `<line x1="${L}" x2="${W}" y1="${y}" y2="${y}" stroke="var(--grid)"/><text x="${L - 4}" y="${y + 6}" text-anchor="end">$${(max * f).toFixed(max < 10 ? 2 : 0)}</text>`; }
       all.forEach((d, i) => {
         const x = L + i * step + (step - bw) / 2; let y = H - B + 4;
-        (days[d] || []).forEach((v, k) => { if (v <= 0) return; const h = Math.max(1, (v / max) * (H - B)); y -= h; g += `<rect x="${x}" y="${y}" width="${bw}" height="${Math.max(1, h - 2)}" rx="2" fill="var(--s${k + 1})"/>`; });
+        (days[d] || []).forEach((v, k) => { if (v <= 0) return; const h = Math.max(1, (v / max) * (H - B)); y -= h; g += `<rect x="${x}" y="${y}" width="${bw}" height="${Math.max(1, h - 2)}" rx="2" fill="${color(k)}"/>`; });
         g += `<rect class="hit" data-d="${esc(d)}" x="${L + i * step}" y="0" width="${step}" height="${H}" fill="transparent"/>`;
       });
       g += `<text x="${L}" y="${H + 4}">${esc(all[0].slice(5))}</text><text x="${W}" y="${H + 4}" text-anchor="end">${esc(all[all.length - 1].slice(5))}</text>`;
       body += `<svg viewBox="0 -12 ${W} ${H + 18}" role="img" aria-label="Daily cost by model">${g}</svg><div id="detail">Tap a day for its breakdown.</div>`;
-      const legend = top.concat(names.some((n) => !top.includes(n) && models[n].usd > 0) ? ["Other"] : []);
-      body += `<div class="key">${legend.map((n) => `<span><span class="sw" style="background:var(--s${n === "Other" ? 6 : top.indexOf(n) + 1})"></span>${esc(n)}</span>`).join("")}</div>`;
-      platformCard.days = days; platformCard.legend = [...top, "", "", "", "", ""].slice(0, 5).concat("Other");
+      const legend = shown.concat(names.some((n) => !top.includes(n) && models[n].usd > 0) ? ["Other"] : []);
+      body += `<div class="key">${legend.map((n) => `<span><span class="sw" style="background:${color(n === "Other" ? 5 : shown.indexOf(n))}"></span>${esc(n)}</span>`).join("")}</div>`;
+      platformCard.days = days; platformCard.legend = [...shown, "", "", "", "", ""].slice(0, 5).concat("Other");
     }
     body += `<div class="scroll"><table><tr><th>Model</th><th>Input</th><th>Cache write</th><th>Cache read</th><th>Output</th><th>Cost</th></tr>` +
       names.map((n) => { const m = models[n]; return `<tr><td>${esc(n)}</td><td>${fmtTok(m.input)}</td><td>${fmtTok(m.cache_write)}</td><td>${fmtTok(m.cache_read)}</td><td>${fmtTok(m.output)}</td><td>${fmtUsd(m.usd)}</td></tr>`; }).join("") +
@@ -326,11 +390,13 @@ function basisChoice(f) {
 }
 function basisNote(f, wins, key, shown) {
   if (shown.basis_window_days == null) return "";
-  const days = shown.basis_window_days, meter = shown.basis_meter_days;
+  const days = shown.basis_window_days, meter = shown.basis_meter_days, fade = shown.basis_fade_days;
   const short = meter != null && meter < days - 0.5 ? ` (the meter history covers ${f1(meter)} of them)` : "";
+  // A faded edge (skills-evals evals/forecast.yml basis_fade_share, sent as basis_fade_days) weighs data in full up to days - fade/2 back, then less to none at days + fade/2.
+  const faded = fade > 0 ? `, older data fading out between ${esc(+(days - fade / 2).toFixed(1))} and ${esc(+(days + fade / 2).toFixed(1))} days back` : "";
   const buttons = wins.length > 1 ? wins.map((w) => `<button data-basis="${esc(w)}" aria-pressed="${w === key}">${esc(w)} days${String(f.basis_window_days) === w ? " (default)" : ""}</button>`).join("") : "";
   return (buttons ? `<div class="seg" role="group" aria-label="Basis window">Basis ${buttons}</div>` : "") +
-    `<div class="sub">Rates average the last ${esc(days)} days of data${short}.</div>`;
+    `<div class="sub">Rates average the last ${esc(days)} days of data${faded}${short}.</div>`;
 }
 
 // How the forecast's weekly averages relate to the loop spend above (this week so far) and what "non-eval use" holds.
@@ -433,7 +499,7 @@ function render() {
   app.innerHTML =
     (err ? `<section class="card banner"><div class="sub warn">▲ Refresh failed: ${esc(err)}</div></section>` : "") +
     (stale ? `<section class="card banner"><div class="sub warn">▲ No update in ${dur(age)}. The laptop may be asleep or offline.</div></section>` : "") +
-    limitCard("Claude", s.claude, now, true) + limitCard("ChatGPT (Codex limits)", s.codex, now) + (s.loop ? loopCard(s.loop, now) : "") + platformCard(s.platform);
+    limitCard("Claude", s.claude, now, true) + duetCard(s.duet, now) + limitCard("ChatGPT (Codex limits)", s.codex, now) + (s.loop ? loopCard(s.loop, now) : "") + platformSection(s.platform);
 }
 
 document.addEventListener("click", (e) => {
@@ -444,6 +510,7 @@ document.addEventListener("click", (e) => {
     render();
     return;
   }
+  if (e.target.dataset && e.target.dataset.history) { allHistory = e.target.dataset.history === "all"; render(); return; }
   const d = e.target.dataset && e.target.dataset.d;
   if (!d) return;
   const v = (platformCard.days || {})[d] || [];
@@ -519,7 +586,7 @@ function validateUsage(doc) {
     need(str(v) && /^\d{4}-\d{2}-\d{2}$/.test(v), p);
     const t = Date.parse(v + "T00:00:00Z");
     need(isFinite(t) && new Date(t).toISOString().slice(0, 10) === v, p); // 2026-02-31 is not a day
-    need(t >= today - (MAX_DAYS - 2) * DAY && t <= today + DAY, p + clock);
+    need(t >= today - 5 * 365 * DAY && t <= today + DAY, p + clock);
   };
   const opt = (v, ok, p) => { if (v != null) need(ok(v), p); };
   const list = (v, p, max, row) => { if (v == null) return; need(Array.isArray(v) && v.length <= max, p); v.forEach((x, i) => { need(obj(x), `${p}[${i}]`); row(x, `${p}[${i}]`); }); };
@@ -569,6 +636,15 @@ function validateUsage(doc) {
     });
     need(models.size <= MAX_MODELS, p + ".models");
   });
+  src("duet", (s, p) => {
+    for (const f of ["spent_usd", "weekly_usd"]) opt(s[f], (v) => num(v) && v >= 0, p + "." + f);
+    for (const f of ["week_end", "hide_after"]) opt(s[f], when, p + "." + f);
+    if (s.weekly_usd != null) { need(s.spent_usd != null, p + ".spent_usd"); need(s.week_end != null, p + ".week_end"); }
+    opt(s.complete, (v) => typeof v === "boolean", p + ".complete");
+    for (const f of ["calibrated_usd", "official_usd", "projected_usd"]) opt(s[f], (v) => num(v) && v >= 0, p + "." + f);
+    opt(s.ratio, (v) => num(v) && v > 0, p + ".ratio");
+    for (const f of ["ratio_at", "official_at", "runs_out_at"]) opt(s[f], when, p + "." + f);
+  });
   src("loop", (s, p) => {
     if (s.status == null) return;
     const st = s.status, q = p + ".status";
@@ -596,6 +672,7 @@ function validateUsage(doc) {
       need(obj(f) && when(f.as_of), q + ".forecast");
       opt(f.basis_window_days, (v) => num(v) && v >= 1, q + ".forecast.basis_window_days");
       opt(f.basis_meter_days, num, q + ".forecast.basis_meter_days");
+      opt(f.basis_fade_days, (v) => num(v) && v >= 0, q + ".forecast.basis_fade_days");
       for (const k of ["keep_up_points_per_week", "capacity_points_per_week", "non_eval_points_per_week"]) n(f[k], "forecast." + k);
       for (const k of ["loop_jobs_points_per_week", "improve_points_per_week"]) opt(f[k], num, `${q}.forecast.${k}`);
       need(num(f.open_subjects) && f.open_subjects >= 0, q + ".forecast.open_subjects");

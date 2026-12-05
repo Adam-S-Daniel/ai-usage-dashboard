@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-TzZbScUBkcFLcgtKKVLZiVfH9+OvyRAl6v81uaRvO4M=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-tamf16uIMCwxuZkHcwkWP7SrjMW5uDL+QNm2GZMuuLU=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -51,6 +51,41 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible,summary:focus-visi
 .strip{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain}
 .strip::-webkit-scrollbar{display:none}
 .strip button{flex:0 0 auto}
+/* A category's place in the order, on its chip in the strip. */
+.ord{flex:0 0 auto;width:16px;height:16px;border-radius:50%;font:600 11px/16px var(--mono);letter-spacing:0;text-align:center;background:var(--ink);color:var(--paper)}
+.strip button.in{border-color:var(--ink)}
+/* The order row: one chip per level, moved by its grip. A long order wraps, so every level stays in sight. */
+.order{display:flex;flex-wrap:wrap;align-items:center;gap:6px 2px;margin-top:8px;position:relative;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.order .step{display:inline-flex;align-items:center;gap:2px;flex:0 0 auto}
+.order .then{flex:0 0 auto;width:10px;height:14px;fill:none;stroke:var(--faint);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.order .lvl{display:inline-flex;align-items:stretch;min-height:44px;border:1px solid var(--ink);border-radius:10px;background:var(--sheet);color:var(--ink);transition:box-shadow .15s,border-color .15s}
+.order .lvl button{border:0;min-width:0;min-height:0;color:inherit}
+.order .grip:active{transform:none;opacity:1}
+/* A thumb on the grip moves the chip at once: the browser does not wait to see whether it is a scroll. */
+.order .grip{gap:5px;padding:0 2px 0 7px;font-size:12.5px;letter-spacing:.04em;border-radius:10px 0 0 10px;cursor:grab;touch-action:none}
+.order .grip:last-child{padding-right:10px;border-radius:10px}
+.order.solo .grip{cursor:default}
+svg.dots{flex:0 0 auto;width:8px;height:16px;fill:none;stroke:var(--faint);stroke-width:2.6;stroke-linecap:round;pointer-events:none}
+.order .lvl button.x{width:26px;padding:0;border-radius:0 10px 10px 0;color:var(--faint)}
+.order .lvl button.x svg.icon{width:12px;height:12px}
+.order .lvl.first{background:var(--ink);color:var(--paper)}
+.order .lvl.first svg.dots{stroke:var(--paper);opacity:.6}
+.order .lvl.first button.x{color:var(--paper);opacity:.75}
+/* A chip in the hand follows the pointer, and a mark shows where it will land. */
+.order .lvl.held{position:relative;z-index:2;border-color:var(--zoom);background:var(--sheet);color:var(--ink);box-shadow:0 10px 22px #0004;transform:translate(var(--dx,0px),var(--dy,0px)) rotate(-2deg)}
+.order .lvl.held .grip{cursor:grabbing}
+.order .lvl.held svg.dots{stroke:var(--faint);opacity:1}
+.order .lvl.held button.x{color:var(--faint);opacity:1}
+.order .slot{position:absolute;width:3px;border-radius:2px;background:var(--mark);pointer-events:none}
+.order .add{position:relative;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:44px;min-height:44px;margin-left:4px;border:1px dashed var(--ink2);border-radius:10px;cursor:pointer}
+.order .add svg.icon{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.order .add select{position:absolute;inset:0;width:100%;height:100%;min-height:0;padding:0;border:0;opacity:0;cursor:pointer}
+.order .add:focus-within{outline:2px solid var(--mark);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){
+  .order .lvl{transition:none}
+  .order .lvl.held{transform:translate(var(--dx,0px),var(--dy,0px))}
+}
+.said{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .legend{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .legend button{min-height:44px;text-transform:none;letter-spacing:0;font:14px var(--text);border-radius:18px}
 .legend button.off{opacity:.4}
@@ -96,6 +131,10 @@ html.fullmodel{overflow:hidden}
 .ratehead div{display:flex;gap:6px}
 svg text.total{fill:var(--ink);font-weight:600;paint-order:stroke;stroke:var(--sheet);stroke-width:3px}
 svg rect.daybox{fill:var(--rule2);stroke:var(--ink2);stroke-width:1}
+.duetline{display:block;width:100%;max-width:480px;height:auto;margin:6px 0 2px}
+.duetline .cap{stroke:var(--rule);stroke-dasharray:3 3}
+.duetline .cum{fill:none;stroke:var(--ink);stroke-width:1.5}
+.duetline .said{fill:var(--mark)}
 .plot{background:var(--sheet);border:1px solid var(--rule);border-radius:12px;padding:4px 0 0;overflow:hidden}
 .readout{min-height:20px;font:12px/1.5 var(--mono);color:var(--ink2);padding:0 8px 4px;white-space:nowrap;overflow-x:auto;scrollbar-width:none}
 /* A day’s breakdown is long and does not change as a finger moves, so it wraps. */
@@ -117,6 +156,30 @@ svg text.what{font:italic 12px var(--text);paint-order:stroke;stroke:var(--sheet
 .bars .share i{display:block;height:100%}
 .bars .num{font:13px var(--mono);text-align:right}
 .bars.risers button{grid-template-columns:22px minmax(0,1fr) auto 4.5ch;min-height:44px}
+/* Totals as an outline nested in the order. Each level's bars are thinner and lighter, on the first level's scale. */
+.headrow{display:flex;align-items:flex-end;justify-content:space-between;gap:8px;margin:22px 0 6px}
+.headrow h2{margin:0 0 4px}
+.tree li{display:grid;grid-template-columns:30px minmax(0,1fr);align-items:stretch;min-height:44px;border-bottom:1px solid var(--rule2)}
+.tree li.end{border-bottom-color:var(--rule)}
+.tree li button,.tree li .line{border-bottom:0}
+/* A pressed line is marked across its whole width, chevron included. */
+.tree li:has(> button[aria-pressed="true"]){background:var(--rule2);border-bottom-color:var(--rule)}
+.tree li button[aria-pressed="true"]{background:transparent}
+.tree li button.tw{display:inline-flex;width:30px;min-width:30px;padding:0;color:var(--ink2);border-radius:6px}
+.tree .tw svg.icon{width:14px;height:14px}
+.tree .line{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) 5.2ch;gap:10px;align-items:center;padding:6px 0;font:15px/1.25 var(--text)}
+.tree .what{padding-left:calc(var(--in,0) * 17px)}
+.tree .l1 button,.tree .l1 .num{font-weight:600}
+/* Only the name gets smaller: the bars and figures of every level stay in the same columns. */
+.tree .l2 .what{font-size:14.5px}
+.tree .l2 .share{height:6px}
+.tree .l2 .share i{opacity:.72}
+.tree .l3 .what{font-size:14px}
+.tree .l3 .what,.tree .l3 .num{color:var(--ink2)}
+.tree .l3 .share{height:4px}
+.tree .l3 .share i{opacity:.45}
+.tree .more .line{font-style:italic}
+.tree li.more .what,.tree li.more .num{color:var(--faint)}
 .risers .mark{width:22px;height:22px;border-radius:50%;background:var(--ink);color:var(--paper);font:600 12px/22px var(--mono);text-align:center}
 .risers .when{font-size:13px;color:var(--faint);white-space:nowrap}
 .zoom{scroll-margin-top:calc(env(safe-area-inset-top) + var(--slicer,100px));margin-top:30px;border:2px solid var(--zoom);border-radius:16px;padding:0 10px 12px;background:var(--zoomwash)}
@@ -129,6 +192,9 @@ svg text.what{font:italic 12px var(--text);paint-order:stroke;stroke:var(--sheet
 .lane[aria-pressed="true"]{background:var(--rule2);color:var(--ink);box-shadow:inset 3px 0 0 var(--zoom);padding-left:6px}
 .lane .name{grid-area:name;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lane.child .name{padding-left:14px;color:var(--ink2);font-style:italic}
+.lane.deep .name{padding-left:28px}
+.lane.rolled{grid-template-areas:"name num" "with ." "strip ." "fill scale"}
+.lane .with{grid-area:with;font:12px var(--mono);color:var(--ink2)}
 .lane .num{grid-area:num;font:12px var(--mono);text-align:right}
 .lane svg{grid-area:strip;height:12px}
 .lane svg.fill{grid-area:fill;height:30px;margin-top:3px;touch-action:pan-y}
@@ -174,6 +240,7 @@ svg text.what{font:italic 12px var(--text);paint-order:stroke;stroke:var(--sheet
 .sheet .bar{position:sticky;top:0;background:var(--sheet);display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--ink)}
 .sheet .bar h2{margin:0}
 details{margin-top:18px}
+details.more{margin-top:0}
 summary{cursor:pointer;font:600 13px var(--display);text-transform:uppercase;letter-spacing:.08em;min-height:44px;display:flex;align-items:center}
 @media (min-width:760px){
   body:has(.sheet) main{margin-right:430px}
@@ -196,6 +263,7 @@ summary{cursor:pointer;font:600 13px var(--display);text-transform:uppercase;let
   </nav>
 </header>
 <div id="app"></div>
+<div id="said" class="said" aria-live="polite"></div>
 </main>
 <script>
 "use strict";
@@ -206,18 +274,27 @@ const MAX_TEXT = 4e6, MAX_API = 1e7, MAX_PLAIN = 2e7, MAX_ROWS = 60000, MAX_LIST
 // Surfaces in a fixed order with fixed colors: color follows the surface, whatever is on screen.
 const SURFACES = [
   ["thread", "Project threads", 0], ["subagent", "Subagents", 1], ["desktop", "Desktop", 2], ["cli", "CLI", 3],
-  ["headless", "Headless", 4], ["coordinator", "Coordinators", 8], ["routine", "Routines", 5], ["mobile", "Phone & web", 6], ["cowork", "Cowork", 6], ["duet", "Claude Duet", 7], ["cloud", "Other cloud", 5]];
+  ["coordinator", "Coordinators", 8], ["routine", "Routines", 5], ["mobile", "Phone & web", 6], ["cowork", "Cowork", 6], ["duet", "Claude Duet", 7], ["cloud", "Other cloud", 5]];
 const SURFACE = new Map(SURFACES.map(([k, label, c]) => [k, { label, color: `var(--c${c})` }]));
 const KINDS = { "Project thread": "thread", "Project coordinator": "coordinator", "Claude Duet": "duet", Routine: "routine", iPhone: "mobile", Android: "mobile", Web: "mobile", Desktop: "desktop", "Claude Code": "cli" };
 // What the week can be sliced by. "surface" counts subagents on their own; "parent" counts them with their session.
-const DIMS = [["surface", "Surface"], ["parent", "Parent surface"], ["project", "Project"], ["repo", "Repo"], ["skill", "Skill"], ["client", "Driven from"], ["trigger", "Started by"], ["app", "App"], ["where", "Ran on"], ["sched", "Scheduled"], ["model", "Model"], ["effort", "Effort"], ["conf", "Confidence"], ["band", "Prompt size"], ["cost", "Cost per call"]];
+// "session" is one piece of work: a session with its subagents (a Duet task, a project thread, a terminal session), or a
+// routine known only from the fire ledger, by its name.
+const DIMS = [["surface", "Surface"], ["parent", "Parent surface"], ["project", "Project"], ["session", "Session"], ["repo", "Repo"], ["skill", "Skill"], ["client", "Driven from"], ["trigger", "Started by"], ["app", "App"], ["where", "Ran on"], ["sched", "Scheduled"], ["routine", "Routine"], ["model", "Model"], ["effort", "Effort"], ["conf", "Confidence"], ["band", "Prompt size"], ["cost", "Cost per call"]];
 // Use the meter shows that no log explains is grouped the same way however the rest is sliced.
-const GUESS = "~cloud", NONE = "~none";
+const GUESS = "~cloud", SEVERAL = "~several", NONE = "~none";
 
+// A session that is none of the surfaces above is named by the entrypoint label its log carries, as written there
+// (`sdk-cli`, say), and one whose log has no label says so: neither is folded into a group of this page's making.
+// The key wears a mark in front, so no label can pass for a surface.
+const ENTRY = "entry:", NO_ENTRY = "No entrypoint label";
+const isEntry = (key) => typeof key === "string" && key.startsWith(ENTRY);
+const entryLabel = (key) => key.slice(ENTRY.length) || NO_ENTRY;
+const surfaceLabel = (key) => (SURFACE.has(key) ? SURFACE.get(key).label : isEntry(key) ? entryLabel(key) : key);
 function surfaceOf(session) {
   if (session.surface === "thread") return "thread";
   if (session.surface === "cloud" || session.surface === "duet") return Object.hasOwn(KINDS, session.kind) ? KINDS[session.kind] : session.surface === "duet" ? "duet" : "cloud";
-  return SURFACE.has(session.surface) ? session.surface : "headless";
+  return SURFACE.has(session.surface) ? session.surface : ENTRY + (session.entry || "");
 }
 // The repository a session worked on: the one most of its pull requests are in, else its folder when that names one.
 function repoOf(session) {
@@ -232,10 +309,100 @@ function projectOf(s) {
   if (surfaceOf(s) !== "duet") return s.project;
   return s.project === "Claude" ? "Claude Duet" : "Duet · " + s.project;
 }
+// A session whose log names no project is filed under one on the page, from its own other facts; the document is not
+// changed, and every load works it out again. Duet's work is Claude Duet's. Other work goes where its routine's other
+// sessions say, or its repository does (the project of the same name, unless another holds more of that repository's
+// sessions; else the one its sessions name). Sessions "name" a project with at least FILE_LEAST of them and FILE_SHARE
+// of those that name any. Only a log's own project is evidence, so one filing never leads to another. Routine and
+// repository that disagree, or anything short of this, are left to placeProjects().
+const FILE_SHARE = 0.9, FILE_LEAST = 2;
+function agreed(counts) {
+  let total = 0, best = null, most = 0;
+  for (const [project, n] of counts || []) { total += n; if (n > most) { best = project; most = n; } }
+  return most >= FILE_LEAST && most >= total * FILE_SHARE ? best : null;
+}
+// Either mark makes a session Duet's, as evidence and when it is filed.
+const isDuets = (s) => s.surface === "duet" || surfaceOf(s) === "duet";
+function projectFiler(sessions) {
+  const routines = new Map(), repos = new Map(), names = new Map();
+  const count = (table, key, project) => {
+    if (!table.has(key)) table.set(key, new Map());
+    table.get(key).set(project, (table.get(key).get(project) || 0) + 1);
+  };
+  for (const s of sessions) {
+    // Duet's channels are not projects, so they say nothing about where other work belongs.
+    if (!s.project || isDuets(s)) continue;
+    names.set(s.project.toLowerCase(), s.project);
+    if (s.routine) count(routines, s.routine, s.project);
+    if (repoOf(s) !== "No repo") count(repos, repoOf(s), s.project);
+  }
+  const ofRepo = (repo) => {
+    const named = names.get(repo.toLowerCase()), seen = repos.get(repo);
+    if (named && [...(seen?.values() || [])].every((n) => n <= (seen.get(named) || 0))) return named;
+    return agreed(seen);
+  };
+  const ofRoutine = (name) => (name ? agreed(routines.get(name)) : null);
+  const file = (s, routine) => {
+    if (!s) { const p = ofRoutine(routine); return p ? { name: p, why: "by its routine" } : null; }
+    if (s.project) return null;
+    if (isDuets(s)) return { name: "Claude Duet", why: "as Duet’s work" };
+    const run = ofRoutine(s.routine), repo = repoOf(s), place = repo === "No repo" ? null : ofRepo(repo);
+    const name = run ?? place;
+    if (!name || (run && place && run !== place)) return null;
+    // Pull requests in repositories of different projects leave it unclear which the work was for.
+    const others = s.prs.map((p) => p.slice(p.indexOf("/") + 1, p.indexOf("#"))).filter(Boolean).map(ofRepo);
+    return others.some((p) => p && p !== name) ? null : { name, why: run ? "by its routine" : "by its repository" };
+  };
+  file.ofRepo = ofRepo;
+  return file;
+}
+// What no rule above files is still placed as far as other facts go, in the Project slice only: it stands under its
+// routine's name, else its repository's. Returns null when it has neither.
+function standsAs(e) {
+  const s = e.session;
+  if (s?.project) return null;
+  const routine = e.routine?.name || s?.routine;
+  if (routine && routine !== UNNAMED) return "Routine · " + routine;
+  const repo = s ? repoOf(s) : "No repo";
+  return repo === "No repo" ? null : "Repo · " + repo;
+}
+// The project all the cloud traces near five inferred minutes point at, or null when there is none, two of them differ,
+// or any one points nowhere. The traces counted are those that made the use "the cloud's" (see infer()), so a trace from
+// before its session's log was seen to hold everything (c[5]) neither places nor vetoes. A trace points
+// where its session's log or filing says, else where each of its repositories is filed.
+function guessedProject(t, doc, file, sessions) {
+  const found = new Set();
+  for (const [, times, , key, repos, matched] of doc.cloud) {
+    if (!times.some((at) => (matched == null || at > matched) && floorTo(at - CLOUD_NEAR, BUCKET) <= t && t <= at + CLOUD_NEAR)) continue;
+    const s = key ? sessions.get(key) : null;
+    const known = s && (isDuets(s) ? "Claude Duet" : s.project || file(s)?.name);
+    if (known) found.add(known);
+    else if (repos?.length) for (const r of repos) found.add(file.ofRepo(r));
+    else found.add(null);
+    if (found.size > 1 || found.has(null)) return null;
+  }
+  return found.size === 1 ? [...found][0] : null;
+}
+// Marks each entry with where the Project slice puts it: `filed` (a project, from the entry's own facts), `stands` (a
+// routine or repository by name) or `timed` (inferred cloud use, from the traces around it). Nothing is stored.
+function placeProjects(doc, all) {
+  const file = projectFiler(doc.sessions), sessions = new Map(doc.sessions.filter((s) => s.key).map((s) => [s.key, s]));
+  for (const e of all) {
+    if (e.inferred) {
+      const to = e.surface === "guess" || e.surface === "several" ? guessedProject(e.t, doc, file, sessions) : null;
+      // A lane of its own for each project, so one lane never mixes two.
+      if (to) { e.timed = to; e.lane = e.lane + "/" + to; }
+      continue;
+    }
+    const filed = file(e.session, e.routine?.name);
+    if (filed) e.filed = filed;
+    else { const as = standsAs(e); if (as) e.stands = as; }
+  }
+}
 const effortName = (e) => e || "None";
 // The skills the log put on a row's calls, without their plugin names. A row with several is one group of its own,
 // so the groups still add up to the meter. A routine's run logs no skills either way.
-const skillsOf = (e) => (e.routine ? "Not recorded" : [...new Set(e.skills.map((k) => k.slice(k.indexOf(":") + 1)))].sort().join(" + ") || "No skill");
+const skillsOf = (e) => (e.routine || e.traced ? "Not recorded" : [...new Set(e.skills.map((k) => k.slice(k.indexOf(":") + 1)))].sort().join(" + ") || "No skill");
 // A call's prompt size in bands of 100k tokens (0-99k, 100-199k, ...). The collector files calls by band, so a row's
 // largest size says which; a row from before sizes were collected has none.
 const BAND = 100000, NO_BAND = "Not recorded";
@@ -246,6 +413,13 @@ const bandName = (ctx) => { const n = Math.floor(ctx / BAND); return `${n * 100}
 const COSTS = [[0.01, "Under 1¢"], [0.05, "1¢ to 5¢"], [0.25, "5¢ to 25¢"], [1, "25¢ to $1"], [5, "$1 to $5"], [Infinity, "$5 or more"]];
 const NO_COST = "Not recorded";
 const costName = (usd) => (usd == null ? NO_COST : COSTS.find(([under]) => usd < under)[1]);
+// The routine (a named schedule) that started the work. A run known only from the fire ledger carries its name, and a
+// logged session the one the collector found for it. Scheduled work with no name on record is one group, and work no
+// schedule started is another. A session known only by its entrypoint label (a script's run) is neither: nothing on
+// record says whether a schedule started it, so it stands under that label.
+const UNNAMED = "Unnamed routine", NO_ROUTINE = "Not a routine";
+const isScheduled = (e) => !!(e.routine || e.session.scheduled || e.session.routine || e.parent === "routine");
+const routineOf = (e) => (e.routine ? e.routine.name : e.session.routine) || (isScheduled(e) ? UNNAMED : isEntry(e.parent) ? entryLabel(e.parent) : NO_ROUTINE);
 // The log's own labels, in words. A label this page does not know is shown as it is.
 const CLIENTS = { ios: "iPhone app", android: "Android app", desktop_app: "Desktop app", web_claude_ai: "Browser", web: "Browser", "claude-in-hearth": "Project chat", terminal: "Terminal", cli: "Terminal" };
 const TRIGGERS = { human: "A person", scheduled: "A schedule", task_notification: "Background task", "task-notification": "Background task", peer: "Another session", sdk: "Script", system: "The system" };
@@ -257,24 +431,74 @@ function appOf(e) {
   const entry = s.entry || "";
   if (entry.startsWith("claude-desktop")) return "Desktop app";
   if (entry === "cli") return "Terminal";
-  if (entry.startsWith("sdk")) return s.surface === "thread" ? "Project thread runner" : "Headless";
   if (entry === "local-agent" || s.root === "cowork") return "Cowork";
-  return "Not recorded";
+  // Any other program is named by its own label.
+  return entry || NO_ENTRY;
 }
 const PLACES = { windows: "Windows", wsl: "WSL", linux: "Linux", cowork: "Cowork", cloud: "Cloud" };
 const modelName = (m) => (m || "").replace(/^claude-/, "") || "Unknown";
 
+// ---------- the one order (the same lines in index.html and week.html; a test compares them) ----------
+// Every list of a dimension's values is put in order here: first the values with a place of their own (`known`), then
+// the others (by `rest`), then the buckets that stand for no value (`last`), in the order those are given.
+const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+function inOrder(keys, { known = [], rest = compareText, last = [] } = {}) {
+  const place = (k) => (last.includes(k) ? [2, last.indexOf(k)] : known.includes(k) ? [0, known.indexOf(k)] : [1, 0]);
+  return [...keys].sort((a, b) => {
+    const [g, i] = place(a), [h, j] = place(b);
+    return g - h || i - j || (g === 1 ? rest(a, b) || compareText(a, b) : 0);
+  });
+}
+// Models by size, and within a size from older to newer. The version is the name's short numbers; a date is not one.
+const MODEL_TIERS = ["haiku", "sonnet", "opus", "fable"];
+function compareModels(a, b) {
+  const read = (name) => {
+    const parts = String(name).toLowerCase().split(/[^a-z0-9]+/), tier = MODEL_TIERS.findIndex((t) => parts.includes(t));
+    return { tier: tier < 0 ? MODEL_TIERS.length : tier, version: tier < 0 ? [] : parts.filter((p) => /^\d{1,3}$/.test(p)).map(Number) };
+  };
+  const x = read(a), y = read(b);
+  if (x.tier !== y.tier) return x.tier - y.tier;
+  for (let i = 0; i < Math.max(x.version.length, y.version.length); i++) {
+    const d = (x.version[i] ?? -1) - (y.version[i] ?? -1);
+    if (d) return d;
+  }
+  return compareText(a, b);
+}
+// ---------- end of the one order ----------
+
+// Where each dimension's values stand. A dimension not named here (project, repo, skill and so on) has no order of its
+// own: its groups run by use over everything on record, ahead of the ones that say there is nothing to name.
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"], CONFIDENCE = ["low", "medium", "high"];
+const SCHEDULED = ["On demand", "Scheduled", "Script-run, unknown"];
+const NOTHING = ["No project", "No repo", "No skill", "No person", "Not recorded", UNNAMED, NO_ROUTINE, NO_ENTRY];
+// Entrypoint labels follow the surfaces in the order of their text, and the missing label comes after them.
+const ORDERS = {
+  surface: { known: SURFACES.map(([k]) => k), last: [ENTRY] },
+  parent: { known: SURFACES.map(([k]) => k), last: [ENTRY] },
+  model: { rest: compareModels, last: ["Unknown"] },
+  effort: { known: EFFORTS, last: ["None"] },
+  conf: { known: CONFIDENCE },
+  sched: { known: SCHEDULED },
+  where: { known: Object.values(PLACES), last: NOTHING },
+  band: { rest: (a, b) => parseInt(a) - parseInt(b), last: [NO_BAND] },
+  cost: { known: COSTS.map(([, k]) => k), last: [NO_COST] },
+};
+
 // The group an entry falls in under one dimension.
 function keyOf(e, dim) {
-  if (e.inferred) return e.surface === "guess" ? GUESS : NONE;
+  if (dim === "project" && e.timed) return e.timed;
+  if (e.inferred) return e.surface === "guess" ? GUESS : e.surface === "several" ? SEVERAL : NONE;
   const s = e.session;
   switch (dim) {
     case "surface": return e.surface;
     case "parent": return e.parent;
-    case "project": return s ? projectOf(s) : "No project";
+    case "project": return e.filed ? e.filed.name : e.stands ? e.stands : s ? projectOf(s) : "No project";
     case "repo": return s ? repoOf(s) : "No repo";
+    // Marked, so no session's key can pass for a routine's or for a group that names nothing.
+    case "session": return s ? "session:" + (s.key || s.id) : "routine:" + e.routine.name;
     case "skill": return skillsOf(e);
-    case "sched": return e.routine || s.scheduled || e.parent === "routine" ? "Scheduled" : e.parent === "headless" ? "Script-run, unknown" : "On demand";
+    case "sched": return isScheduled(e) ? "Scheduled" : isEntry(e.parent) ? "Script-run, unknown" : "On demand";
+    case "routine": return routineOf(e);
     case "where": return e.routine ? "Cloud" : named(PLACES, s.root);
     // A turn no person started was not driven from anywhere, whatever the last prompt came from.
     case "client": return e.routine || (e.trigger && e.trigger !== "human") ? "No person" : e.client ? named(CLIENTS, e.client) : "Not recorded";
@@ -288,34 +512,60 @@ function keyOf(e, dim) {
   }
 }
 
-// Groups of one dimension in drawing order, each with its label and color. Color goes with the name (ranked by use over
-// everything on record), so a filter, a zoom or another week never repaints a group.
-const FIXED = { sched: ["On demand", "Scheduled", "Script-run, unknown"], conf: ["high", "medium", "low"] };
+// Groups of one dimension in their one order, each with its label and color. Every chart, table, legend and list of
+// groups takes its order from here. Color goes with the name, not its place: a fixed color for a fixed value, else by
+// use over everything on record, so a filter, a zoom or another week never repaints a group.
+// Worked out once for each list of entries: sorting asks again and again, and a new load brings a new list.
+const GROUPS = new WeakMap();
 function groups(dim, all) {
+  if (!GROUPS.has(all)) GROUPS.set(all, new Map());
+  const made = GROUPS.get(all);
+  if (!made.has(dim)) made.set(dim, makeGroups(dim, all));
+  return made.get(dim);
+}
+function makeGroups(dim, all) {
+  const order = Object.hasOwn(ORDERS, dim) ? ORDERS[dim] : null;
+  const total = new Map();
+  for (const e of all) if (!e.inferred || (dim === "project" && e.timed)) { const k = keyOf(e, dim); total.set(k, (total.get(k) || 0) + e.points); }
+  const byUse = [...total].sort((a, b) => b[1] - a[1] || compareText(a[0], b[0])).map(([k]) => k);
+  const nth = (i) => (i >= 0 && i < 8 ? `var(--c${i})` : "var(--other)");
   let named;
-  if (dim === "surface" || dim === "parent") named = SURFACES.map(([k]) => [k, SURFACE.get(k).label, SURFACE.get(k).color]);
-  else if (dim === "band") {
-    // In size order, not by use, with a color for each of the first eight bands.
-    const seen = new Set();
-    for (const e of all) if (!e.inferred) seen.add(keyOf(e, dim));
-    const order = [...seen].sort((a, b) => (a === NO_BAND) - (b === NO_BAND) || parseInt(a) - parseInt(b));
-    named = order.map((k, i) => [k, k, k === NO_BAND || i >= 8 ? "var(--other)" : `var(--c${i})`]);
+  if (dim === "surface" || dim === "parent") named = SURFACES.map(([k]) => [k, SURFACE.get(k).label, SURFACE.get(k).color])
+    .concat(inOrder([...total.keys()].filter(isEntry), order).map((k) => [k, entryLabel(k), k.startsWith(ENTRY + "sdk") ? "var(--c4)" : "var(--other)"]));
+  else if (dim === "conf" || dim === "sched") {
+    const color = dim === "conf" ? { high: 0, medium: 1, low: 4 } : { "On demand": 0, Scheduled: 1, "Script-run, unknown": 4 };
+    named = order.known.map((k) => [k, k[0].toUpperCase() + k.slice(1), `var(--c${color[k]})`]);
   }
-  else if (dim === "cost") {
-    // Cheapest first, and a band keeps its color whichever others are on record.
-    const seen = new Set();
-    for (const e of all) if (!e.inferred) seen.add(keyOf(e, dim));
-    named = COSTS.map(([, k], i) => [k, k, `var(--c${i})`]).concat([[NO_COST, NO_COST, "var(--other)"]]).filter(([k]) => seen.has(k));
+  // A color for each of the first eight bands by size.
+  else if (dim === "band") named = inOrder(total.keys(), order).map((k, i) => [k, k, k === NO_BAND ? "var(--other)" : nth(i)]);
+  // A cost band keeps its color whichever others are on record.
+  else if (dim === "cost") named = inOrder(total.keys(), order).map((k) => [k, k, k === NO_COST ? "var(--other)" : `var(--c${order.known.indexOf(k)})`]);
+  // A session is named as everywhere else on the page; two that share a name are told apart by their short ids.
+  else if (dim === "session") {
+    const names = new Map(), uses = new Map();
+    for (const e of all) {
+      if (e.inferred) continue;
+      const k = keyOf(e, dim);
+      if (!names.has(k)) names.set(k, e.session ? [sessionName(e.session), e.session.id] : [e.routine.name, null]);
+    }
+    for (const [name] of names.values()) uses.set(name, (uses.get(name) || 0) + 1);
+    named = inOrder(byUse, { rest: (a, b) => byUse.indexOf(a) - byUse.indexOf(b) }).map((k) => {
+      const [name, id] = names.get(k);
+      return [k, uses.get(name) > 1 && id ? `${name} · ${id}` : name, nth(byUse.indexOf(k))];
+    });
   }
-  else if (Object.hasOwn(FIXED, dim)) named = FIXED[dim].map((k, i) => [k, k[0].toUpperCase() + k.slice(1), `var(--c${[0, 1, 4][i]})`]);
   else {
-    const total = new Map();
-    for (const e of all) if (!e.inferred) { const k = keyOf(e, dim); total.set(k, (total.get(k) || 0) + e.points); }
-    named = [...total].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([k], i) => [k, k, /^No[t ]/.test(k) ? "var(--other)" : i < 8 ? `var(--c${i})` : "var(--other)"]);
+    // Under Routine, the entrypoint labels stand after the routines that have names and before the groups that name nothing.
+    const labels = dim === "routine" ? inOrder(new Set(all.filter((e) => !e.inferred && !e.routine && isEntry(e.parent)).map((e) => entryLabel(e.parent)))).filter((k) => !NOTHING.includes(k)) : [];
+    const keys = order ? inOrder(byUse, order) : inOrder(byUse, { rest: (a, b) => byUse.indexOf(a) - byUse.indexOf(b), last: labels.concat(NOTHING) });
+    named = keys.map((k) => [k, k, /^No[t ]/.test(k) ? "var(--other)" : nth(byUse.indexOf(k))]);
   }
   return named.map(([key, label, color]) => ({ key, label, color })).concat(
-    { key: GUESS, label: "Cloud, inferred", color: "var(--c5)", hatch: true }, { key: NONE, label: "Not logged", color: "var(--other)", hatch: true });
+    { key: SEVERAL, label: "Cloud, one of several sessions", color: "var(--c6)", hatch: true }, { key: GUESS, label: "Cloud, inferred", color: "var(--c5)", hatch: true },
+    { key: NONE, label: "Chats or other apps, inferred", color: "var(--other)", hatch: true });
 }
+// Some of one dimension's keys, put in the order of its groups.
+const sortKeys = (dim, keys, all = state.all) => inOrder(keys, { known: groups(dim, all).filter((g) => !g.hatch).map((g) => g.key), last: [SEVERAL, GUESS, NONE] });
 
 // A queued estimate that the meter has not shown within this long is dropped (the meter moves in whole points).
 const CREDIT_SECONDS = 3 * HOUR;
@@ -350,21 +600,29 @@ function validate(doc) {
   need(str(doc.generated_at) && Number.isFinite(Date.parse(doc.generated_at)), "generated_at");
   need(num(doc.usd_per_point) && doc.usd_per_point > 0, "usd_per_point");
   need(onum(doc.pending_cloud), "pending_cloud");
+  need(onum(doc.pending_files), "pending_files");
   need(ostr(doc.weights), "weights");
   list(doc.roots, "roots", 20, (r) => obj(r) && str(r.name) && typeof r.ok === "boolean");
   list(doc.meter, "meter", MAX_LIST, (m) => Array.isArray(m) && num(m[0]) && num(m[1]) && onum(m[2]) && onum(m[3]));
   list(doc.models, "models", 200, str);
   list(doc.efforts, "efforts", 50, str);
-  list(doc.sessions, "sessions", MAX_LIST, (s) => obj(s) && ostr(s.project) && ostr(s.entry) && ostr(s.origin) && (s.scheduled == null || typeof s.scheduled === "boolean") && ostr(s.key) && str(s.id) && ostr(s.title) && str(s.surface) && ostr(s.repo) && ostr(s.branch) && ostr(s.kind) && ostr(s.root) && Array.isArray(s.prs) && s.prs.length <= 20 && s.prs.every(str));
+  list(doc.sessions, "sessions", MAX_LIST, (s) => obj(s) && ostr(s.project) && ostr(s.entry) && ostr(s.origin) && (s.scheduled == null || typeof s.scheduled === "boolean") && ostr(s.routine) && ostr(s.key) && str(s.id) && ostr(s.title) && str(s.surface) && ostr(s.repo) && ostr(s.branch) && ostr(s.kind) && ostr(s.root) && Array.isArray(s.prs) && s.prs.length <= 20 && s.prs.every(str));
   list(doc.agents, "agents", MAX_LIST, (a) => obj(a) && ostr(a.key) && str(a.id) && ostr(a.type) && ostr(a.desc));
   const idx = (i, n) => Number.isInteger(i) && i >= 0 && i < n;
   list(doc.rows, "rows", MAX_ROWS, (r) => Array.isArray(r) && r.length >= 14 && num(r[0]) && idx(r[1], doc.sessions.length) && (r[2] === -1 || idx(r[2], doc.agents.length)) &&
     idx(r[3], doc.models.length) && idx(r[4], doc.efforts.length) && [5, 6, 7, 8, 9, 10].every((k) => num(r[k]) && r[k] >= 0) && onum(r[11]) && onum(r[12]) &&
     Array.isArray(r[13]) && r[13].length <= 8 && r[13].every((t) => Array.isArray(t) && str(t[0]) && num(t[1])) &&
-    (r[14] == null || (Array.isArray(r[14]) && r[14].length <= 8 && r[14].every(str))) && ostr(r[15]) && ostr(r[16]) && onum(r[17]) && onum(r[18]));
+    (r[14] == null || (Array.isArray(r[14]) && r[14].length <= 8 && r[14].every(str))) && ostr(r[15]) && ostr(r[16]) && onum(r[17]) && onum(r[18]) && (r[19] == null || (num(r[19]) && r[19] >= 0)));
+  // Use the service counted for one session beyond its log: [from, to, session, points], then the tokens.
+  list(doc.gaps ?? [], "gaps", MAX_LIST, (g) => Array.isArray(g) && num(g[0]) && num(g[1]) && g[1] >= g[0] && idx(g[2], doc.sessions.length) && num(g[3]) && g[3] >= 0 && (g[8] == null || (num(g[8]) && g[8] >= 0)));
+  const duet = doc.duet_credit;
+  need(duet == null || (obj(duet) && ["start", "reset", "until", "hide_after", "weekly_usd"].every((k) => num(duet[k]))), "duet_credit");
+  // Duet's own readings [time, used, estimate then] and each week's ratio [week start, ratio, time of its reading]; both optional.
+  const triples = (v) => v == null || (Array.isArray(v) && v.every((x) => Array.isArray(x) && x.length === 3 && x.every(num)));
+  need(duet == null || (triples(duet.readings) && triples(duet.ratios) && (duet.ratios || []).every((x) => x[1] > 0)), "duet_credit readings");
   // Window sizes the collector was told about (config.json timeline.contextWindows): model name to tokens.
   need(doc.context_windows == null || (obj(doc.context_windows) && Object.keys(doc.context_windows).length <= 20 && Object.entries(doc.context_windows).every(([k, v]) => k.length <= 80 && num(v) && v >= 1000)), "context_windows");
-  list(doc.cloud, "cloud", MAX_LIST, (c) => Array.isArray(c) && ostr(c[3]) && str(c[0]) && Array.isArray(c[1]) && c[1].length <= 6000 && c[1].every(num) && Array.isArray(c[2]) && c[2].length <= 8 && c[2].every(str));
+  list(doc.cloud, "cloud", MAX_LIST, (c) => Array.isArray(c) && ostr(c[3]) && onum(c[5]) && str(c[0]) && Array.isArray(c[1]) && c[1].length <= 6000 && c[1].every(num) && Array.isArray(c[2]) && c[2].length <= 8 && c[2].every(str) && (c[4] == null || (Array.isArray(c[4]) && c[4].length <= 8 && c[4].every(str))));
   list(doc.routines, "routines", MAX_LIST, (c) => Array.isArray(c) && num(c[0]) && num(c[1]) && ostr(c[2]) && ostr(c[3]) && onum(c[4]));
   return doc;
 }
@@ -379,7 +637,9 @@ function rowConfidence(points, assumed) {
 // Everything with a time and a cost, as one list: logged calls from this machine, and logged cloud routine runs
 // (spread evenly over the buckets they ran in, priced from their dollar cost).
 function entries(doc) {
-  const out = doc.rows.map((r) => {
+  // A row Claude Duet's credit paid for (its dollars in place 19) never touched the plan meter, so it is no part of
+  // anything measured in percent of the week, the scaling included. duetWeek() shows it in dollars.
+  const out = doc.rows.filter((r) => !doc.duet_credit || r[19] == null).map((r) => {
     const s = doc.sessions[r[1]], a = r[2] < 0 ? null : doc.agents[r[2]];
     const parent = surfaceOf(s);
     return { t: r[0], surface: a ? "subagent" : parent, parent, session: s, agent: a, lane: `${r[1]}/${r[2]}`,
@@ -391,7 +651,7 @@ function entries(doc) {
     const first = floorTo(start, BUCKET), n = Math.min(288, Math.max(1, Math.ceil((end - first) / BUCKET)));
     const points = usd == null ? 0 : usd / doc.usd_per_point;
     for (let k = 0; k < n; k++) {
-      out.push({ t: first + k * BUCKET, surface: "routine", parent: "routine", routine: { name: name || "routine", usd, start, end }, lane: "routine/" + i, model: model || "", effort: "",
+      out.push({ t: first + k * BUCKET, surface: "routine", parent: "routine", routine: { name: name || UNNAMED, usd, start, end }, lane: "routine/" + i, model: model || "", effort: "",
         calls: null, points: points / n, weighted: usd != null, confidence: usd == null ? "low" : "medium", tools: [], skills: [] });
     }
   });
@@ -459,7 +719,12 @@ function cloudNear(doc, from, to) {
 // nothing known. Covered plus unexplained always equals the meter's own rise.
 function infer(doc, list) {
   const extra = [], covered = [], resets = [], queue = [], seen = new Set();
-  for (const [, times] of doc.cloud) for (const t of times) for (let a = floorTo(t - CLOUD_NEAR, BUCKET); a <= t + CLOUD_NEAR; a += BUCKET) seen.add(a);
+  // A trace from before the time up to which the service's count for its session matched the session's log (c[5]) is
+  // left out: every token that session used by then is logged, so it cannot be where unexplained rise came from.
+  for (const [, times, , , , matched] of doc.cloud) for (const t of times) {
+    if (matched != null && t <= matched) continue;
+    for (let a = floorTo(t - CLOUD_NEAR, BUCKET); a <= t + CLOUD_NEAR; a += BUCKET) seen.add(a);
+  }
   const spare = [];   // every queued estimate, to pay from later what is left of it
   let next = 0, prev = null, era = 0;
   for (const [t, used, , reset] of doc.meter) {
@@ -507,13 +772,57 @@ function infer(doc, list) {
     if (e.points > 1e-9) kept.push(e);
   }
   covered.sort((a, b) => a.t - b.t);
-  return { extra: kept, covered, resets };
+  const { still, traced } = trace(doc, kept);
+  return { extra: still, traced, covered, resets };
+}
+
+// Tracing what is still unexplained back to a session. For a cloud session the service keeps its own count of tokens,
+// and the collector publishes where that count is more than the session's log shows (doc.gaps): which session, the
+// span the difference arose in, and the most it can come to at the weights. The rule: five minutes of unexplained rise
+// are put down to a session only when it is the one session with something left of such a difference within
+// CLOUD_NEAR of them, and only up to what is left. With two or more such sessions the rise is put down to all of them
+// together ("several", still inferred), up to what is left of their differences together, and never shared out among
+// them: which one used it is not known. What is left of their differences is spent in the order the differences arose,
+// only so that the same tokens are never counted twice. With none, the rise stays as it was. The amount is the
+// meter's own, so the week's total does not change, and nothing logged is rescaled.
+function trace(doc, kept) {
+  const gaps = (doc.gaps || []).filter((g) => !doc.duet_credit || g[8] == null).map(([from, to, at, points]) => ({ from, to, at, left: points }));
+  const still = [], traced = [];
+  for (const e of kept) {
+    // A difference spent in full on one session's own rise can no longer be where a rise came from. One that went to
+    // several sessions together still can: it is not known which of them that rise came out of.
+    const near = gaps.filter((g) => (g.left > 1e-9 || g.shared) && g.from - CLOUD_NEAR < e.t + BUCKET && g.to + CLOUD_NEAR >= e.t);
+    // Several differences of one session are one candidate, used in the order they arose.
+    const one = near.length > 0 && near.every((g) => g.at === near[0].at);
+    let take = 0;
+    for (const g of near) { const part = Math.min(e.points - take, g.left); if (part > 0) { g.left -= part; take += part; } }
+    if (take > 1e-9 && !one) {
+      for (const g of near) g.shared = true;
+      still.push({ ...e, surface: "several", lane: "inferred/several", points: take, sessions: new Set(near.map((g) => g.at)).size });
+    } else if (take > 1e-9) {
+      const s = doc.sessions[near[0].at], parent = surfaceOf(s);
+      // The session is known; the model, the effort and the calls are not, so those read as not recorded.
+      traced.push({ t: e.t, surface: parent, parent, session: s, agent: null, lane: `${near[0].at}/-1`, model: "", effort: "", calls: 0, input: 0, write: 0, read: 0, output: 0,
+        points: take, weighted: true, confidence: "low", assumed: null, tools: [], skills: [], client: "", trigger: "", ctx: 0, ctxLast: 0, cost: null, traced: true });
+    }
+    if (e.points - take > 1e-9) still.push(take > 0 ? { ...e, points: e.points - take } : e);
+  }
+  return { still, traced };
 }
 
 // Weekly windows, oldest first, from the meter's reset times; without a meter, one window ending after the last row.
-function weeks(doc) {
-  const ends = [...new Set(doc.meter.filter((m) => m[3] != null).map((m) => Math.round(m[3] / HOUR) * HOUR))].sort((a, b) => a - b);
+// With `archive` (the sealed weeks the index lists), the windows reach back to the first of them: their reset times
+// count too, and where no meter reading says when a week reset, one is assumed every seven days.
+function weeks(doc, archive) {
+  const blocks = archive ? archive.blocks : [];
+  const resets = doc.meter.filter((m) => m[3] != null).map((m) => m[3]).concat(...blocks.map((b) => b.resets));
+  const ends = [...new Set(resets.map((t) => Math.round(t / HOUR) * HOUR))].sort((a, b) => a - b);
   if (!ends.length && doc.rows.length) ends.push(floorTo(doc.rows[doc.rows.length - 1][0], 86400) + 86400);
+  if (blocks.length && ends.length) {
+    const first = Math.min(...blocks.map((b) => b.from));
+    while (ends[0] - WEEK > first) ends.unshift(ends[0] - WEEK);
+    for (let i = 1; i < ends.length; i++) if (ends[i] - ends[i - 1] > 1.5 * WEEK) ends.splice(i, 0, ends[i - 1] + WEEK);
+  }
   return ends.map((end) => ({ start: end - WEEK, end }));
 }
 
@@ -522,19 +831,70 @@ function weekModel(doc, all, week, split) {
   const list = all.filter(inWeek);
   const meter = doc.meter.filter((m) => m[0] >= week.start && m[0] < week.end);
   const sum = (a) => a.reduce((t, e) => t + e.points, 0);
-  const estimated = sum(list.filter((e) => !e.inferred));
-  const covered = split.covered.filter(inWeek), extra = list.filter((e) => e.inferred);
+  const estimated = sum(list.filter((e) => !e.inferred && !e.traced));
+  // Traced use is sized by the meter like inferred use, so it is neither part of the estimate nor rescaled.
+  const covered = split.covered.filter(inWeek), extra = list.filter((e) => e.inferred || e.traced);
   // The conversion from tokens to percent is approximate, so every logged figure is scaled to what the meter can hold:
   // the logged entries then add up to the part of the meter the logs account for. Never scaled up: a shortfall is
   // use with no log, which stays in "inferred".
-  const scale = estimated > 0 ? Math.min(1, sum(covered) / estimated) : 1;
-  const scaled = scale === 1 ? list : list.map((e) => (e.inferred ? e : { ...e, points: e.points * scale }));
+  const scale = meter.length && estimated > 0 ? Math.min(1, sum(covered) / estimated) : 1;
+  const scaled = scale === 1 ? list : list.map((e) => (e.inferred || e.traced ? e : { ...e, points: e.points * scale }));
   const last = meter.length ? meter[meter.length - 1] : null;
   const pace = last ? Math.min(100, ((last[0] - week.start) / WEEK) * 100) : null;
   // Only the oldest week on record can start above zero.
   const before = meter.length && meter[0] === doc.meter[0] ? meter[0][1] : 0;
-  return { week, list: scaled, scale, meter, before, estimated, covered: sum(covered), inferred: sum(extra), climb: covered.concat(extra).sort((a, b) => a.t - b.t),
+  return { week, list: scaled, scale, meter, before, estimated, covered: sum(covered), inferred: sum(extra.filter((e) => e.inferred)), traced: sum(extra.filter((e) => e.traced)), climb: (meter.length ? covered.concat(extra) : list.slice()).sort((a, b) => a.t - b.t), unmetered: !meter.length && list.length > 0,
     resets: split.resets.filter((t) => t >= week.start && t < week.end), used: last ? last[1] : null, pace, at: last ? last[0] : null };
+}
+
+// What Claude Duet's credit paid for in one week, by session, or null when there is nothing to show. A week that is
+// over is shown for good; the week still running only until the date the live display is hidden.
+function duetWeek(doc, week, now) {
+  const credit = doc.duet_credit;
+  if (!credit || week.end <= credit.start || week.start >= credit.until || (now >= credit.hide_after && week.end > now)) return null;
+  // The credit's own week (7 days from a weekly reset, as the collector fills it) that most of this one falls in, so the
+  // total is never measured against the wrong week's amount.
+  const from = credit.reset + Math.floor((week.start + WEEK / 2 - credit.reset) / WEEK) * WEEK, to = from + WEEK;
+  const by = new Map(), paid = [];
+  let spent = 0;
+  const add = (t, at, usd) => { if (usd != null && t >= from && t < to) { spent += usd; paid.push([t, usd]); by.set(at, (by.get(at) || 0) + usd); } };
+  for (const r of doc.rows) add(r[0], r[1], r[19]);
+  for (const g of doc.gaps || []) add(g[0], g[2], g[8]);
+  // The collector's calibration: the latest ratio of Duet's own figure to the estimate, from this week or one before.
+  let ratio = 1, ratioAt = null;
+  for (const [start, r, at] of credit.ratios || []) if (start <= from) { ratio = r; ratioAt = at; }
+  const readings = (credit.readings || []).filter(([t]) => t >= from && t < to && t <= now).map(([t, used, est]) => ({ t, used, est }));
+  // What the credit has paid, at the calibrated rate, as it built up through the week.
+  let cum = 0;
+  const series = [[Math.max(from, credit.start), 0]].concat(paid.sort((a, b) => a[0] - b[0]).map(([t, usd]) => [t, Math.min(credit.weekly_usd, (cum += usd) * ratio)]));
+  return { spent, weekly: credit.weekly_usd, ratio, ratioAt, from, to, readings, series,
+    calibrated: Math.min(credit.weekly_usd, spent * ratio), official: readings.length ? readings[readings.length - 1] : null,
+    work: [...by].sort((a, b) => b[1] - a[1]).map(([at, usd]) => ({ session: doc.sessions[at], usd })) };
+}
+// The credit week as a small chart: what it paid as it built up, Duet's own readings as dots, the weekly amount as a rule.
+function duetChart(d) {
+  if (d.series.length < 2 && !d.readings.length) return "";
+  const W = 320, Hh = 64, top = Math.max(d.weekly, ...d.readings.map((r) => r.used)) * 1.08;
+  const x = (t) => ((t - d.from) / (d.to - d.from)) * W, y = (v) => Hh - (v / top) * Hh;
+  let path = "";
+  d.series.forEach(([t, v], i) => { path += i ? `H${x(t).toFixed(1)}V${y(v).toFixed(1)}` : `M${x(t).toFixed(1)},${y(v).toFixed(1)}`; });
+  const dots = d.readings.map((r) => `<circle class="said" cx="${x(r.t).toFixed(1)}" cy="${y(r.used).toFixed(1)}" r="3"><title>Duet said $${r.used.toFixed(2)} used, ${fStamp(r.t)}</title></circle>`).join("");
+  return `<svg class="duetline" viewBox="0 -4 ${W} ${Hh + 8}" role="img" aria-label="What the credit paid through the week, against its weekly amount">
+    <line class="cap" x1="0" x2="${W}" y1="${y(d.weekly).toFixed(1)}" y2="${y(d.weekly).toFixed(1)}"/><path class="cum" d="${path}"/>${dots}</svg>`;
+}
+// The five largest pieces of Duet work are listed; the rest open under them (`open` keeps them open across redraws).
+function duetBlock(d, open = false) {
+  if (!d) return "";
+  const usd = (n) => "$" + n.toFixed(2), pct = (n) => (n * 100).toFixed(1) + "%";
+  const item = (w) => `<li>${esc(sessionName(w.session))} <span class="sub">≈${usd(w.usd)}</span></li>`;
+  const scaled = d.ratio !== 1;
+  const said = d.official
+    ? `<p>Duet said <b>${usd(d.official.used)}</b> used, ${fStamp(d.official.t)}.${scaled ? ` The logs at list prices came to ${pct(1 / d.ratio)} of Duet’s figure, so this week’s estimate is scaled ${d.ratio > 1 ? "up" : "down"} by ${pct(Math.abs(d.ratio - 1))}.` : ""}</p>`
+    : scaled ? `<p class="sub">Scaled ${d.ratio > 1 ? "up" : "down"} by ${pct(Math.abs(d.ratio - 1))}, as Duet’s own figure was on ${fStamp(d.ratioAt)}.</p>` : "";
+  return `<h2>Claude Duet credit <span class="sub">week, ${scaled ? "calibrated " : ""}estimate</span></h2>
+    <p>≈<b>${usd(d.calibrated)}</b> of ${usd(d.weekly)} paid by the credit${d.calibrated >= d.weekly ? " (used up: later Duet work counts against the plan)" : ""}</p>${said}${duetChart(d)}
+    <ul>${d.work.slice(0, 5).map(item).join("")}</ul>${d.work.length > 5 ? `<details class="more"${open ? " open" : ""}><summary data-duet="1">${d.work.length - 5} smaller</summary><ul>${d.work.slice(5).map(item).join("")}</ul></details>` : ""}
+    <p class="sub">Duet’s logged tokens at list prices${scaled ? ", scaled by Duet’s own reading for the total (each piece of work is at list prices)" : ""}. Not counted in any percentage on this page, or in the scaling. The credit covers most Duet work, not all, so some of this may still have used plan limits.</p>`;
 }
 
 // Where the week is heading if the rest of it goes like the part so far.
@@ -620,11 +980,56 @@ function busiest(list, week, span) {
 const RATES = [["hour", "Hour"], ["day", "Day"], ["both", "Both"]];
 const rateOf = (v) => (RATES.some(([k]) => k === v) ? v : "hour");
 function savedRate() { try { return rateOf(localStorage.getItem("rateBy")); } catch { return "hour"; } }
-const state = { doc: null, all: null, split: null, week: -1, span: 3 * HOUR, from: null, bucket: null, lane: null, dim: "parent", filters: {}, cross: "where", depth: null, layer: null, tower: null, cube: null, err: null, hours: null, groups: [], rateBy: savedRate(), refresh: null, full: false };
+
+// ---------- the order ----------
+// The page is read by one ordered list of different categories, at least one: level 1 slices everything, level 2
+// is the table's columns, level 3 the model's third slice, and Totals nest through all of them.
+const isDim = (k) => typeof k === "string" && DIMS.some(([d]) => d === k);
+const validOrder = (v) => Array.isArray(v) && v.length > 0 && v.length <= DIMS.length && v.every(isDim) && new Set(v).size === v.length;
+const DEFAULT_ORDER = ["parent", "where"];
+// Each change gives a new order and leaves the old one as it was.
+const ORDER = {
+  // A tap on the strip: a category already in the order comes to the front; another takes level 1's place.
+  front: (order, dim) => (order.includes(dim) ? [dim, ...order.filter((k) => k !== dim)] : [dim, ...order.slice(1)]),
+  add: (order, dim) => (order.includes(dim) ? order : [...order, dim]),
+  // The last level stays: there is always something to slice by.
+  remove: (order, dim) => (order.length > 1 ? order.filter((k) => k !== dim) : order),
+  // To a place among the others, counted from 0.
+  move(order, dim, to) {
+    if (!order.includes(dim)) return order;
+    const rest = order.filter((k) => k !== dim);
+    rest.splice(Math.max(0, Math.min(rest.length, to)), 0, dim);
+    return rest;
+  },
+  // The table's selects: a category already in the order moves to that level; another takes the level's place, or
+  // is added when the order is not that long yet.
+  put: (order, at, dim) => (order.includes(dim) ? ORDER.move(order, dim, at) : at < order.length ? order.map((k, i) => (i === at ? dim : k)) : [...order, dim]),
+  trim: (order, levels) => order.slice(0, Math.max(1, levels)),
+};
+// The order is kept on the device, and what comes back is checked like any other input.
+function savedOrder() {
+  try { const v = JSON.parse(localStorage.getItem("sliceOrder")); return validOrder(v) ? v : DEFAULT_ORDER.slice(); }
+  catch { return DEFAULT_ORDER.slice(); }
+}
+// The first three levels have names of their own; they are read from the order, so they cannot disagree with it.
+const state = { doc: null, all: null, split: null, week: -1, span: 3 * HOUR, from: null, bucket: null, lane: null, order: savedOrder(), filters: {}, layer: null, tower: null, cube: null, err: null, hours: null, groups: [], rateBy: savedRate(), refresh: null, full: false, opened: new Set(), lists: {}, duetAll: false,
+  get dim() { return this.order[0]; }, get cross() { return this.order[1] ?? null; }, get depth() { return this.order[2] ?? null; } };
+function setOrder(next) {
+  if (!validOrder(next) || (next.length === state.order.length && next.every((k, i) => k === state.order[i]))) return false;
+  const third = state.depth;
+  state.order = next;
+  state.lane = null; state.tower = null;
+  // A new third slice has other groups to lift out, and choosing one retries a model that failed to load.
+  if (state.depth !== third) { state.layer = null; if (state.depth) cube3d.again(); }
+  try { localStorage.setItem("sliceOrder", JSON.stringify(next)); } catch { /* the order lasts this visit */ }
+  return true;
+}
+// Said aloud for a screen reader after the order row changes it.
+function sayOrder() { $("#said").textContent = "Order: " + state.order.map(dimName).join(", then ") + "."; }
 
 const title = (e) => {
   if (e.routine) return e.routine.name;
-  if (e.inferred) return e.surface === "guess" ? "Cloud sessions (inferred)" : "No record (inferred)";
+  if (e.inferred) return e.surface === "guess" ? "Cloud sessions (inferred)" : e.surface === "several" ? `One of ${e.sessions} cloud sessions (inferred)` : "Chats or other apps (inferred)";
   if (e.agent) return e.agent.desc || e.agent.type || "subagent " + e.agent.id;
   return sessionName(e.session);
 };
@@ -648,7 +1053,7 @@ function sessionName(s) {
 
 const groupOf = (key) => state.groups.find((g) => g.key === key) || { key, label: key, color: "var(--other)" };
 const sw = (g) => `<span class="sw${g.hatch ? " hatch" : ""}" style="background-color:${g.color}"></span>`;
-const patternId = (g) => "h-" + (g.key === GUESS ? "cloud" : "none");
+const patternId = (g) => "h-" + (g.key === GUESS ? "cloud" : g.key === SEVERAL ? "several" : "none");
 const fill = (g) => (g.hatch ? `url(#${patternId(g)})` : g.color);
 const defs = () => `<defs>${state.groups.filter((g) => g.hatch).map((g) => `<pattern id="${patternId(g)}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="${g.color}"/><rect width="1.6" height="5" fill="var(--sheet)"/></pattern>`).join("")}</defs>`;
 // Filters stay when the slice changes, so one slice can be read within a group of another.
@@ -766,8 +1171,33 @@ function climbAreas(m, x, y) {
   return g;
 }
 
-// The steepest climbs of the week: the largest meter rises over three hours, at least six hours apart, each with the
-// work that took most of it.
+// What one rise of the meter was, from the parts the climb draws for it, so they add up as the meter does. More than
+// half with no log says which kind; else the one session or routine that took at least half; else how many shared it
+// and the largest.
+function riseWhat(parts) {
+  const by = new Map();
+  let total = 0, cloud = 0, none = 0, away = true;
+  for (const part of parts) {
+    const e = part.src || part;
+    total += part.points;
+    if (e.inferred) { if (e.surface === "guess" || e.surface === "several") cloud += part.points; else none += part.points; continue; }
+    const key = e.session || e.routine.name;
+    let w = by.get(key);
+    if (!w) by.set(key, (w = { e, points: 0 }));
+    w.points += part.points;
+    away &&= keyOf(e, "where") === PLACES.cloud;
+  }
+  if (cloud + none > total / 2) return cloud >= none ? "cloud use with no log (inferred)" : "not logged: source unknown";
+  const [top] = [...by.values()].sort((a, b) => b.points - a.points);
+  if (!top) return "not logged: source unknown";
+  const name = top.e.session ? sessionName(top.e.session) : top.e.routine.name;
+  if (by.size === 1 || top.points >= total / 2) return name;
+  return `${by.size} ${away ? "cloud sessions" : "sessions"}, most: ${name}`;
+}
+
+// The steepest climbs of the week: the largest meter rises over three hours, at least six hours apart, each with what
+// it was. Under a filter that is said of what the filter shows, and a rise with none of it says so: use that is only
+// filtered out is not use with no log.
 function rises(m, n = 3) {
   const found = [];
   let j = 0;
@@ -783,10 +1213,8 @@ function rises(m, n = 3) {
     if (picked.every((p) => f.from >= p.to + 3 * HOUR || f.to <= p.from - 3 * HOUR)) picked.push(f);
   }
   return picked.map((p) => {
-    const inside = m.list.filter((e) => e.t >= p.from - BUCKET && e.t < p.to);
-    const top = topWork(inside, 1)[0];
-    const unknown = inside.filter((e) => e.inferred).reduce((a, e) => a + e.points, 0);
-    return { ...p, what: top && top.points >= unknown ? top.name : "mostly not logged here" };
+    const parts = m.climb.filter((c) => c.t >= p.from - BUCKET && c.t < p.to && matches(c.src || c));
+    return { ...p, what: parts.length || !filtered() ? riseWhat(parts) : "none of it in this filter" };
   }).sort((a, b) => a.to - b.to);
 }
 const short = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
@@ -869,7 +1297,7 @@ function weekCharts(m) {
   }
   if (m.at != null) c += `<circle cx="${x(m.at)}" cy="${cy(m.used)}" r="5" fill="var(--mark)" stroke="var(--sheet)" stroke-width="2"/><text x="${x(m.at) - 8}" y="${cy(m.used) - 10}" text-anchor="end" style="font-size:14px;fill:var(--ink)">${m.used}%</text>`;
   // Labels sit above and left of their rise, where a rising line leaves the chart empty.
-  state.rises = rises({ ...m, list: shownOnly(m.list) });
+  state.rises = rises(m);
   let above = null;
   state.rises.forEach((p, i) => {
     const px = x(p.to), py = cy(p.at);
@@ -905,8 +1333,23 @@ function filterBar() {
     `<button data-drop="${esc(dim)}">${esc(dimName(dim))}: ${esc(labelIn(dim, key, state.all))} ✕</button>`).join("")}</div>`;
 }
 
-// One slice against another: every cell, and each row's and column's total, largest first.
-function crossed(parts, downDim, acrossDim) {
+// The order row, under the strip: a chip for each level with a grip to move it by and a ✕ to take it out (the last
+// level has none), then a + that adds one of the categories not in the order yet.
+const DOTS = '<svg class="dots" viewBox="0 0 8 16" aria-hidden="true"><path d="M2 3h.01M6 3h.01M2 8h.01M6 8h.01M2 13h.01M6 13h.01"/></svg>';
+const THEN = '<svg class="then" viewBox="0 0 10 14" aria-hidden="true"><path d="M2 2l5 5-5 5"/></svg>';
+function orderRow() {
+  const n = state.order.length, rest = DIMS.filter(([k]) => !state.order.includes(k));
+  const chips = state.order.map((k, i) => {
+    const name = esc(dimName(k));
+    return `<span class="step">${i ? THEN : ""}<span class="lvl${i ? "" : " first"}"><button class="grip" data-grip="${esc(k)}" aria-label="${name}, level ${i + 1} of ${n}.${n > 1 ? " Left and Right arrows move it." : ""}">${DOTS}${name}</button>${n > 1 ? `<button class="x" data-unlevel="${esc(k)}" aria-label="Remove ${name}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>` : ""}</span></span>`;
+  }).join("");
+  const add = rest.length ? `<label class="add"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><select data-add aria-label="Then by another category"><option value="">Then by…</option>${rest.map(([k, name]) => `<option value="${esc(k)}">${esc(name)}</option>`).join("")}</select></label>` : "";
+  return `<div class="order${n > 1 ? "" : " solo"}" role="group" aria-label="Order">${chips}${add}<span class="slot" hidden></span></div>`;
+}
+
+// One slice against another: every cell, and each row's and column's total. The rows and columns to show are the
+// largest ones, up to the limits, each side in its dimension's own order.
+function crossed(parts, downDim, acrossDim, maxDown = Infinity, maxAcross = Infinity) {
   const cells = new Map(), rows = new Map(), cols = new Map();
   for (const e of parts) {
     const r = keyOf(e, downDim), c = keyOf(e, acrossDim), k = r + "\u0000" + c;
@@ -914,8 +1357,9 @@ function crossed(parts, downDim, acrossDim) {
     rows.set(r, (rows.get(r) || 0) + e.points);
     cols.set(c, (cols.get(c) || 0) + e.points);
   }
-  const order = (map) => [...map].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([k]) => k);
-  return { cells, rows, cols, down: order(rows), across: order(cols) };
+  const used = (map) => [...map].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([k]) => k);
+  const r = used(rows), c = used(cols);
+  return { cells, rows, cols, down: sortKeys(downDim, r.slice(0, maxDown)), across: sortKeys(acrossDim, c.slice(0, maxAcross)), cut: r.length > maxDown || c.length > maxAcross };
 }
 const named_ = (list, k) => list.find((g) => g.key === k) || { key: k, label: k, color: "var(--other)" };
 
@@ -923,8 +1367,7 @@ const named_ = (list, k) => list.find((g) => g.key === k) || { key: k, label: k,
 // row and column add up to the table's cell. A phone has room for fewer stacks; past eight groups the rest are one.
 const REST = "~rest", MAX_LAYERS = 8;
 function cube(m, maxDown = 12, maxAcross = 10) {
-  const parts = meterParts(m), x = crossed(parts, state.dim, state.cross);
-  const down = x.down.slice(0, maxDown), across = x.across.slice(0, maxAcross);
+  const parts = meterParts(m), x = crossed(parts, state.dim, state.cross, maxDown, maxAcross), { down, across } = x;
   const at = new Map(), sum = new Map();
   for (const e of parts) {
     const r = down.indexOf(keyOf(e, state.dim)), c = across.indexOf(keyOf(e, state.cross));
@@ -947,7 +1390,7 @@ function cube(m, maxDown = 12, maxAcross = 10) {
   });
   const rowGroups = groups(state.dim, state.all), colGroups = groups(state.cross, state.all);
   return { rows: down.map((k) => ({ key: k, label: named_(rowGroups, k).label })), cols: across.map((k) => ({ key: k, label: named_(colGroups, k).label })),
-    layers, towers, cut: x.down.length > down.length || x.across.length > across.length };
+    layers, towers, cut: x.cut };
 }
 
 // What a tapped block says, under the model.
@@ -976,15 +1419,15 @@ function cubeView(m) {
 
 // The week's meter use by the current slice against a second one. Tapping a number filters by both. A third slice
 // turns the table into a model above it.
+// Its columns are level 2 of the order and the third slice is level 3: the two selects set those levels.
 function crossTab(m) {
-  if (state.cross === state.dim) state.cross = state.dim === "where" ? "project" : "where";
-  if (state.depth === state.dim || state.depth === state.cross) state.depth = null;
-  const { cells, rows, down: allDown, across: allAcross } = crossed(meterParts(m), state.dim, state.cross);
-  const down = allDown.slice(0, 12), across = allAcross.slice(0, 10);
+  const picker = `<select data-cross aria-label="Cross with">${state.cross ? "" : '<option value="">Add a second</option>'}${DIMS.filter(([k]) => k !== state.dim).map(([k, n]) => `<option value="${esc(k)}"${k === state.cross ? " selected" : ""}>${esc(n)}</option>`).join("")}</select>`;
+  // With one level in the order there is nothing to read it against yet.
+  if (!state.cross) { state.cube = null; return `<h2 class="crosshead">${esc(dimName(state.dim))} <span>× ${picker}</span></h2><p class="sub">Add a second category to read one against the other.</p>`; }
+  const { cells, rows, down, across } = crossed(meterParts(m), state.dim, state.cross, 12, 10);
   const rowGroups = groups(state.dim, state.all), colGroups = groups(state.cross, state.all);
   const name = named_, top = Math.max(1e-9, ...cells.values());
-  const picker = `<select data-cross aria-label="Cross with">${DIMS.filter(([k]) => k !== state.dim).map(([k, n]) => `<option value="${k}"${k === state.cross ? " selected" : ""}>${n}</option>`).join("")}</select>`;
-  const third = `<select data-depth aria-label="Third slice"><option value="">${state.depth ? "Flat" : "Add a third"}</option>${DIMS.filter(([k]) => k !== state.dim && k !== state.cross).map(([k, n]) => `<option value="${k}"${k === state.depth ? " selected" : ""}>${n}</option>`).join("")}</select>`;
+  const third = `<select data-depth aria-label="Third slice"><option value="">${state.depth ? "Flat" : "Add a third"}</option>${DIMS.filter(([k]) => k !== state.dim && k !== state.cross).map(([k, n]) => `<option value="${esc(k)}"${k === state.depth ? " selected" : ""}>${esc(n)}</option>`).join("")}</select>`;
   const head = `<h2 class="crosshead">${esc(dimName(state.dim))} <span>× ${picker}</span> <span>× ${third}</span></h2>`;
   if (!down.length) { state.cube = null; return head + '<p class="sub">Nothing recorded.</p>'; }
   if (!state.depth) state.cube = null;
@@ -994,14 +1437,79 @@ function crossTab(m) {
   }).join("")}</tr>`).join("")}</table></div>`;
 }
 
-// Totals by group: tap one to see only it everywhere.
-function totals(list) {
-  const sum = new Map();
-  for (const e of list) { const k = keyOf(e, state.dim); sum.set(k, (sum.get(k) || 0) + e.points); }
-  const rows = [...sum].sort((a, b) => b[1] - a[1]).filter(([, v]) => v > 0);
-  if (!rows.length) return '<p class="sub">Nothing recorded.</p>';
-  const max = rows[0][1];
-  return `<ul class="bars">${rows.slice(0, 12).map(([k, v]) => { const g = groupOf(k); return `<li><button data-only="${esc(k)}" aria-pressed="${picked_() === k}"><span class="what">${sw(g)}${esc(g.label)}</span><span class="share"><i style="width:${(v / max) * 100}%;background:${g.color}"></i></span><span class="num">${pts(v)}%</span></button></li>`; }).join("")}</ul>`;
+// Totals as an outline nested in the order. Level 1 is its twelve largest groups; under each line that is open come
+// the largest groups of the next level within it, and so on down. Every level stands in its dimension's one order:
+// use only chooses which lines to keep. What a parent has past KID_LINES is one last line, so its lines add up to it.
+// The groups for use with no log are the same at every level, so nothing nests under them.
+const TOP_LINES = 12, KID_LINES = 8;
+function outline(list, order, isOpen) {
+  const out = [];
+  const under = (part, path, color) => {
+    const dim = order[path.length], level = path.length + 1, sum = new Map();
+    for (const e of part) { const k = keyOf(e, dim); sum.set(k, (sum.get(k) || 0) + e.points); }
+    const used = [...sum].sort((a, b) => b[1] - a[1]).filter(([, v]) => v > 0);
+    const keep = level === 1 ? TOP_LINES : used.length > KID_LINES + 1 ? KID_LINES : used.length, kept = new Map(used.slice(0, keep));
+    const known = groups(dim, state.all);
+    for (const k of sortKeys(dim, kept.keys())) {
+      const g = named_(known, k), here = path.concat([[dim, k]]), shade = level === 1 ? g.color : color;
+      const kids = level < order.length && k !== GUESS && k !== SEVERAL && k !== NONE, open = kids && isOpen(here);
+      out.push({ level, path: here, key: k, label: g.label, color: shade, hatch: level === 1 && !!g.hatch, value: kept.get(k), kids, open });
+      if (open) under(part.filter((e) => keyOf(e, dim) === k), here, shade);
+    }
+    if (level > 1 && used.length > keep) out.push({ level, more: used.length - keep, color, value: used.slice(keep).reduce((a, [, v]) => a + v, 0) });
+  };
+  under(list, [], null);
+  return out;
+}
+// A line's name among the open ones: which list it is in (the week's or the zoom's) and its place in the outline.
+const lineId = (scope, path) => scope + JSON.stringify(path);
+const lineOpen = (scope) => (path) => state.opened.has(lineId(scope, path));
+// Opens every line of one list, level by level to the bottom, or shuts them all when none is left to open. A very
+// deep order stops at a number of lines a phone can still draw; the button then opens more.
+const OPEN_AT_ONCE = 300;
+function openAll(scope) {
+  if (!Object.hasOwn(state.lists, scope)) return;
+  const shut = () => outline(state.lists[scope], state.order, lineOpen(scope)).filter((l) => l.kids && !l.open);
+  let next = shut();
+  if (!next.length) { for (const id of [...state.opened]) if (id.startsWith(scope)) state.opened.delete(id); return; }
+  for (let left = OPEN_AT_ONCE; left > 0 && next.length; next = shut()) {
+    for (const l of next.slice(0, left)) state.opened.add(lineId(scope, l.path));
+    left -= next.length;
+  }
+}
+// A tap on a nested line shows only that combination: one filter for each level down to it. A tap on a line that is
+// already the filter takes its own level's filter off again.
+function pickPath(text) {
+  let path = null;
+  try { path = JSON.parse(text); } catch { path = null; }
+  if (!Array.isArray(path) || !path.length || !path.every((p) => Array.isArray(p) && p.length === 2 && isDim(p[0]) && typeof p[1] === "string")) return false;
+  if (path.every(([dim, key]) => state.filters[dim] === key)) delete state.filters[path.at(-1)[0]];
+  else for (const [dim, key] of path) state.filters[dim] = key;
+  state.lane = null;
+  return true;
+}
+const CHEVRON = { true: "M5 9l7 7 7-7", false: "M9 5l7 7-7 7" };
+// Tap a line to see only it everywhere. With one level in the order this is the plain list of level 1.
+function totals(list, scope, sub) {
+  state.lists[scope] = list;
+  const lines = outline(list, state.order, lineOpen(scope)), head = `<h2>Totals <span class="sub">${esc(sub)}</span></h2>`;
+  if (!lines.length) return head + '<p class="sub">Nothing recorded.</p>';
+  const max = Math.max(...lines.filter((l) => l.level === 1).map((l) => l.value)), nested = state.order.length > 1;
+  const bar = (l) => `<span class="share"><i style="width:${(l.value / max) * 100}%;background:${l.color}"></i></span><span class="num">${pts(l.value)}%</span>`;
+  const item = (l, i) => {
+    if (l.level === 1 && !nested) return `<li><button data-only="${esc(l.key)}" aria-pressed="${picked_() === l.key}"><span class="what">${sw(l)}${esc(l.label)}</span>${bar(l)}</button></li>`;
+    const cls = `l${Math.min(l.level, 3)}${l.more ? " more" : ""}${l.level > 1 && (!lines[i + 1] || lines[i + 1].level === 1) ? " end" : ""}`;
+    const inset = l.level > 1 ? ` style="--in:${Math.min(l.level - 1, 5)}"` : "";
+    if (l.more) return `<li class="${cls}"${inset}><span></span><span class="line"><span class="what">${l.more} more</span>${bar(l)}</span></li>`;
+    const twist = l.kids ? `<button class="tw" data-tw="${esc(lineId(scope, l.path))}" aria-expanded="${l.open}" aria-label="${esc(l.label)} by ${esc(dimName(state.order[l.level]))}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${CHEVRON[l.open]}"/></svg></button>` : "<span></span>";
+    const on = l.path.every(([dim, key]) => state.filters[dim] === key);
+    return `<li class="${cls}"${inset}>${twist}${l.level === 1
+      ? `<button data-only="${esc(l.key)}" aria-pressed="${picked_() === l.key}"><span class="what">${sw(l)}${esc(l.label)}</span>${bar(l)}</button>`
+      : `<button data-path="${esc(JSON.stringify(l.path))}" aria-pressed="${on}"><span class="what">${esc(l.label)}</span>${bar(l)}</button>`}</li>`;
+  };
+  const can = lines.some((l) => l.kids);
+  return (can ? `<div class="headrow">${head}<button data-openall="${esc(scope)}">${lines.some((l) => l.kids && !l.open) ? "Open all" : "Close all"}</button></div>` : head) +
+    `<ul class="bars${nested ? " tree" : ""}">${lines.map(item).join("")}</ul>`;
 }
 
 function topList(m) {
@@ -1012,7 +1520,7 @@ function topList(m) {
   return `<h2>Top work <span class="sub">week</span></h2><ul class="bars">${top.map((w, i) => {
     const by = new Map();
     for (const e of w.parts) { const k = keyOf(e, state.dim); by.set(k, (by.get(k) || 0) + e.points); }
-    return `<li><button data-top="${i}"><span class="what">${esc(w.name)}</span><span class="share">${[...by].map(([k, v]) => `<i style="width:${(v / max) * 100}%;background:${groupOf(k).color}"></i>`).join("")}</span><span class="num">${pts(w.points)}%</span></button></li>`;
+    return `<li><button data-top="${i}"><span class="what">${esc(w.name)}</span><span class="share">${sortKeys(state.dim, by.keys()).map((k) => [k, by.get(k)]).map(([k, v]) => `<i style="width:${(v / max) * 100}%;background:${groupOf(k).color}"></i>`).join("")}</span><span class="num">${pts(w.points)}%</span></button></li>`;
   }).join("")}</ul>`;
 }
 
@@ -1072,7 +1580,10 @@ function zoom(m) {
     return `<svg class="fill" viewBox="0 0 1000 24" preserveAspectRatio="none" aria-hidden="true">${grid}${across(1, "grid")}${across(0.5, "grid")}<path d="${area}" class="area"/>${across(0, "floor")}${across(NEAR_FULL, "near")}<path d="${d}" fill="none" class="line"/><g class="dots">${dots}</g><line class="at" x1="0" x2="0" y1="${ys(1)}" y2="${ys(0)}" visibility="hidden"/></svg><span class="scale" data-top="${size(f.window)}" aria-hidden="true"><b>${size(f.window)}</b><b>0</b></span>`;
   };
   const about = (f) => (f ? ` title="Context ${share(f.now.last)} of ${size(f.window)} at ${esc(fTime(f.now.t))}, peak ${share(f.peak)}"` : "");
-  const lane = (l, child) => `<button class="lane${child ? " child" : ""}" data-lane="${esc(l.e.lane)}" aria-pressed="${state.lane === l.e.lane}"${about(full.get(l.e.lane))}><span class="name">${child ? "↳ " : ""}${esc(title(l.e))}</span><span class="num">${pts(l.total)}%</span>${strip(l)}${fill(full.get(l.e.lane))}</button>`;
+  // A coordinator with threads listed under it also says what it and they used together.
+  const sum = (l) => l.total + (under.get(l) || []).reduce((t, k) => t + sum(k), 0);
+  const rolled = (l) => (under.get(l) || []).some((k) => !k.e.agent && k.e.parent === "thread") ? `<span class="with">with threads ${pts(sum(l))}%</span>` : "";
+  const lane = (l, depth) => `<button class="lane${depth ? " child" : ""}${depth > 1 ? " deep" : ""}${rolled(l) ? " rolled" : ""}" data-lane="${esc(l.e.lane)}" aria-pressed="${state.lane === l.e.lane}"${about(full.get(l.e.lane))}><span class="name">${depth ? "↳ " : ""}${esc(title(l.e))}</span><span class="num">${pts(l.total)}%</span>${rolled(l)}${strip(l)}${fill(full.get(l.e.lane))}</button>`;
   const share = ctxShare, size = ctxSize;
   const fullItem = (l, v, extra) => `<button class="ctxrow${v >= NEAR_FULL ? " hot" : ""}" data-lane="${esc(l.e.lane)}" aria-pressed="${state.lane === l.e.lane}"><span class="name">${esc(title(l.e))}</span><span class="num">${share(v)}</span><span class="share"><i style="width:${Math.min(100, v * 100).toFixed(1)}%"></i></span><span class="meta">${v >= NEAR_FULL ? "near full · " : ""}of ${size(l.window)}${l.drops ? ` · compacted ${l.drops}×` : ""}${extra}</span></button>`;
   const fullest = (by, extra) => [...full.values()].sort((a, b) => by(b) - by(a)).slice(0, 5).map((l) => fullItem(l, by(l), extra(l))).join("");
@@ -1081,24 +1592,32 @@ function zoom(m) {
     <h3>Fullest at the end of this window</h3><div class="fulls">${fullest((l) => l.now.last, (l) => ` · as of ${esc(fTime(l.now.t))}`)}</div>
     <h3>Peak in this window</h3><div class="fulls">${fullest((l) => l.peak, () => "")}</div>` : "";
   const all = [...lanes.values()], byTotal = (a, b) => b.total - a.total;
+  // Sliced by parent surface, a project's threads are listed under its coordinator when that coordinator ran in this
+  // stretch too (the biggest one, when a project has had several). Duet's channels are matched apart from projects.
+  const chan = (e) => (e.session && e.session.project ? (e.session.surface === "duet" ? "duet:" : "") + e.session.project : null);
+  const boss = new Map();
+  if (state.dim === "parent") for (const l of [...all].sort(byTotal)) { const k = chan(l.e); if (k && !l.e.agent && l.e.parent === "coordinator" && !boss.has(k)) boss.set(k, l); }
   // A subagent in another group than its session (by model, say) is listed under its own.
   const under = new Map(), roots = [];
   for (const l of all) {
-    const parent = l.e.agent ? all.find((p) => p.e.session === l.e.session && !p.e.agent && keyOf(p.e, state.dim) === keyOf(l.e, state.dim)) : null;
+    let parent = null;
+    if (l.e.agent) parent = all.find((p) => p.e.session === l.e.session && !p.e.agent && keyOf(p.e, state.dim) === keyOf(l.e, state.dim)) || null;
+    else if (l.e.parent === "thread" && boss.size) parent = boss.get(chan(l.e)) || null;
     if (parent) under.set(parent, (under.get(parent) || []).concat(l)); else roots.push(l);
   }
+  const tree = (l, depth) => lane(l, depth) + (under.get(l) || []).sort(byTotal).map((k) => tree(k, depth + 1)).join("");
   let body = "";
   for (const grp of state.groups) {
     const mine = roots.filter((l) => keyOf(l.e, state.dim) === grp.key).sort(byTotal);
     if (!mine.length) continue;
-    body += `<div class="group">${sw(grp)}${esc(grp.label)}</div>` + mine.map((l) => lane(l) + (under.get(l) || []).sort(byTotal).map((k) => lane(k, true)).join("")).join("");
+    body += `<div class="group">${sw(grp)}${esc(grp.label)}</div>` + mine.map((l) => tree(l, 0)).join("");
   }
 
   return `<section class="zoom" id="drill">
     <div class="zoomhead"><h2>Zoom · ${esc(fDay(from) === fDay(to) ? `${fStamp(from)} to ${fTime(to)}` : fRange(from, to))} ET</h2>
       <div class="tools"><button data-move="-1" aria-label="Earlier"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4L7 12l8 8"/></svg></button>${[1, 3, 6, 12, 24].map((h) => `<button data-span="${h}" aria-pressed="${state.span === h * HOUR}">${h}h</button>`).join("")}<button data-move="1" aria-label="Later"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4l8 8-8 8"/></svg></button></div></div>
     <div class="plot"><svg viewBox="0 -8 ${W} ${H + 30}" height="${H + 30}" role="img" aria-label="Usage per five minutes">${g}</svg></div>
-    <h2>Totals <span class="sub">zoom</span></h2>${totals(inSpan)}
+    ${totals(inSpan, "z", "zoom")}
     ${contextBlock}
     <h2>Work <button data-all="1">Details</button></h2>${body && full.size ? '<p class="key"><span><i class="use"></i>use per five minutes</span><span><i></i>context fullness</span><span><i class="near"></i>80% full</span></p>' : ""}${body || '<p class="sub">Nothing recorded.</p>'}
   </section>`;
@@ -1157,6 +1676,7 @@ const assumedText = (v) => (v > 0 && v < 0.01 ? "<1%" : Math.floor(v * 100) + "%
 // Why a card has its confidence: it is about the percent of week, not the token counts.
 function why(r) {
   if (r.inferred) return "Inferred from the meter, not logged";
+  if (r.traced) return "Counted by the service for this session but not in its log; sized by the meter";
   if (!r.weighted) return r.routine ? "No cost was logged for this routine" : "No weight for this model";
   if (r.routine) return "Estimated from the routine’s dollar cost";
   return `${assumedText(r.assumed)} of this estimate rests on assumed weights`;
@@ -1165,17 +1685,22 @@ function why(r) {
 const PR = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([0-9]{1,7})$/;
 function card(r) {
   const s = r.session, g = groupOf(keyOf(r, state.dim));
-  const logged = !r.inferred && !r.routine;
-  const surface = r.inferred ? "Inferred" : (r.parent === "coordinator" ? "Project coordinator" : SURFACE.get(r.parent).label.replace(/s$/, "")) + (r.agent ? " · subagent" : "");
+  const logged = !r.inferred && !r.routine && !r.traced;
+  const surface = r.inferred ? "Inferred" : (r.parent === "coordinator" ? "Project coordinator" : SURFACE.has(r.parent) ? SURFACE.get(r.parent).label.replace(/s$/, "") : surfaceLabel(r.parent)) + (r.agent ? " · subagent" : "");
   const facts = [surface, logged || r.routine ? modelName(r.model) : "", r.effort ? r.effort + " effort" : "", logged ? `${r.calls} call${r.calls === 1 ? "" : "s"}` : ""].filter(Boolean);
   const meta = [];
   if (r.agent) meta.push(`${r.agent.type || "subagent"} of “${sessionName(s)}”`);
   if (s && !r.agent) meta.push([s.project ? projectOf(s) : null, s.repo, s.branch, s.root === "cloud" ? "cloud" : s.root, s.scheduled ? "scheduled" : null].filter(Boolean).join(" · "));
+  if (r.filed && !r.agent) meta.push(`Project “${r.filed.name}”, filled in ${r.filed.why}: ${r.routine ? "no session log names one" : "its log names no project"}`);
+  if (r.stands && !r.agent) meta.push(`No project on record: shown under its ${r.stands.startsWith("Routine") ? "routine" : "repository"}`);
+  if (r.timed) meta.push(`Project “${r.timed}”, placed by timing: every cloud trace around it points there`);
   if (r.skills.length) meta.push("skills: " + r.skills.join(", "));
   if (logged && (r.client || r.trigger)) meta.push([appOf(r), r.client ? (r.trigger && r.trigger !== "human" ? "last prompt from " : "driven from ") + named(CLIENTS, r.client) : "", r.session.remote ? "Remote Control" : "", r.trigger ? "started by " + named(TRIGGERS, r.trigger).toLowerCase() : ""].filter(Boolean).join(" · "));
   if (s && s.from_task && !r.agent) meta.push(`task: “${s.title}”`);
   if (r.routine) meta.push(`${fTime(r.routine.start)} to ${fTime(r.routine.end)}${r.routine.usd == null ? "" : ` · $${r.routine.usd.toFixed(2)}`}`);
-  if (r.inferred) meta.push(r.surface === "guess" ? "meter rose while a cloud session was active" : "meter rose with no record: maybe Duet, claude.ai or another device");
+  if (r.inferred) meta.push(r.surface === "guess" ? "meter rose while a cloud session not known to be fully logged was active"
+    : r.surface === "several" ? `${r.sessions} cloud sessions nearby each used more than their logs show; which one, is not known`
+    : "meter rose with no record: maybe claude.ai or desktop chats, another device, or error in the weights");
   const tools = Object.entries(r.tools).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([n, c]) => `${esc(n)}×${c}`).join(", ");
   // A subagent's pull requests are its session's, already shown on the session's own card.
   const links = s && !r.agent ? s.prs.map((p) => { const m = PR.exec(p); return m ? `<a href="https://github.com/${m[1]}/pull/${m[2]}" rel="noopener noreferrer" target="_blank">${esc(p.split("/")[1])}</a>` : ""; }).filter(Boolean) : [];
@@ -1187,9 +1712,26 @@ function card(r) {
 }
 
 // Redrawing replaces the elements, so the one that had the keyboard's focus is found again by its data, and strips
-// keep where they were scrolled to.
+// keep where they were scrolled to. A control that is gone after its own tap names the one to focus in its place.
+let focusNext = null;
+// The legend's chips: the groups this week used, in the one order. A slice with more than LEGEND_MAX of them (a week
+// has hundreds of sessions) keeps the largest, the one shown alone and the inferred groups; Totals and the table reach
+// the rest.
+const LEGEND_MAX = 24;
+function legendGroups(m) {
+  const used = new Map();
+  for (const e of m.list) { const k = keyOf(e, state.dim); used.set(k, (used.get(k) || 0) + e.points); }
+  const all = state.groups.filter((g) => used.has(g.key)), named = all.filter((g) => !g.hatch);
+  if (named.length <= LEGEND_MAX) return { shown: all, more: 0 };
+  const keep = new Set([...named].sort((a, b) => used.get(b.key) - used.get(a.key)).slice(0, LEGEND_MAX).map((g) => g.key).concat(picked_()));
+  const shown = all.filter((g) => g.hatch || keep.has(g.key));
+  return { shown, more: all.length - shown.length };
+}
 function render() {
-  const held = document.activeElement, data = held && held.dataset ? Object.entries(held.dataset)[0] : null;
+  // A redraw replaces the order row, and with it a chip in the hand: it waits until the chip is let go.
+  if (hold) { hold.stale = true; return; }
+  const held = document.activeElement, data = focusNext || (held && held.dataset ? Object.entries(held.dataset)[0] : null);
+  focusNext = null;
   const scrolled = [...document.querySelectorAll(".strip")].map((el) => el.scrollLeft);
   const open = $(".sheet"), kept = open && open.scrollTop;
   draw();
@@ -1201,7 +1743,7 @@ function render() {
   [...document.querySelectorAll(".strip")].forEach((el, i) => { el.scrollLeft = scrolled[i] || 0; });
   const slicer = $(".slicer");
   if (slicer && slicer.offsetHeight && document.documentElement) document.documentElement.style.setProperty("--slicer", slicer.offsetHeight + "px");
-  if (data && /^(lane|span|move|top|dim|only|step|cross|depth|layer|full|undo|drop)$/.test(data[0])) {
+  if (data && /^(lane|span|move|top|dim|only|step|cross|depth|layer|full|undo|drop|grip|unlevel|add|tw|path|openall)$/.test(data[0])) {
     const again = [...document.querySelectorAll(`[data-${data[0]}]`)].find((el) => el.dataset[data[0]] === data[1]);
     if (again && again.focus) again.focus({ preventScroll: true });
   }
@@ -1219,7 +1761,7 @@ function draw() {
   const app = $("#app");
   const doc = state.doc;
   if (!doc) { app.innerHTML = state.err ? `<p class="warn">▲ ${esc(state.err)}</p>` : ""; $("#range").textContent = state.err ? "No data" : "Loading…"; return; }
-  const all = weeks(doc);
+  const all = state.weeks || weeks(doc);
   if (!all.length) { app.innerHTML = '<p class="sub">No readings yet.</p>'; $("#range").textContent = "No data"; return; }
   if (state.week < 0 || state.week >= all.length) state.week = all.length - 1;
   const m = weekModel(doc, state.all, all[state.week], state.split);
@@ -1230,19 +1772,29 @@ function draw() {
   $("#prev").disabled = state.week === 0;
   $("#next").disabled = state.week === all.length - 1;
   const missing = doc.roots.filter((r) => !r.ok).map((r) => r.name);
-  const present = new Set(m.list.map((e) => keyOf(e, state.dim)));
-  app.innerHTML = `<div class="slicer"><div class="strip" role="group" aria-label="Slice by">${DIMS.map(([k, n]) => `<button data-dim="${k}" aria-pressed="${state.dim === k}">${n}</button>`).join("")}</div>${state.full ? "" : filterBar()}</div>
-    <div class="legend" role="group" aria-label="Show only">${state.groups.filter((g) => present.has(g.key)).map((g) => `<button data-only="${esc(g.key)}" aria-pressed="${picked_() === g.key}" class="${picked_() != null && picked_() !== g.key ? "off" : ""}">${sw(g)}${esc(g.label)}</button>`).join("")}</div>` +
+  // Said first, above everything, whenever the collector has logs it has not read to the end; nothing once it has.
+  const waiting = (n) => (n > 0 ? Math.round(n) : 0), unreadCloud = waiting(doc.pending_cloud), unreadFiles = waiting(doc.pending_files), unread = unreadCloud + unreadFiles;
+  const where = [unreadCloud ? `${unreadCloud} in the cloud` : "", unreadFiles ? `${unreadFiles} on this machine` : ""].filter(Boolean).join(", ");
+  const behind = unread ? `<p class="warn behind" role="status">▲ Still processing: ${unread} session log${unread === 1 ? "" : "s"} not read yet (${where}). Numbers such as “Cloud, inferred” may shift until they are.</p>`
+    : doc.complete === false && !missing.length ? '<p class="warn behind" role="status">▲ Still processing: some session logs are not read yet. Numbers such as “Cloud, inferred” may shift until they are.</p>' : "";
+  const parts = meterParts(m), share = (test) => pts(parts.filter(test).reduce((t, e) => t + e.points, 0));
+  const chips = legendGroups(m);
+  // A category at level 2 or deeper wears its number on the strip.
+  const chip = ([k, n]) => { const at = state.order.indexOf(k); return at > 0 ? `<button data-dim="${esc(k)}" aria-pressed="false" class="in" aria-label="${esc(n)}, level ${at + 1} of the order"><span class="ord" aria-hidden="true">${at + 1}</span>${esc(n)}</button>` : `<button data-dim="${esc(k)}" aria-pressed="${at === 0}">${esc(n)}</button>`; };
+  app.innerHTML = behind + `<div class="slicer"><div class="strip" role="group" aria-label="Slice by">${DIMS.map(chip).join("")}</div>${orderRow()}${state.full ? "" : filterBar()}</div>
+    <div class="legend" role="group" aria-label="Show only">${chips.shown.map((g) => `<button data-only="${esc(g.key)}" aria-pressed="${picked_() === g.key}" class="${picked_() != null && picked_() !== g.key ? "off" : ""}">${sw(g)}${esc(g.label)}</button>`).join("")}${chips.more ? `<span class="sub">+${chips.more} smaller</span>` : ""}</div>` +
     (state.err ? `<p class="warn">▲ Refresh failed: ${esc(state.err)}</p>` : "") +
     (missing.length ? `<p class="warn">▲ Not read last run: ${esc(missing.join(", "))}</p>` : "") +
-    (doc.complete === false && !missing.length ? `<p class="sub">${doc.pending_cloud > 0 ? `Still reading ${Math.round(doc.pending_cloud)} cloud sessions.` : "Still reading older logs."}</p>` : "") +
-    `<div class="sums"><span>Logged <b>≈${pts(meterParts(m).filter((e) => !e.inferred).reduce((t, e) => t + e.points, 0))}%</b></span><span>Inferred <b>≈${pts(meterParts(m).filter((e) => e.inferred).reduce((t, e) => t + e.points, 0))}%</b></span>${m.scale < 0.995 ? `<span>Scaled <b>×${m.scale.toFixed(2)}</b></span>` : ""}</div>` +
-    weekCharts(m) + `<h2>Totals <span class="sub">week, % of meter</span></h2>${totals(meterParts(m))}` + crossTab(m) + topList(m) + zoom(m) +
+    (m.unmetered ? '<p class="sub">No meter readings from this week: the figures are estimates from the logs, not held to the meter.</p>' : "") +
+    `<div class="sums"><span>Logged <b>≈${share((e) => !e.inferred && !e.traced)}%</b></span>${m.traced > 0 ? `<span>Traced <b>≈${share((e) => e.traced)}%</b></span>` : ""}<span>Inferred <b>≈${share((e) => e.inferred)}%</b></span>${state.order.includes("project") ? `<span>Project filled in <b>≈${share((e) => e.filed)}%</b></span><span>Placed by timing <b>≈${share((e) => e.timed)}%</b></span>` : ""}${m.scale < 0.995 ? `<span>Scaled <b>×${m.scale.toFixed(2)}</b></span>` : ""}</div>` +
+    duetBlock(duetWeek(doc, m.week, Date.now() / 1000), state.duetAll) +
+    weekCharts(m) + totals(meterParts(m), "w", "week, % of meter") + crossTab(m) + topList(m) + zoom(m) +
     `<details${state.about ? " open" : ""}><summary data-about="1">About these numbers</summary>
       <p class="sub">The red line is the account meter. Tokens, models, effort and titles come from session logs. Percent of week is estimated with weights measured on one account (${esc(doc.weights || "?")}), then scaled to fit the meter: ×${m.scale.toFixed(2)} this week, applied to every logged figure.</p>
+      <p class="sub">Project: where a session’s log names none, it is filed by what else is known about it (Duet’s work, its routine, or its repository) when that is clear; what is left stands under its routine’s or repository’s name. Use inferred to be the cloud’s (“Cloud, inferred” or “Cloud, one of several sessions”) is placed by timing when every cloud trace around it points at one project, and stays in its inferred group otherwise. Use with no trace stays “Chats or other apps, inferred”. A card says how its project was found.</p>
       <p class="sub">Confidence is about the percent of week, not the token counts. <span class="conf high">high</span> under 25% of the estimate rests on assumed weights · <span class="conf medium">medium</span> 25% to under 75%, or priced from a routine’s cost · <span class="conf low">low</span> 75% or more, no weight, or inferred from the meter</p>
       <p class="sub">Cost per call is the estimate before that scaling, in dollars at $${doc.usd_per_point.toFixed(2)} for 1% of the week, averaged over the calls one piece of work made on one model, at one effort and prompt size, in five minutes.</p>
-      <p class="sub">“Inferred” is meter rise that no log within six hours can cover. Dashed line: even pace. Dotted line: Fable. “Driven from” is the client a person’s prompt came from; turns nothing human started read “No person”. “Skill” is the one the log puts on a call, counted for the five minutes of that session, agent, model, effort and prompt size it falls in, not the whole session; two or more together are a group of their own. Codex and claude.ai chats leave no log, so they are not shown.</p></details>` + sheet(m);
+      <p class="sub">“Inferred” is meter rise that no log within six hours can cover. “Traced” is such a rise put down to one cloud session: the service counted more tokens for that session than its log shows, and it was the only session with such a difference within fifteen minutes; its model and effort are not known. With two or more candidates the rise goes to all of them together as “Cloud, one of several sessions”, never split among them. “Cloud, inferred” is the rest that a cloud session was active within fifteen minutes of, not counting sessions whose log was known to hold everything the service counted for them by then. “Chats or other apps, inferred” is the rest: claude.ai and desktop chats, another device, or error in the weights. A session that is none of the named surfaces is shown by the entrypoint label its log carries, such as sdk-cli, or as “No entrypoint label”. Dashed line: even pace. Dotted line: Fable. “Driven from” is the client a person’s prompt came from; turns nothing human started read “No person”. “Skill” is the one the log puts on a call, counted for the five minutes of that session, agent, model, effort and prompt size it falls in, not the whole session; two or more together are a group of their own. “Routine” is the named schedule that started a session: a cloud run’s name is the one its session is titled with, a scheduled task on this machine names itself, and scheduled work with no name on record reads “Unnamed routine”. Codex and claude.ai chats leave no log, so they are not shown.</p></details>` + sheet(m);
 }
 
 // ---------- the model ----------
@@ -1556,6 +2108,62 @@ const cube3d = (() => {
 
 // ---------- events ----------
 
+// A chip of the order row in the hand. Pointer events with capture serve mouse, touch and pen alike: the chip follows
+// the pointer, a mark shows where it will land among the others, letting go puts it there and Escape puts it back.
+let hold = null;
+// Where a chip let go at (x, y) lands among the others, reading their rows left to right and top to bottom: before
+// the first one on a row below the point, or whose middle is right of the point on the point's own row.
+function landing(rects, x, y) {
+  const at = rects.findIndex((r) => y < r.top || (y <= r.bottom && x < (r.left + r.right) / 2));
+  return at < 0 ? rects.length : at;
+}
+function carry(e) {
+  const h = hold, dx = e.clientX - h.x, dy = e.clientY - h.y;
+  if (!h.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+  h.moved = true;
+  // The row can move under the pointer (the page scrolls): the chip stays with the pointer, not with the row.
+  const row = h.row.getBoundingClientRect(), home = h.step.getBoundingClientRect();
+  h.chip.classList.add("held");
+  h.chip.style.setProperty("--dx", dx - (row.left - h.left) + "px");
+  h.chip.style.setProperty("--dy", dy - (row.top - h.top) + "px");
+  const others = [...h.row.querySelectorAll(".lvl")].filter((c) => c !== h.chip).map((c) => c.getBoundingClientRect());
+  h.to = landing(others, e.clientX, e.clientY);
+  // The mark stands before the chip it would push along, at the chip's own place when nothing would change, or
+  // after the last chip.
+  const stay = h.to === state.order.indexOf(h.dim), next = others[h.to], last = others[others.length - 1];
+  const at = stay ? { x: home.right - h.width - 4, y: home.top, h: home.height } : next ? { x: next.left - 4, y: next.top, h: next.height } : { x: last.right + 2, y: last.top, h: last.height };
+  h.slot.hidden = false;
+  h.slot.style.left = at.x - row.left + "px"; h.slot.style.top = at.y - row.top + "px"; h.slot.style.height = at.h + "px";
+}
+// Letting go moves the chip, or leaves the order alone when the drag was called off. Either way the page is drawn
+// again where the chip moved or a redraw was waiting; a press that never moved changed nothing on screen.
+function letGo(commit) {
+  const h = hold;
+  hold = null;
+  try { h.grip.releasePointerCapture(h.id); } catch { /* the browser had let go of it already */ }
+  const moved = commit && h.moved && h.to != null && setOrder(ORDER.move(state.order, h.dim, h.to));
+  if (moved) { focusNext = ["grip", h.dim]; sayOrder(); }
+  if (h.moved || h.stale) render();
+}
+document.addEventListener("pointerdown", (e) => {
+  // A press while a chip is still held means its release never arrived: the chip goes back before anything else.
+  if (hold) letGo(false);
+  const grip = e.target && e.target.closest ? e.target.closest("[data-grip]") : null;
+  if (!grip || !state.doc || state.order.length < 2 || (e.pointerType === "mouse" && e.button !== 0)) return;
+  const chip = grip.closest(".lvl"), row = grip.closest(".order"), step = grip.closest(".step");
+  if (!chip || !row || !step || !state.order.includes(grip.dataset.grip)) return;
+  const box = row.getBoundingClientRect();
+  hold = { id: e.pointerId, dim: grip.dataset.grip, grip, chip, row, step, slot: row.querySelector(".slot"), x: e.clientX, y: e.clientY, left: box.left, top: box.top, width: chip.getBoundingClientRect().width, moved: false, to: null, stale: false };
+  // Capture keeps the chip with a mouse that leaves the window. Without it the drag still works inside the page.
+  try { grip.setPointerCapture(e.pointerId); }
+  catch (err) { console.warn("The pointer could not be captured; the chip follows it inside the page only:", err); }
+});
+document.addEventListener("pointerup", (e) => { if (hold && e.pointerId === hold.id) letGo(true); });
+document.addEventListener("pointercancel", (e) => { if (hold && e.pointerId === hold.id) letGo(false); });
+// The browser took the pointer away (another app, a system gesture): the chip goes back.
+document.addEventListener("lostpointercapture", (e) => { if (hold && e.pointerId === hold.id) letGo(false); });
+addEventListener("blur", () => { if (hold) letGo(false); });
+
 function pickHour(svg, clientX) {
   const h = state.hours, box = svg.getBoundingClientRect();
   const px = ((clientX - box.left) / box.width) * h.W;
@@ -1565,7 +2173,7 @@ function pickHour(svg, clientX) {
   return h.slots[Math.max(0, Math.min(h.slots.length - 1, Math.floor(part * h.slots.length)))];
 }
 // What is under the finger or pointer, written under its chart: nothing floats over a phone screen.
-const slotText = (s) => [s.total > 0 ? `${pts(s.total)}%` : "nothing", ...state.groups.filter((g) => s.by[g.key] > 0).sort((a, b) => s.by[b.key] - s.by[a.key]).map((g) => `${g.label} ${pts(s.by[g.key])}`)].join(" · ");
+const slotText = (s) => [s.total > 0 ? `${pts(s.total)}%` : "nothing", ...state.groups.filter((g) => s.by[g.key] > 0).map((g) => `${g.label} ${pts(s.by[g.key])}`)].join(" · ");
 function readout(svg, s) {
   const out = svg.parentElement && svg.parentElement.querySelector(".readout");
   if (!out) return;
@@ -1623,6 +2231,11 @@ function pointFill(el, clientX) {
   if (scale) { scale.classList.add("on"); scale.firstElementChild.textContent = ctxShare(b.last); scale.lastElementChild.textContent = fTime(b.t).replace(/\s*[AP]M$/i, ""); }
 }
 document.addEventListener("pointermove", (e) => {
+  if (hold) {
+    // A mouse that comes back with no button down was let go outside the window.
+    if (e.pointerId === hold.id) { if (e.pointerType === "mouse" && e.buttons === 0) letGo(false); else carry(e); }
+    return;
+  }
   if (!state.doc || !e.target.closest) return;
   const chart = e.target.closest("svg.fill");
   if (chart) { pointFill(chart, e.clientX); return; }
@@ -1632,9 +2245,9 @@ document.addEventListener("pointermove", (e) => {
 });
 document.addEventListener("click", (e) => {
   if (!state.doc) return;
-  const el = e.target.closest && e.target.closest("[data-rise], svg.pick, rect.slot, button[data-span], button[data-move], button[data-clear], button[data-lane], button[data-top], button[data-dim], button[data-only], button[data-all], button[data-step], button[data-drop], button[data-cell], button[data-layer], button[data-rate], button[data-undo], button[data-full], summary");
+  const el = e.target.closest && e.target.closest("[data-rise], svg.pick, rect.slot, button[data-span], button[data-move], button[data-clear], button[data-lane], button[data-top], button[data-dim], button[data-only], button[data-all], button[data-step], button[data-drop], button[data-cell], button[data-layer], button[data-rate], button[data-undo], button[data-full], button[data-unlevel], button[data-tw], button[data-path], button[data-openall], summary");
   if (!el) return;
-  if (el.matches("summary")) { state.about = !el.parentElement.open; return; }
+  if (el.matches("summary")) { state[el.dataset.duet ? "duetAll" : "about"] = !el.parentElement.open; return; }
   if (el.dataset && el.dataset.rise != null) {
     show(floorTo(state.rises[+el.dataset.rise].from, HOUR), 3 * HOUR); render(); toZoom(); return;
   }
@@ -1645,7 +2258,15 @@ document.addEventListener("click", (e) => {
     state.rateBy = rateOf(el.dataset.rate);
     try { localStorage.setItem("rateBy", state.rateBy); } catch { /* the choice lasts this visit */ }
   }
-  else if (el.dataset.dim) { state.dim = el.dataset.dim; state.lane = null; state.tower = null; }
+  else if (el.dataset.dim) { if (isDim(el.dataset.dim)) setOrder(ORDER.front(state.order, el.dataset.dim)); }
+  else if (el.dataset.unlevel) {
+    const at = state.order.indexOf(el.dataset.unlevel);
+    // The chip that takes the removed one's place gets the focus.
+    if (at >= 0 && setOrder(ORDER.remove(state.order, el.dataset.unlevel))) { focusNext = ["grip", state.order[Math.min(at, state.order.length - 1)]]; sayOrder(); }
+  }
+  else if (el.dataset.tw != null) { if (!state.opened.delete(el.dataset.tw)) state.opened.add(el.dataset.tw); }
+  else if (el.dataset.openall != null) openAll(el.dataset.openall);
+  else if (el.dataset.path != null) { if (!pickPath(el.dataset.path)) return; remember(); }
   else if (el.dataset.full != null) setFull(el.dataset.full === "1");
   else if (el.dataset.layer != null) { state.layer = state.layer === el.dataset.layer ? null : el.dataset.layer; state.tower = null; remember(); }
   else if (el.dataset.only != null) { toggle(state.dim, el.dataset.only); remember(); }
@@ -1668,18 +2289,30 @@ document.addEventListener("click", (e) => {
 document.addEventListener("change", (e) => {
   const el = e.target;
   if (!state.doc || !el || !el.dataset) return;
-  const known = DIMS.some(([k]) => k === el.value);
-  if (el.dataset.cross != null && known) state.cross = el.value;
-  // The third slice's first choice is none: the flat table.
-  else if (el.dataset.depth != null && (known || el.value === "")) { state.depth = el.value || null; state.layer = null; cube3d.again(); }
+  const known = isDim(el.value);
+  // The table's two selects set levels 2 and 3 of the order, and the order row's + adds a level at the end.
+  if (el.dataset.cross != null && known) setOrder(ORDER.put(state.order, 1, el.value));
+  // The third slice's first choice is none: the flat table, an order of two levels.
+  else if (el.dataset.depth != null && (known || el.value === "")) setOrder(el.value ? ORDER.put(state.order, 2, el.value) : ORDER.trim(state.order, 2));
+  else if (el.dataset.add != null && known) { if (setOrder(ORDER.add(state.order, el.value))) { focusNext = ["grip", el.value]; sayOrder(); } }
   else return;
   state.tower = null;
   render();
 });
 // Left and right step the picked five minutes (the whole zoom with Shift); Escape closes the details.
 document.addEventListener("keydown", (e) => {
+  // Escape puts a chip in the hand back where it was.
+  if (hold) { if (e.key === "Escape") { letGo(false); e.preventDefault(); } return; }
   if (!state.doc || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === "Escape" && state.full) { setFull(false); render(); e.preventDefault(); return; }
+  // On a chip's grip, the arrows move it one place along the order. The redraw finds the grip again, so it keeps the focus.
+  const grip = e.target && e.target.dataset ? e.target.dataset.grip : null;
+  if (grip != null && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+    if (setOrder(ORDER.move(state.order, grip, state.order.indexOf(grip) + (e.key === "ArrowLeft" ? -1 : 1)))) render();
+    sayOrder();
+    e.preventDefault();
+    return;
+  }
   // On the model, the arrows turn it.
   if (e.target && e.target.id === "cube") {
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") { cube3d.turn(e.key === "ArrowLeft" ? -0.2 : 0.2); e.preventDefault(); }
@@ -1695,7 +2328,7 @@ document.addEventListener("keydown", (e) => {
   } else return;
   render();
 });
-const step = (d) => { state.week += d; state.from = null; state.bucket = null; state.lane = null; state.open = false; render(); };
+const step = (d) => { state.from = null; state.bucket = null; state.lane = null; state.open = false; goTo(state.week + d); };
 $("#prev").addEventListener("click", () => step(-1));
 $("#next").addEventListener("click", () => step(1));
 
@@ -1742,12 +2375,23 @@ async function unseal(text, key) {
 }
 
 const DAY_FILE = /^timeline-\d{4}-\d{2}-\d{2}\.json$/;
-const MAX_DAYS = 40;
+const MAX_DAYS = 80, MAX_BLOCKS = 2000, WEEK_DAYS = 7 * 86400;
+const BLOCK_FILE = /^block-\d{4}-\d{2}-\d{2}-[0-9a-f]{16}\.json$/;
+// The sealed weeks the index lists, or null. Only these names, in a gist of this owner, are ever asked for.
+function archiveOf(index) {
+  const a = index.archive;
+  if (a == null) return null;
+  const ok = typeof a.owner === "string" && /^[A-Za-z0-9-]{1,39}$/.test(a.owner) && typeof a.gist === "string" && /^[0-9a-f]{20,40}$/.test(a.gist) &&
+    Array.isArray(a.blocks) && a.blocks.length <= MAX_BLOCKS && a.blocks.every((b) => b && Number.isFinite(b.from) && BLOCK_FILE.test(b.name) &&
+      Array.isArray(b.resets) && b.resets.length <= 20 && b.resets.every(Number.isFinite));
+  if (!ok) throw new Error("timeline.json is malformed: archive");
+  return a;
+}
 
 // The index lists one file per UTC day. Each is a whole document of its own; they are checked one by one, then joined.
 function join(index, parts) {
-  const out = { schema: 1, generated_at: index.generated_at, pending_cloud: index.pending_cloud, complete: index.complete, roots: index.roots, usd_per_point: 1, weights: null,
-    meter: [], models: [], efforts: [], sessions: [], agents: [], rows: [], cloud: [], routines: [], context_windows: {} };
+  const out = { schema: 1, generated_at: index.generated_at, pending_cloud: index.pending_cloud, pending_files: index.pending_files, complete: index.complete, roots: index.roots, usd_per_point: 1, weights: null, duet_credit: index.duet_credit,
+    meter: [], models: [], efforts: [], sessions: [], agents: [], rows: [], cloud: [], routines: [], gaps: [], context_windows: {} };
   const sessions = new Map(), agents = new Map(), traces = new Map();
   const place = (table, known, item) => {
     const key = item.key || item.id;
@@ -1768,11 +2412,12 @@ function join(index, parts) {
       out.rows.push(row);
     }
     for (const k of ["meter", "routines"]) for (const x of part[k]) out[k].push(x);
+    for (const g of part.gaps ?? []) { const gap = g.slice(); gap[2] = s[g[2]]; out.gaps.push(gap); }
     // A cloud session split across days is one session again.
     for (const c of part.cloud) {
       const had = c[3] ? traces.get(c[3]) : null;
-      if (had) { had[1].push(...c[1]); for (const k of c[2]) if (!had[2].includes(k) && had[2].length < 8) had[2].push(k); }
-      else { const copy = [c[0], c[1].slice(), c[2].slice(), c[3]]; if (c[3]) traces.set(c[3], copy); out.cloud.push(copy); }
+      if (had) { had[1].push(...c[1]); for (const k of c[2]) if (!had[2].includes(k) && had[2].length < 8) had[2].push(k); for (const r of c[4] || []) if (!had[4].includes(r) && had[4].length < 8) had[4].push(r); if (c[5] != null && !(had[5] >= c[5])) had[5] = c[5]; }
+      else { const copy = [c[0], c[1].slice(), c[2].slice(), c[3], (c[4] || []).slice(), c[5] ?? null]; if (c[3]) traces.set(c[3], copy); out.cloud.push(copy); }
     }
   }
   out.meter.sort((x, y) => x[0] - y[0]);
@@ -1804,14 +2449,45 @@ async function open(files, key) {
     throw new Error("timeline.json is malformed: days");
   const parts = [];
   for (const name of index.days) parts.push(await unseal(await fileText(files, name), key));
-  return join(index, parts);
+  return { index, parts, key, doc: join(index, parts), archive: archiveOf(index) };
+}
+
+// ---------- sealed weeks ----------
+// A week that has left the daily files is one encrypted file in a second gist, asked for by name when someone looks
+// that far back. A name says what is in the file, so a file once read is kept.
+const sealed = new Map();
+function sealedWeek(archive, block, key) {
+  if (!sealed.has(block.name)) {
+    const get = (async () => {
+      const r = await fetch(`https://gist.githubusercontent.com/${archive.owner}/${archive.gist}/raw/${block.name}`);
+      if (!r.ok) throw new Error("GitHub returned " + r.status);
+      return validate(await unseal(await readText(r, MAX_TEXT), key));
+    })();
+    sealed.set(block.name, get);
+    get.catch(() => sealed.delete(block.name));
+  }
+  return sealed.get(block.name);
+}
+// What drawing a week needs: the week itself and one on each side, for the meter's rises and the traces near its ends.
+// Returns null when the daily files hold all of it.
+function needs(source, week) {
+  const from = week.start - WEEK, to = week.end + WEEK;
+  const blocks = (source.archive ? source.archive.blocks : []).filter((b) => b.from < to && b.from + WEEK_DAYS > from);
+  if (!blocks.length) return null;
+  return { blocks, recent: to > source.index.from, id: blocks.map((b) => b.name).join() };
+}
+async function viewOf(source, need) {
+  const parts = await Promise.all(need.blocks.map((b) => sealedWeek(source.archive, b, source.key)));
+  return join(source.index, need.recent ? parts.concat(source.parts) : parts);
 }
 
 function adopt(doc) {
   const list = entries(doc);
   state.doc = doc;
   state.split = infer(doc, list);
-  state.all = list.concat(state.split.extra).sort((a, b) => a.t - b.t);
+  state.all = list.concat(state.split.extra, state.split.traced).sort((a, b) => a.t - b.t);
+  // Marked on the entries themselves, which the climb's parts point back to. The sessions keep what their logs said.
+  placeProjects(doc, state.all);
 }
 
 async function fetchDoc(ref) {
@@ -1822,19 +2498,52 @@ async function fetchDoc(ref) {
   return open(body && body.files, key);
 }
 
+// Draws the week at `at` (its place in state.weeks), loading the sealed weeks it needs first.
+let wanted = 0;
+async function goTo(at) {
+  const my = ++wanted, source = state.source;
+  if (!source || !state.weeks) { state.week = at; render(); return; }
+  const need = needs(source, state.weeks[at]), id = need ? need.id : "";
+  let doc = source.doc;
+  if (need && id !== state.view) {
+    $("#range").textContent = "Loading that week…";
+    try { doc = await viewOf(source, need); }
+    catch (e) { if (my === wanted) $("#range").textContent = "▲ Could not load that week: " + e.message; return; }
+    if (my !== wanted || source !== state.source) return;
+  }
+  if (id !== state.view) { adopt(doc); state.view = id; }
+  state.week = at;
+  render();
+}
+
+// Takes a fresh read of the gist. A week being looked at stays looked at, found again by when it ends.
+async function use(source) {
+  const shown = state.weeks && state.week >= 0 && state.week < state.weeks.length - 1 ? state.weeks[state.week].end : null;
+  const all = source.archive ? weeks(source.doc, source.archive) : null;
+  const at = all && shown != null ? all.findIndex((w) => w.end >= shown) : -1;
+  let doc = source.doc, id = "";
+  const need = at >= 0 ? needs(source, all[at]) : null;
+  if (need) { doc = await viewOf(source, need); id = need.id; }
+  state.source = source; state.weeks = all; state.view = id;
+  state.week = all ? (at >= 0 ? at : all.length - 1) : state.week;
+  adopt(doc);
+}
+
 let seq = 0;
 async function load() {
   const my = ++seq;
   try {
-    let doc;
+    let doc, source = null;
     if (location.hash === "#demo") doc = validate(demo());
     else {
       const ref = reference();
       if (!ref) throw new Error("Open the dashboard link on the Limits page first, or add #demo for sample data.");
-      doc = await fetchDoc(ref);
+      source = await fetchDoc(ref);
     }
     if (my !== seq) return;
-    adopt(doc); state.err = null;
+    if (source) await use(source);
+    else { state.source = null; state.weeks = null; adopt(doc); }
+    state.err = null;
   } catch (e) { if (my !== seq) return; state.err = e.message; }
   try { render(); }
   catch (e) { state.doc = null; state.err = "Could not display the data: " + e.message; render(); }
@@ -1845,8 +2554,11 @@ function demo() {
   const now = floorTo(Math.floor(Date.now() / 1000), BUCKET), end = floorTo(now, 86400) + 2 * 86400 + 17 * HOUR;
   let seed = 7;
   const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
-  const sessions = [["thread", "Sample: redesign the usage page", "sample-dashboard"], ["thread", "Sample: fix a flaky check", "sample-actions"], ["desktop", "Sample: plan the release", "sample-site"], ["cli", "Sample: refactor parser", "sample-cli"], ["headless", "Sample: nightly eval", "sample-evals"]]
-    .map(([surface, title, repo], i) => ({ id: "sample" + i, title, surface, repo, root: i % 2 ? "wsl" : "windows", prs: i ? [] : ["example/sample#1"], project: i < 2 ? ["Sample project A", "Sample project B"][i] : null, scheduled: surface === "headless", entry: ["sdk-cli", "sdk-cli", "claude-desktop", "cli", "sdk-cli"][i] }));
+  const sessions = [["thread", "Sample: redesign the usage page", "sample-dashboard"], ["thread", "Sample: fix a flaky check", "sample-actions"], ["desktop", "Sample: plan the release", "sample-site"], ["cli", "Sample: refactor parser", "sample-cli"], ["entrypoint", "Sample: nightly eval", "sample-evals"],
+    ["cloud", "Sample: morning digest", "sample-site"], ["cloud", "Sample: dependency watch", "sample-actions"]]
+    .map(([surface, title, repo], i) => (surface === "cloud"
+      ? { id: "sample" + i, title: "⚡ " + title, surface, kind: "Routine", repo, root: "cloud", prs: [], project: null, scheduled: true, routine: title }
+      : { id: "sample" + i, title, surface, repo, root: i % 2 ? "wsl" : "windows", prs: i ? [] : ["example/sample#1"], project: i < 2 ? ["Sample project A", "Sample project B"][i] : null, scheduled: surface === "entrypoint", entry: ["sdk-cli", "sdk-cli", "claude-desktop", "cli", "sdk-cli"][i] }));
   const rows = [], held = sessions.map((_, i) => 60000 + i * 90000);
   for (let t = now - 9 * 86400; t < now; t += BUCKET) {
     const block = Math.floor(t / (3 * HOUR)), s = block % sessions.length, busy = (block * 7) % 5 < 2;
@@ -1869,7 +2581,7 @@ function demo() {
   }
   return { schema: 1, generated_at: new Date(now * 1000).toISOString(), usd_per_point: 12.35, weights: "sample", complete: true, roots: [{ name: "windows", ok: true }],
     meter, models: ["claude-opus-5-5", "claude-sonnet-5-5"], efforts: ["medium", "high"], sessions, agents: [{ id: "agent0", type: "Explore", desc: "Sample: search the code" }], rows,
-    cloud: [["remote_projects", Array.from({ length: 24 }, (_, i) => now - 2 * 86400 + i * 600), ["sample-skill"]]], routines: [[now - 86400, now - 86400 + 900, "Sample routine", "claude-sonnet-5-5", 4.2]] };
+    cloud: [["remote_projects", Array.from({ length: 24 }, (_, i) => now - 2 * 86400 + i * 600), ["sample-skill"]]], routines: [[now - 86400, now - 86400 + 900, "Sample: weekly report", "claude-sonnet-5-5", 4.2], [now - 30 * HOUR, now - 30 * HOUR + 600, "Sample: morning digest", "claude-sonnet-5-5", 1.9]] };
 }
 
 let resizing = null;

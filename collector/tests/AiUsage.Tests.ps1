@@ -357,6 +357,7 @@ Describe 'Get-ErrorText' {
             'Could not create a key in the TPM (is the TPM present and enabled?): boom' = 'claude: signing key unavailable'
             'Bearer token is invalid' = 'claude: request failed'
             'something unexpected' = 'claude: request failed'
+            'Claude usage rate-limited until 2026-12-05T16:24:00Z' = 'claude: rate-limited (HTTP 429); next try after 2026-12-05T16:24:00Z'
         }
         foreach ($m in $cases.Keys) { Get-ErrorText ([Exception]::new($m)) 'claude' | Should -Be $cases[$m] }
     }
@@ -677,10 +678,17 @@ Describe 'Meter history' {
             git init -q --bare $remote
             git -C $seed init -q -b data; git -C $seed config user.email 'test@example.com'; git -C $seed config user.name test
             New-Item -ItemType Directory -Path (Join-Path $seed 'spend') | Out-Null
-            Set-Content -LiteralPath (Join-Path $seed 'spend/meter.csv') -Value 'ts_utc,meter_name,percent,resets_at' -Encoding utf8NoBOM
-            git -C $seed add -A; git -C $seed commit -q -m seed; git -C $seed push -q $remote data
-            git clone -q -b data $remote $clone 2>$null
+            # The seed is LF whatever this machine's git settings say. The clone converts to CRLF on checkout, as a Git for
+            # Windows install does by default, and its file is made older than the index so git takes it as unchanged:
+            # otherwise whether `reset --hard` rewrites it depends on how fast the test ran.
+            [IO.File]::WriteAllText((Join-Path $seed 'spend/meter.csv'), "ts_utc,meter_name,percent,resets_at`n")
+            git -C $seed -c core.autocrlf=false add -A; git -C $seed commit -q -m seed; git -C $seed push -q $remote data
+            git clone -q -c core.autocrlf=true -b data $remote $clone 2>$null
             git -C $clone config user.email 'test@example.com'; git -C $clone config user.name test
+            $held = Join-Path $clone 'spend/meter.csv'
+            [IO.File]::ReadAllText($held) | Should -Be "ts_utc,meter_name,percent,resets_at`r`n"
+            (Get-Item -LiteralPath $held).LastWriteTimeUtc = [datetime]::new(2020, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+            git -C $clone update-index -q --refresh
             $settings = [pscustomobject]@{ meterHistory = [pscustomobject]@{ clone = $clone; branch = 'data'; path = 'spend/meter.csv'; pushEveryMinutes = 60 } }
             $now = [datetimeoffset]'2026-11-15T12:01:00Z'
             Invoke-MeterHistory -ConfigDir $config -Config $settings -ClaudeSource $script:Source -Now $now -Wait {}
@@ -707,7 +715,11 @@ Describe 'Meter history' {
             Set-Content -LiteralPath (Join-Path $config 'meter-state.json') -Value '{"last_'
             Invoke-MeterHistory -ConfigDir $config -Config $settings -ClaudeSource $next -Now $now.AddMinutes(200) -Wait {}
             @((git -C $remote show 'data:spend/meter.csv') | Where-Object { $_ }).Count | Should -Be 7
-            (git -C $remote show 'data:spend/meter.csv' | Out-String) -match "`r" | Should -Be $false
+            # The pushed bytes, not `git show` output: PowerShell splits that into lines and rejoins them with the
+            # platform's newline, which on Windows is CRLF.
+            $check = Join-Path $root 'check'
+            git clone -q -c core.autocrlf=false -b data $remote $check 2>$null
+            [IO.File]::ReadAllText((Join-Path $check 'spend/meter.csv')).Contains("`r") | Should -Be $false
         }
         finally { Remove-Item -Recurse -Force -LiteralPath $root -ErrorAction SilentlyContinue }
     }
@@ -833,5 +845,82 @@ Describe 'Claude login renewal' {
         $log = Get-Content -Raw (Join-Path $script:RenewDir 'error.log')
         ($log.Trim() -replace '^\S+ ', '') | Should -Be 'claude login renewal failed (exit 124)'
         Remove-Item -Recurse -Force -LiteralPath $script:RenewDir
+    }
+}
+
+Describe 'Claude Duet credit source' {
+    BeforeAll {
+        $script:DuetDir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
+        $null = New-Item -ItemType Directory -Path $script:DuetDir
+        '{"as_of":"2026-12-02T00:00:00Z","week_end":"2026-12-07T17:00:00Z","hide_after":"2027-01-01T05:00:00Z","spent_usd":120.5,"weekly_usd":500,"complete":true}' |
+            Set-Content (Join-Path $script:DuetDir 'duet-credit.json')
+        $script:DuetOn = '{"timeline":{"duetCredit":{}}}' | ConvertFrom-Json
+    }
+    It 'publishes what the timeline left while its week runs and it is turned on' {
+        $s = Get-DuetSource $script:DuetDir $script:DuetOn ([datetimeoffset]'2026-12-02T00:05:00Z')
+        $s.spent_usd | Should -Be 120.5
+        $s.week_end | Should -Be '2026-12-07T17:00:00Z'
+        (Get-DuetSource $script:DuetDir $script:DuetOn ([datetimeoffset]'2026-12-07T17:00:00Z')) | Should -Be $null
+        (Get-DuetSource $script:DuetDir ('{"timeline":{}}' | ConvertFrom-Json) ([datetimeoffset]'2026-12-02T00:05:00Z')) | Should -Be $null
+        (Get-DuetSource $script:DuetDir $script:DuetOn ([datetimeoffset]'2027-01-01T05:00:00Z')) | Should -Be $null
+        # An older file has no calibration.
+        $s.ratio | Should -Be $null
+        $s.calibrated_usd | Should -Be $null
+    }
+    It 'passes on the calibration by Duet''s own figure and when the week runs out at its pace' {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N')); $null = New-Item -ItemType Directory -Path $dir
+        '{"as_of":"2026-12-02T00:00:00Z","week_end":"2026-12-07T17:00:00Z","hide_after":"2027-01-01T05:00:00Z","spent_usd":200,"weekly_usd":500,"complete":true,"ratio":1.25,"ratio_at":"2026-12-01T11:30:00Z","calibrated_usd":250,"official_usd":250,"official_at":"2026-12-01T11:30:00Z","projected_usd":1750,"runs_out_at":"2026-12-02T17:00:00Z"}' |
+            Set-Content (Join-Path $dir 'duet-credit.json')
+        $s = Get-DuetSource $dir $script:DuetOn ([datetimeoffset]'2026-12-02T00:05:00Z')
+        $s.ratio | Should -Be 1.25
+        $s.calibrated_usd | Should -Be 250
+        $s.official_usd | Should -Be 250
+        $s.official_at | Should -Be '2026-12-01T11:30:00Z'
+        $s.projected_usd | Should -Be 1750
+        $s.runs_out_at | Should -Be '2026-12-02T17:00:00Z'
+    }
+}
+
+Describe 'Claude usage rate limit' {
+    It 'waits out a 429 until the time it gave, without calling again' {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N')); $null = New-Item -ItemType Directory -Path $dir
+        $hold = Join-Path $dir 'claude-retry-after.txt'
+        $now = [datetimeoffset]'2026-12-05T16:06:00Z'
+        (Get-ClaudeRetryAfter $hold $now) | Should -Be $null
+        '2026-12-05T16:24:00Z' | Set-Content $hold
+        (Get-ClaudeRetryAfter $hold $now) | Should -Be ([datetimeoffset]'2026-12-05T16:24:00Z')
+        (Get-ClaudeRetryAfter $hold ([datetimeoffset]'2026-12-05T16:24:00Z')) | Should -Be $null
+        'not a time' | Set-Content $hold
+        (Get-ClaudeRetryAfter $hold $now) | Should -Be $null
+        '2026-12-05T16:24:00Z' | Set-Content $hold
+        $err = try { & (Get-Module AiUsage) { param($n, $d) Get-ClaudeSource $n $d } $now $dir; $null } catch { $_.Exception.Message }
+        $err | Should -Be 'Claude usage rate-limited until 2026-12-05T16:24:00Z'
+    }
+    It 'takes the wait from Retry-After, ten minutes without one, between a minute and an hour' {
+        $r = [Net.Http.HttpResponseMessage]::new(429)
+        & (Get-Module AiUsage) { param($x) Get-RetryAfterSeconds $x } $r | Should -Be 600
+        $r.Headers.RetryAfter = [Net.Http.Headers.RetryConditionHeaderValue]::new([timespan]::FromSeconds(1108))
+        & (Get-Module AiUsage) { param($x) Get-RetryAfterSeconds $x } $r | Should -Be 1108
+        $r.Headers.RetryAfter = [Net.Http.Headers.RetryConditionHeaderValue]::new([timespan]::FromSeconds(9000))
+        & (Get-Module AiUsage) { param($x) Get-RetryAfterSeconds $x } $r | Should -Be 3600
+        $r.Headers.RetryAfter = [Net.Http.Headers.RetryConditionHeaderValue]::new([timespan]::FromSeconds(5))
+        & (Get-Module AiUsage) { param($x) Get-RetryAfterSeconds $x } $r | Should -Be 60
+    }
+}
+
+Describe 'Platform history' {
+    It 'keeps every day the API ever gave, replacing only the days a new answer covers' {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
+        $null = New-Item -ItemType Directory $dir
+        $row = { param($date, $usd) [ordered]@{ date = $date; model = 'example-model'; usd = $usd } }
+        $null = Add-PlatformHistory -ConfigDir $dir -Source ([ordered]@{ ok = $true; usage = @(); costs = @((& $row '2026-08-01' 1), (& $row '2026-09-01' 2)) })
+        $r = Add-PlatformHistory -ConfigDir $dir -Source ([ordered]@{ ok = $true; usage = @(); costs = @((& $row '2026-09-01' 3), (& $row '2026-10-01' 4)) })
+        (@($r.costs | ForEach-Object { "$($_.date)=$($_.usd)" }) -join ',') | Should -Be '2026-08-01=1,2026-09-01=3,2026-10-01=4'
+        $failed = Add-PlatformHistory -ConfigDir $dir -Source @{ ok = $false; error = 'x' }
+        $failed.ok | Should -Be $false
+        Set-Content (Join-Path $dir 'platform-history.json') 'not json'
+        $r = Add-PlatformHistory -ConfigDir $dir -Source ([ordered]@{ ok = $true; usage = @(); costs = @((& $row '2026-10-02' 5)) }) 3>$null
+        @($r.costs).Count | Should -Be 1
+        (Get-Content -Raw (Join-Path $dir 'platform-history.json')).Trim() | Should -Be 'not json'
     }
 }

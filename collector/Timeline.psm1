@@ -12,7 +12,10 @@ $ErrorActionPreference = 'Stop'
 # Reply text is never kept; the one piece of prompt text is Get-TaskLine's title for an untitled project thread.
 
 $script:BucketSeconds = 300
-$script:KeepDays = 35
+# History is never deleted. KeepDays is only how long the working state holds a row: what leaves it is written to
+# <config>/archive first (see Remove-OldTimelineData), after its week was sealed for the page (see Save-TimelineBlocks).
+$script:KeepDays = 42
+$script:WeekSeconds = 604800
 
 function Get-Key($Object, [string]$Name) {
     if ($null -eq $Object) { return $null }
@@ -60,7 +63,7 @@ function Start-ContextRebuild($State) {
     $State['rows_prev'] = $State.rows
     $State.rows = @{}; $State.seen = @{}
     foreach ($f in $State.files.Values) { $f.off = 0; $f.first = $false }
-    if ($State.Contains('cloud')) { foreach ($c in $State.cloud.Values) { $c.cursor = $null; $c.sub_cursor = $null; $c.at = 0; $c.first = $false } }
+    if ($State.Contains('cloud')) { foreach ($c in $State.cloud.Values) { $c.cursor = $null; $c.sub_cursor = $null; $c.at = 0; $c.first = $false; $c.Remove('history'); $c.Remove('hist_cursor') } }
 }
 
 # The state as the document is made from it: the old rows while a rebuild is still reading.
@@ -223,6 +226,139 @@ function Test-ScheduledPrompt($Entry) {
     [bool]@($texts | Where-Object { $_ -and $_ -match '^\s*<scheduled-task[\s>]' }).Count
 }
 
+# A routine's name as it is published: one line, 80 characters at most. Nothing when there is no name.
+function Format-RoutineName([string]$Name) {
+    $n = ($Name -replace '\s+', ' ').Trim()
+    if ($n.Length -gt 80) { $n = $n.Substring(0, 80).TrimEnd() }
+    if ($n) { $n }
+}
+
+# A scheduled task on this machine names itself in the tag that opens its first prompt. Only that name is read.
+function Get-ScheduledTaskName($Entry) {
+    $content = (Get-Key $Entry 'content') ?? (Get-Key (Get-Key $Entry 'message') 'content')
+    $texts = if ($content -is [string]) { @($content) } else { @(@($content) | ForEach-Object { Get-Key $_ 'text' }) }
+    foreach ($t in $texts) {
+        if ($t -and $t -match '^\s*<scheduled-task\s[^>]*?\bname="(?<name>[^"<>]{1,200})"') { return Format-RoutineName $Matches.name }
+    }
+}
+
+# config.json "timeline" "routinePrompts": [{"name": "...", "startsWith": "..."}] names a script-run session whose first
+# prompt opens with a fixed text that one scheduled script writes. The opening has to be long (40 characters at least),
+# so that it cannot match by chance.
+function Get-RoutinePromptRules($Settings) {
+    foreach ($rule in @(Get-Key $Settings 'routinePrompts')) {
+        $name = Format-RoutineName ([string](Get-Key $rule 'name'))
+        $opening = [string](Get-Key $rule 'startsWith')
+        if ($name -and $opening.Length -ge 40) { @{ name = $name; startsWith = $opening } }
+    }
+}
+
+# config.json "timeline" "routineAliases": {"old name": "current name"}. Names are compared letter for letter, case too.
+function Get-RoutineAliases($Settings) {
+    $aliases = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+    $given = Get-Key $Settings 'routineAliases'
+    if ($given -isnot [System.Collections.IDictionary] -and $given -isnot [pscustomobject]) { return , $aliases }
+    $pairs = if ($given -is [System.Collections.IDictionary]) { $given.GetEnumerator() | ForEach-Object { @{ k = $_.Key; v = $_.Value } } } else { $given.PSObject.Properties | ForEach-Object { @{ k = $_.Name; v = $_.Value } } }
+    foreach ($p in @($pairs)) {
+        $old = Format-RoutineName ([string]$p.k); $new = Format-RoutineName ([string]$p.v)
+        if ($old -and $new) { $aliases[$old] = $new }
+    }
+    , $aliases
+}
+
+# Names a session from its first prompt, once for each set of rules: a local scheduled task read before names were
+# collected, and a script-run session (`sdk-cli`) whose prompt a rule knows. Only the opening of the file is read.
+function Update-RoutinePrompts($State, [object[]]$Rules = @()) {
+    $version = Get-ShortHash (@(@($Rules) | ForEach-Object { "$($_.name)`n$($_.startsWith)" }) -join "`n`n")
+    foreach ($path in @($State.files.Keys)) {
+        $f = $State.files[$path]
+        if ((Get-Key $f 'routine_rules') -eq $version -or $path -match '[\/]subagents[\/]') { continue }
+        $sid = [IO.Path]::GetFileNameWithoutExtension($path)
+        $s = $State.sessions[$sid]
+        if (-not $s -or (Get-Key $s 'routine')) { continue }
+        $script = (Get-Key $s 'entrypoint') -eq 'sdk-cli'
+        if (-not $script -and -not (Get-Key $s 'scheduled')) { continue }
+        # A stopped WSL distro leaves its files for a later run.
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        try {
+            foreach ($line in [IO.File]::ReadLines($path)) {
+                if (-not ($line.Contains('"type":"user"') -or $line.Contains('"type":"queue-operation"'))) { continue }
+                try { $e = $line | ConvertFrom-Json -AsHashtable -Depth 100 }
+                catch { Write-Verbose 'skipped an unreadable transcript line'; continue }
+                $content = (Get-Key $e 'content') ?? (Get-Key (Get-Key $e 'message') 'content')
+                if (-not $content -or (Get-Key $e 'isMeta')) { continue }
+                $name = Get-ScheduledTaskName $e
+                if (-not $name -and $script) {
+                    $text = if ($content -is [string]) { $content } else { [string](@($content | ForEach-Object { Get-Key $_ 'text' })[0]) }
+                    $rule = @($Rules | Where-Object { $text.StartsWith($_.startsWith, [StringComparison]::Ordinal) })
+                    if ($rule.Count -eq 1) { $name = $rule[0].name }
+                }
+                if ($name) { $s['scheduled'] = $true; $s['routine'] = $name }
+                break
+            }
+            $f['routine_rules'] = $version
+        }
+        catch { Write-Warning "timeline: one transcript could not be read ($($_.Exception.GetType().Name))" }
+    }
+}
+
+# The service titles each run of a cloud routine with a lightning mark and the routine's name. A title without the
+# mark (a session someone renamed, say) names nothing.
+function Get-RoutineTitle([string]$Title) {
+    if ($Title -match "^\s*`u{26A1}`u{FE0F}?\s*(?<name>\S.*)$") { Format-RoutineName $Matches.name }
+}
+
+# What the session list says about a session a trigger started: that it was scheduled, and which trigger it was.
+function Set-RoutineFacts($Session, $Listed) {
+    if (-not (Get-Key $Listed 'routine')) { return }
+    $Session['scheduled'] = $true
+    $trigger = [string](Get-Key $Listed.item 'trigger_id')
+    if ($trigger -match '^trig_[A-Za-z0-9_-]{1,80}$') { $Session['trigger'] = $trigger }
+}
+
+# The name of the routine that started each session, by session id (sessions); and by trigger id (triggers), for the runs
+# known only from the fire ledger. Every run of one trigger takes the name its latest run is titled with, so a routine that
+# was renamed stays one group. A session with no trigger on record has its own title, or the task name its first
+# prompt gave. The ledger names what none of those do. $Aliases then turns an older name into the current one.
+function Get-RoutineNames($State, $Cloud, $Aliases) {
+    $titled = { param($s) if ((Get-Key $s 'scheduled') -and (Get-Key $s 'root') -eq 'cloud') { Get-RoutineTitle ([string](Get-Key $s 'title')) } }
+    $byTrigger = @{}; $seenAt = @{}
+    foreach ($sid in @($State.sessions.Keys | Sort-Object)) {
+        $s = $State.sessions[$sid]
+        $trigger = [string](Get-Key $s 'trigger')
+        if (-not $trigger) { continue }
+        $name = & $titled $s
+        $at = [long](Get-Key (Get-Key (Get-Key $State 'cloud') $sid) 'at')
+        if ($name -and (-not $byTrigger.Contains($trigger) -or $at -gt $seenAt[$trigger])) { $byTrigger[$trigger] = $name; $seenAt[$trigger] = $at }
+    }
+    $ledger = @{}; $ledgerRun = @{}
+    foreach ($run in @($Cloud.routines)) {
+        $ledgerRun[[string]$run.id] = $run
+        $trigger = [string](Get-Key $run 'trigger'); $name = Format-RoutineName ([string]$run.name)
+        if ($trigger -and $name) { $ledger[$trigger] = $name }
+    }
+    $names = @{ sessions = @{}; triggers = @{} }
+    foreach ($trigger in $ledger.Keys) { $names.triggers[$trigger] = $ledger[$trigger] }
+    foreach ($trigger in $byTrigger.Keys) { $names.triggers[$trigger] = $byTrigger[$trigger] }
+    foreach ($sid in $State.sessions.Keys) {
+        $s = $State.sessions[$sid]
+        $run = $ledgerRun[$sid]
+        $trigger = [string]((Get-Key $s 'trigger') ?? (Get-Key $run 'trigger'))
+        $name = if ($trigger) { $byTrigger[$trigger] }
+        if (-not $name) { $name = Format-RoutineName ([string](Get-Key $s 'routine')) }
+        if (-not $name) { $name = & $titled $s }
+        if (-not $name -and $trigger) { $name = $ledger[$trigger] }
+        if (-not $name -and $run) { $name = Format-RoutineName ([string]$run.name) }
+        if ($name) { $names.sessions[$sid] = $name }
+    }
+    if ($Aliases) {
+        foreach ($map in $names.sessions, $names.triggers) {
+            foreach ($key in @($map.Keys)) { if ($Aliases.ContainsKey($map[$key])) { $map[$key] = $Aliases[$map[$key]] } }
+        }
+    }
+    $names
+}
+
 # A prompt, as a mark in the session's time line: which client sent it (only a person's prompt has one) and what kind
 # of thing started the turn. Both are the log's own labels; no prompt text is read. Calls take the latest mark before
 # them. Keyed by time, so reading an entry twice changes nothing.
@@ -270,7 +406,7 @@ function Get-UsageTokens($Usage) {
     , [long[]]@([long](Get-Key $Usage 'input_tokens'), $w5, $w1, [long](Get-Key $Usage 'cache_read_input_tokens'), [long](Get-Key $Usage 'output_tokens'))
 }
 
-function Add-AssistantEntry($State, $Entry, [string]$FileId, [string]$SessionId, [string]$AgentId) {
+function Add-AssistantEntry($State, $Entry, [string]$FileId, [string]$SessionId, [string]$AgentId, $Source) {
     $msg = Get-Key $Entry 'message'
     $usage = Get-Key $msg 'usage'
     $model = [string](Get-Key $msg 'model')
@@ -284,7 +420,8 @@ function Add-AssistantEntry($State, $Entry, [string]$FileId, [string]$SessionId,
     # and a forked or resumed session copies lines into a second file. So: counted once, by the file that had it first,
     # and only the growth in output tokens is added afterward.
     $seen = $State.seen[$id]
-    if ($seen -and $seen.f -ne $FileId) { return }
+    # A source that repeats another's request is marked: its own rows no longer add up to all it did (see Update-ServiceGaps).
+    if ($seen -and $seen.f -ne $FileId) { if ($Source) { $Source['shared'] = $true }; return }
     if (-not $seen) {
         $bucket = $at - ($at % $script:BucketSeconds)
         $effort = [string](Get-Key $Entry 'effort')
@@ -390,7 +527,7 @@ function Add-TranscriptEntry {
             $has = (Get-Key $e 'content') ?? (Get-Key (Get-Key $e 'message') 'content')
             if (-not $Source.first -and -not $AgentId -and $has -and -not (Get-Key $e 'isMeta')) {
                 $Source.first = $true
-                if (Test-ScheduledPrompt $e) { $s['scheduled'] = $true }
+                if (Test-ScheduledPrompt $e) { $s['scheduled'] = $true; $task = Get-ScheduledTaskName $e; if ($task) { $s['routine'] = $task } }
                 if (Test-ThreadPrompt $e) {
                     $s.thread = $true
                     $line = Get-TaskLine $e
@@ -422,7 +559,7 @@ function Add-TranscriptEntry {
                     Set-SessionTitle $s (Get-Key (Get-Key $block 'input') 'title') 5
                 }
             }
-            Add-AssistantEntry $State $e $Source.id $SessionId $AgentId
+            Add-AssistantEntry $State $e $Source.id $SessionId $AgentId $Source
         }
     }
 }
@@ -481,22 +618,125 @@ function Get-CloudSessionList {
 # Reads what one session's log gained since last time. The log is two streams: the main loop, and (with
 # subagents=true) its subagents. The cursor of each stream's last page is kept, so a later read starts there; requests
 # already counted are skipped by their ids.
+# The request for one page of a session's log: the main loop's stream, or its subagents'.
+function Get-CloudLogPath([string]$Id, [bool]$Side, [string]$Cursor, [bool]$FromFirst = $true) {
+    $path = "v1/code/sessions/$Id/teleport-events?limit=1000"
+    if ($Side) { $path += '&subagents=true' }
+    if ($Cursor) { $path += "&cursor=$([uri]::EscapeDataString($Cursor))" }
+    elseif ($FromFirst) { $path += '&from_first_event=true' }
+    $path
+}
+
+# teleport-events starts at a session's last context compaction, even with from_first_event=true; events holds the
+# whole history, main loop and subagents in one stream, in the SDK's snake_case shape. A read that starts with no
+# saved cursor counts the history from events too (see Update-FromCloudHistory).
+function Get-CloudHistoryPath([string]$Id, [string]$Cursor) {
+    $path = "v1/code/sessions/$Id/events?limit=1000"
+    if ($Cursor) { $path += "&cursor=$([uri]::EscapeDataString($Cursor))" }
+    $path
+}
+
+# One events row's payload under the names a teleport-events row uses, so the same readers take both.
+function ConvertFrom-CloudHistoryRow($Row) {
+    $e = Get-Key $Row 'payload'
+    if ($e -isnot [Collections.IDictionary]) { return $null }
+    if (-not (Get-Key $e 'timestamp')) { $e['timestamp'] = Get-Key $Row 'created_at' }
+    $names = @{ request_id = 'requestId'; agent_id = 'agentId'; subagent_type = 'attributionAgent'; tool_use_result = 'toolUseResult'; session_id = 'sessionId' }
+    foreach ($k in $names.Keys) { if ($null -ne (Get-Key $e $k) -and $null -eq (Get-Key $e $names[$k])) { $e[$names[$k]] = $e[$k] } }
+    $e
+}
+
+# Counts what a session's whole history holds that its teleport-events read did not: the requests from before its last
+# compaction, in the main loop and its subagents, and the project named in its first prompt. A request already counted
+# is skipped whole, so its tools are not counted twice; one older than $Cut is skipped too, since its rows may already
+# have been pruned (see Remove-OldTimelineData). Prompt marks are left to teleport-events: a person's prompt in events
+# carries no origin to tell it by. The main loop's rows also name the log's sessionId, which a compaction can change, so
+# traces from before it are joined too (see Add-CloudAlias). With -FactsOnly it reads only the first page, which holds
+# the first prompt. A long history is read over several runs from the cursor kept in hist_cursor; the requests counted on
+# the last page read are kept in hist_tail, so a request whose rows a page break splits is still counted once. A saved
+# cursor the server no longer takes (400) is dropped and the history read again from its start, once. Returns 200 when
+# read to the end, 206 with pages left, else the status (400 with no saved cursor: there is no history to read).
+function Update-FromCloudHistory {
+    param($State, [string]$Id, $Record, [scriptblock]$Fetch, [int]$MaxPages = 20, $Ready = @{}, [switch]$FactsOnly, [long]$Cut = 0)
+    if ($FactsOnly) { $MaxPages = 1 }
+    $cursor = if ($FactsOnly) { $null } else { [string](Get-Key $Record 'hist_cursor') }
+    $mine = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    if ($cursor) { foreach ($rid in @(Get-Key $Record 'hist_tail')) { if ($rid) { $null = $mine.Add([string]$rid) } } }
+    $restarted = $false
+    for ($page = 0; $page -lt $MaxPages; $page++) {
+        $path = Get-CloudHistoryPath $Id $cursor
+        $r = if ($Ready.Contains($path)) { $Ready[$path] } else { & $Fetch $path }
+        $Ready.Remove($path)
+        if ($r.status -eq 400 -and $cursor -and -not $restarted) {
+            # From the start again: what this read counted so far is in seen, and is skipped like the rest.
+            $restarted = $true; $cursor = $null; $mine.Clear(); $page--
+            $Record['hist_cursor'] = $null; $Record['hist_tail'] = $null
+            continue
+        }
+        if ($r.status -ne 200) { return $r.status }
+        $tail = [Collections.Generic.List[string]]::new()
+        foreach ($row in @(Get-Key $r.body 'data')) {
+            $e = ConvertFrom-CloudHistoryRow $row
+            if ($null -eq $e) { continue }
+            $agent = ([string](Get-Key $e 'agentId')) -replace '[^A-Za-z0-9_-]', ''
+            if (-not $agent) { Add-CloudAlias $Record $e }
+            $type = [string](Get-Key $e 'type')
+            if ($type -eq 'user' -and -not $agent) {
+                if ($State.sessions.Contains($Id)) { Add-ProjectRef $State $State.sessions[$Id] $e }
+            }
+            elseif ($type -eq 'assistant' -and -not $FactsOnly) {
+                $at = ConvertTo-Epoch (Get-Key $e 'timestamp')
+                if ($Cut -and $null -ne $at -and $at -lt $Cut) { continue }
+                $msg = Get-Key $e 'message'
+                $rid = [string]((Get-Key $e 'requestId') ?? (Get-Key $msg 'id') ?? (Get-Key $e 'uuid'))
+                if (-not $rid -or ($State.seen.Contains($rid) -and -not $mine.Contains($rid))) { continue }
+                $null = $mine.Add($rid)
+                if (-not $tail.Contains($rid)) { $tail.Add($rid) }
+                Add-TranscriptEntry -State $State -Entry $e -Source $Record -SessionId $Id -AgentId $agent -Root 'cloud'
+            }
+        }
+        $next = [string](Get-Key $r.body 'next_cursor')
+        if (-not $next) {
+            if (-not $FactsOnly) { $Record['hist_cursor'] = $null; $Record['hist_tail'] = $null }
+            return 200
+        }
+        $cursor = $next
+        if (-not $FactsOnly) { $Record['hist_cursor'] = $next; $Record['hist_tail'] = @($tail) }
+    }
+    if ($FactsOnly) { 200 } else { 206 }
+}
+
+# The history is read until it is had, refused for good, or has failed $script:HistoryTries runs in a row; a server that
+# keeps failing must not leave the session waiting on it forever. Returns the status to report for the session's read:
+# 200 when the history is settled, 206 with pages left, 401 or 429 to stop the run, else the failure.
+$script:HistoryTries = 3
+function Resolve-CloudHistory($Record, [int]$Status) {
+    if ($Status -in 200, 400, 403, 404) { $Record['history'] = $false; $Record['hist_fail'] = $null; return 200 }
+    if ($Status -eq 206) { $Record['hist_fail'] = $null; return 206 }
+    if ($Status -in 401, 429) { return $Status }
+    $tries = [int](Get-Key $Record 'hist_fail') + 1
+    if ($tries -ge $script:HistoryTries) { $Record['history'] = $false; $Record['hist_fail'] = $null; $Record['hist_cursor'] = $null; $Record['hist_tail'] = $null; return 200 }
+    $Record['hist_fail'] = $tries
+    $Status
+}
+
+# $Ready holds pages fetched ahead of time, by their request path (see Update-TimelineCloud); each is used once.
 function Update-FromCloudSession {
-    param($State, $Session, $Record, [scriptblock]$Fetch, [int]$MaxPages = 20)
+    param($State, $Session, $Record, [scriptblock]$Fetch, [int]$MaxPages = 20, $Ready = @{}, [long]$Cut = 0)
     $id = $Session.id
     $more = $false
+    # No saved cursor: teleport-events will start at the last compaction, so the history is owed (it stays owed until read).
+    if (-not (Get-Key $Record 'cursor')) { $Record['history'] = $true }
     foreach ($side in $false, $true) {
         $slot = if ($side) { 'sub_cursor' } else { 'cursor' }
         $cursor = Get-Key $Record $slot
         $first = $true
         for ($page = 0; $page -lt $MaxPages; $page++) {
-            $path = "v1/code/sessions/$id/teleport-events?limit=1000"
-            if ($side) { $path += '&subagents=true' }
-            if ($cursor) { $path += "&cursor=$([uri]::EscapeDataString($cursor))" }
-            elseif ($first) { $path += '&from_first_event=true' }
-            $r = & $Fetch $path
+            $path = Get-CloudLogPath $id $side $cursor $first
+            $r = if ($Ready.Contains($path)) { $Ready[$path] } else { & $Fetch $path }
+            $Ready.Remove($path)
             if ($r.status -eq 400 -and -not $cursor -and $first) { $first = $false; $page--; continue }
-            if ($r.status -eq 400 -and $cursor) { $cursor = $null; $Record[$slot] = $null; continue }
+            if ($r.status -eq 400 -and $cursor) { $cursor = $null; $Record[$slot] = $null; if (-not $side) { $Record['history'] = $true }; continue }
             if ($r.status -ne 200) { return $r.status }
             foreach ($row in @(Get-Key $r.body 'data')) {
                 $e = Get-Key $row 'payload'
@@ -504,6 +744,7 @@ function Update-FromCloudSession {
                 if (-not (Get-Key $e 'timestamp')) { $e['timestamp'] = Get-Key $row 'created_at' }
                 $agent = if ($side) { [string]((Get-Key $e 'agentId') ?? (Get-Key $row 'session_agent_id')) } else { '' }
                 $agent = $agent -replace '[^A-Za-z0-9_-]', ''
+                if (-not $side) { Add-CloudAlias $Record $e }
                 Add-TranscriptEntry -State $State -Entry $e -Source $Record -SessionId $id -AgentId $agent -Root 'cloud'
             }
             $next = [string](Get-Key $r.body 'next_cursor')
@@ -511,6 +752,15 @@ function Update-FromCloudSession {
             $cursor = $next; $Record[$slot] = $next
             if ($page -eq $MaxPages - 1) { $more = $true }
         }
+    }
+    # Only once teleport-events is read to its end: a page of it read after the history would count its tools again.
+    if ((Get-Key $Record 'history') -and -not $more) {
+        $h = Update-FromCloudHistory -State $State -Id $id -Record $Record -Fetch $Fetch -MaxPages $MaxPages -Ready $Ready -Cut $Cut
+        # No history to be had (refused or gone) is the same as none left; any other failure is asked again next run,
+        # up to $script:HistoryTries runs (see Resolve-CloudHistory).
+        $h = Resolve-CloudHistory $Record $h
+        if ($h -eq 206) { $more = $true }
+        elseif ($h -ne 200) { return $h }
     }
     if ($more) { 206 } else { 200 }
 }
@@ -532,6 +782,11 @@ function Update-FromCloudFacts($State, [string]$Id, $Record, [scriptblock]$Fetch
         }
         $cursor = [string](Get-Key $r.body 'next_cursor')
         if (-not $cursor) { break }
+    }
+    # The first prompt, which names the project, is only in the full history once the session has compacted.
+    if ($r.status -eq 200 -and $State.sessions.Contains($Id)) {
+        $h = Update-FromCloudHistory -State $State -Id $Id -Record $Record -Fetch $Fetch -FactsOnly
+        if ($h -in 401, 429) { return $h }
     }
     if ($r.status -in 200, 403, 404) { $Record['facts'] = 3 }
     $r.status
@@ -562,10 +817,123 @@ function Get-RoutineSessions {
     }
 }
 
-# Newest first, a limited number of sessions a run, saved along the way. Returns $true when every recent session has
-# been read up to its latest activity.
+# What the session list says about one session, onto its record.
+function Set-CloudSessionFacts($Session, $Listed) {
+    $item = $Listed.item
+    $Session['kind'] = Get-CloudKind $item
+    Set-RoutineFacts $Session $Listed
+    $Session['origin'] = ([string](Get-Key (Get-Key $item 'config') 'origin')) -replace '[^A-Za-z_-]', ''
+    Set-SessionTitle $Session (Get-Key $item 'title') 4
+    foreach ($o in @(Get-Key (Get-Key $item 'config') 'outcomes')) {
+        $repo = [string](Get-Key (Get-Key $o 'git_info') 'repo')
+        if ($repo -and -not $Session.repo) { $Session.repo = ($repo -split '/')[-1] }
+    }
+}
+
+# ---------- usage the service counted that a log does not show ----------
+# The session list carries the service's own running total of each session's tokens (external_metadata.usage). Where
+# that total is more than the session's log added up to, the difference is use by that one session that no log line
+# shows: a log not read yet, a log that cannot be read, or calls the service makes beside the transcript. Measured
+# 2026-12-03 on the live account: of 1,277 cloud sessions read to the end, 1,119 matched their log to the token, 152
+# had more on the service's side, 5 less.
+#
+# The rule (the page's `infer` applies the other half): the difference belongs to that session and to no other, so its
+# project, repository, kind and routine are certain. What is not known is when in the session it was used, so each
+# growth of the difference is kept with the span it happened in (from the session's activity the last time it was
+# looked at, or its start, to its activity now) and only a span of GapSpanSeconds or less is kept as a segment the page
+# may use; a longer one is remembered (`base`) so it is never counted later, and stays inferred. When a log read later
+# covers the difference, the segments shrink again, newest first. A session is left out altogether, and its use stays
+# inferred, when its numbers cannot be trusted to add up: it started before the rows on record do, one of its requests
+# was first counted from another log (`shared`), or it has advisor calls (counted beside the request's own usage).
+$script:GapSpanSeconds = 6 * 3600
+
+# input, cache write, cache read, output; $null unless all four are whole numbers.
+function Get-ServiceUsage($Item) {
+    $usage = Get-Key (Get-Key $Item 'external_metadata') 'usage'
+    if ($null -eq $usage) { return $null }
+    $out = [long[]]::new(4); $i = 0
+    foreach ($name in 'input_tokens', 'cache_write_tokens', 'cache_read_tokens', 'output_tokens') {
+        $n = 0L
+        if (-not [long]::TryParse([string](Get-Key $usage $name), [Globalization.NumberStyles]::None, [cultureinfo]::InvariantCulture, [ref]$n)) { return $null }
+        $out[$i++] = $n
+    }
+    , $out
+}
+
+function Update-ServiceGaps {
+    param($State, [object[]]$Listed, [Collections.Generic.HashSet[string]]$Here, [long]$Now)
+    # While rows are being rebuilt they do not add up to anything yet.
+    if (Get-Key $State 'rows_prev') { return }
+    if (-not $State.Contains('gaps')) { $State['gaps'] = @{} }
+    # The latest time each session's log was seen to hold all the service counted for it: by then, all of its use is in
+    # the log. Kept as the latest such time, so a later difference (kept in gaps, from the last look on) does not undo it.
+    if (-not $State.Contains('checked')) { $State['checked'] = @{} }
+    $logged = @{}
+    $advised = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($key in $State.rows.Keys) {
+        $p = $key.Split('|')
+        if (-not $p[1].StartsWith('cse_')) { continue }
+        if ($p[4] -eq 'advisor') { $null = $advised.Add($p[1]); continue }
+        $k = $State.rows[$key].k
+        $l = $logged[$p[1]]
+        if (-not $l) { $l = [long[]]::new(4); $logged[$p[1]] = $l }
+        $l[0] += [long]$k[0]; $l[1] += [long]$k[1] + [long]$k[2]; $l[2] += [long]$k[3]; $l[3] += [long]$k[4]
+    }
+    # Rows older than KeepDays are dropped, so a session that began before then no longer adds up.
+    $oldest = $Now - ($script:KeepDays - 1) * 86400
+    foreach ($session in $Listed) {
+        $id = $session.id; $item = $session.item
+        if ($Here.Contains($id) -or ([string](Get-Key $item 'environment_kind')) -match 'bridge') { continue }
+        $service = Get-ServiceUsage $item
+        $created = ConvertTo-Epoch (Get-Key $item 'created_at')
+        if ($null -eq $service -or $null -eq $created) { continue }
+        if ($created -lt $oldest -or $advised.Contains($id) -or (Get-Key $State.cloud[$id] 'shared')) { $State.gaps.Remove($id); $State.checked.Remove($id); continue }
+        $g = $State.gaps[$id]
+        if (-not $g) { $g = @{ at = $created; base = @(0, 0, 0, 0); segs = @() }; $State.gaps[$id] = $g }
+        $l = $logged[$id] ?? [long[]]::new(4)
+        $segs = [Collections.Generic.List[object]]::new()
+        foreach ($seg in @($g.segs)) { $segs.Add($seg) }
+        $up = [long[]]::new(4); $grew = $false
+        for ($k = 0; $k -lt 4; $k++) {
+            $have = [long]$g.base[$k]
+            foreach ($seg in $segs) { $have += [long]$seg[$k + 2] }
+            $change = [Math]::Max(0L, $service[$k] - $l[$k]) - $have
+            if ($change -gt 0) { $up[$k] = $change; $grew = $true }
+            # The log caught up: taken back from the newest segment first, then from what was never placed.
+            for ($j = $segs.Count - 1; $j -ge 0 -and $change -lt 0; $j--) {
+                $take = [Math]::Min(-$change, [long]$segs[$j][$k + 2])
+                $segs[$j][$k + 2] = [long]$segs[$j][$k + 2] - $take; $change += $take
+            }
+            if ($change -lt 0) { $g.base[$k] = [Math]::Max(0L, [long]$g.base[$k] + $change) }
+        }
+        $to = [Math]::Max([long]$g.at, [long]$session.at)
+        if ($grew) {
+            if ($to - [long]$g.at -le $script:GapSpanSeconds) { $segs.Add(@([long]$g.at, $to, $up[0], $up[1], $up[2], $up[3])) }
+            else { for ($k = 0; $k -lt 4; $k++) { $g.base[$k] = [long]$g.base[$k] + $up[$k] } }
+        }
+        $kept = [Collections.Generic.List[object]]::new()
+        foreach ($seg in $segs) { if ([long]$seg[2] + [long]$seg[3] + [long]$seg[4] + [long]$seg[5] -gt 0) { $kept.Add($seg) } }
+        $g.segs = $kept.ToArray()
+        $g.at = $to
+        if (-not $kept.Count -and -not ($g.base | Where-Object { [long]$_ -gt 0 })) { $State.checked[$id] = [Math]::Max([long]($State.checked[$id] ?? 0), $to) }
+        $external = Get-Key $item 'external_metadata'
+        $g['model'] = ([string]((Get-Key $external 'last_served_model') ?? (Get-Key (Get-Key $item 'config') 'model'))) -replace '[^A-Za-z0-9._\[\]-]', ''
+        # A session whose log gave nothing still needs a record to be named by.
+        if ($kept.Count -and -not $State.sessions.Contains($id)) {
+            $s = Get-SessionRecord $State $id
+            $s.root = 'cloud'
+            Set-CloudSessionFacts $s $session
+        }
+    }
+}
+
+# Newest first, as many sessions as the time allows, saved along the way. Returns $true when every recent session has
+# been read up to its latest activity. With $FetchMany (paths in, their responses out in the same order) the first
+# page of both streams of $Batch sessions is asked for at once: the requests are what a read waits on (measured
+# 2026-12-03: 0.39 s each one after another, 0.12 s each sixteen at a time), and everything after them is done in turn.
 function Update-TimelineCloud {
-    param($State, [scriptblock]$Fetch, [datetimeoffset]$Now, [int]$Days, [double]$BudgetSeconds = 30, [int]$MaxSessions = 80, [scriptblock]$Checkpoint, [object[]]$Runs = @())
+    param($State, [scriptblock]$Fetch, [datetimeoffset]$Now, [int]$Days, [double]$BudgetSeconds = 30, [int]$MaxSessions = 600, [scriptblock]$Checkpoint, [object[]]$Runs = @(),
+        [scriptblock]$FetchMany, [int]$Batch = 8)
     $watch = [Diagnostics.Stopwatch]::StartNew()
     if (-not $State.Contains('cloud')) { $State['cloud'] = @{} }
     $since = $Now.ToUnixTimeSeconds() - $Days * 86400
@@ -582,7 +950,7 @@ function Update-TimelineCloud {
         if ($local.Contains($session.id)) { Set-SessionTitle $State.sessions[$local[$session.id]] (Get-Key $session.item 'title') 4 }
         # What the list says about a session already read is kept up to date without reading its log again.
         if ($State.sessions.Contains($session.id)) {
-            if (Get-Key $session 'routine') { $State.sessions[$session.id]['scheduled'] = $true }
+            Set-RoutineFacts $State.sessions[$session.id] $session
             $State.sessions[$session.id]['kind'] = Get-CloudKind $session.item
             $State.sessions[$session.id]['origin'] = ([string](Get-Key (Get-Key $session.item 'config') 'origin')) -replace '[^A-Za-z_-]', ''
         }
@@ -603,38 +971,75 @@ function Update-TimelineCloud {
         if ((Update-FromCloudFacts $State $session.id $record $Fetch) -in 401, 429) { break }
         $asked++
     }
+    # Sessions read before their events' names were kept get them from their log's first page, a few dozen a run.
+    $named = 0
+    foreach ($session in $listed) {
+        $record = $State.cloud[$session.id]
+        if (-not $record -or -not $record.at -or (Get-Key $record 'named')) { continue }
+        if ($named -ge 60 -or $watch.Elapsed.TotalSeconds -ge $BudgetSeconds / 2) { break }
+        $r = & $Fetch ((Get-CloudLogPath $session.id $false $null) -replace 'limit=1000', 'limit=20')
+        if ($r.status -in 401, 429) { break }
+        if ($r.status -eq 200) { foreach ($row in @(Get-Key $r.body 'data')) { $e = Get-Key $row 'payload'; if ($null -ne $e) { Add-CloudAlias $record $e } } }
+        if ($r.status -in 200, 403, 404) { $record['named'] = $true }
+        $named++
+    }
+    # Sessions read before their whole history was read get it now, a few a run: up-to-date sessions only, since one
+    # still to be read gets its history when teleport-events is read to its end (see Update-FromCloudSession).
+    $keepCut = $Now.ToUnixTimeSeconds() - $script:KeepDays * 86400
+    $waiting = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($session in @($todo)) { $null = $waiting.Add($session.id) }
+    $back = 0
+    foreach ($session in $listed) {
+        $record = $State.cloud[$session.id]
+        if (-not $record -or -not $record.at -or $waiting.Contains($session.id)) { continue }
+        if ($record.Contains('history') -and -not $record.history) { continue }
+        if ($back -ge 20 -or $watch.Elapsed.TotalSeconds -ge $BudgetSeconds / 2) { break }
+        $record['history'] = $true
+        $h = Resolve-CloudHistory $record (Update-FromCloudHistory -State $State -Id $session.id -Record $record -Fetch $Fetch -MaxPages 5 -Cut $keepCut)
+        if ($h -in 401, 429) { break }
+        $back++
+    }
     $done = 0
-    $State['cloud_pending'] = @($todo).Count
-    foreach ($session in @($todo)) {
-        if ($done -ge $MaxSessions -or $watch.Elapsed.TotalSeconds -ge $BudgetSeconds) { return $false }
+    $queue = @($todo)
+    $State['cloud_pending'] = $queue.Count
+    $ready = @{}
+    for ($i = 0; $i -lt $queue.Count; $i++) {
+        $session = $queue[$i]
+        # Out of time: what the list says of the sessions still unread is noted all the same, so the page can say so.
+        if ($done -ge $MaxSessions -or $watch.Elapsed.TotalSeconds -ge $BudgetSeconds) {
+            Update-ServiceGaps -State $State -Listed $listed -Here $here -Now $Now.ToUnixTimeSeconds()
+            return $false
+        }
         $record = $State.cloud[$session.id]
         if (-not $record) {
             $State.next_file++
             $record = @{ id = "$($State.next_file)"; first = $false; cursor = $null; sub_cursor = $null; at = 0 }
             $State.cloud[$session.id] = $record
         }
-        $item = $session.item
-        $status = Update-FromCloudSession -State $State -Session $session -Record $record -Fetch $Fetch
+        if ($FetchMany -and $Batch -gt 1 -and $i % $Batch -eq 0) {
+            $ready = @{}
+            $paths = @(foreach ($ahead in $queue[$i..([Math]::Min($queue.Count, $i + $Batch) - 1)]) {
+                    $known = $State.cloud[$ahead.id]
+                    Get-CloudLogPath $ahead.id $false ([string](Get-Key $known 'cursor'))
+                    Get-CloudLogPath $ahead.id $true ([string](Get-Key $known 'sub_cursor'))
+                    # The history's next page too, when Update-FromCloudSession will ask for it.
+                    if (-not (Get-Key $known 'cursor') -or (Get-Key $known 'history')) { Get-CloudHistoryPath $ahead.id ([string](Get-Key $known 'hist_cursor')) }
+                })
+            $got = @(& $FetchMany $paths)
+            if ($got.Count -eq $paths.Count) { for ($j = 0; $j -lt $paths.Count; $j++) { if ($null -ne $got[$j]) { $ready[$paths[$j]] = $got[$j] } } }
+        }
+        $status = Update-FromCloudSession -State $State -Session $session -Record $record -Fetch $Fetch -Ready $ready -Cut $keepCut
         # Signed out or told to slow down: nothing else will work this run.
         if ($status -in 401, 429) { throw "timeline: cloud session log failed (HTTP $status)" }
         # Read to the end, or refused for good (a session bound to another device, say): not asked for again until it
         # moves. A server error or a log with pages left is taken up again next run.
-        if ($status -in 200, 403, 404) { $record.at = $session.at; $record['facts'] = 3 }
+        if ($status -in 200, 403, 404) { $record.at = $session.at; $record['facts'] = 3; $record['named'] = $true }
         $done++
-        if ($State.sessions.Contains($session.id)) {
-            $s = $State.sessions[$session.id]
-            $s['kind'] = Get-CloudKind $item
-            if (Get-Key $session 'routine') { $s['scheduled'] = $true }
-            $s['origin'] = ([string](Get-Key (Get-Key $item 'config') 'origin')) -replace '[^A-Za-z_-]', ''
-            Set-SessionTitle $s (Get-Key $item 'title') 4
-            foreach ($o in @(Get-Key (Get-Key $item 'config') 'outcomes')) {
-                $repo = [string](Get-Key (Get-Key $o 'git_info') 'repo')
-                if ($repo -and -not $s.repo) { $s.repo = ($repo -split '/')[-1] }
-            }
-        }
+        if ($State.sessions.Contains($session.id)) { Set-CloudSessionFacts $State.sessions[$session.id] $session }
         if ($status -in 200, 403, 404) { $State['cloud_pending']-- }
         if ($Checkpoint -and $done % 20 -eq 0) { & $Checkpoint }
     }
+    Update-ServiceGaps -State $State -Listed $listed -Here $here -Now $Now.ToUnixTimeSeconds()
     $State['cloud_pending'] -eq 0
 }
 
@@ -658,7 +1063,7 @@ function Update-FromTranscriptFacts($State, [string]$Path) {
         if ($snapshot) { Add-ProjectRef $State $s $e }
         if (-not $first -and ((Get-Key $e 'content') ?? (Get-Key (Get-Key $e 'message') 'content')) -and -not (Get-Key $e 'isMeta')) {
             $first = $true
-            if (Test-ScheduledPrompt $e) { $s['scheduled'] = $true }
+            if (Test-ScheduledPrompt $e) { $s['scheduled'] = $true; $task = Get-ScheduledTaskName $e; if ($task) { $s['routine'] = $task } }
         }
     }
     $f['facts'] = 3
@@ -705,11 +1110,13 @@ function Update-TimelineTranscripts {
         catch { $root.ok = $false; $complete = $false }
     }
     $saved = 0.0
+    # How many transcripts have lines not read yet, for the page to say so.
+    $State['files_pending'] = @($todo).Count
     foreach ($t in @($todo | Sort-Object written -Descending)) {
         if ($watch.Elapsed.TotalSeconds -ge $BudgetSeconds) { return $false }
         # The scheduled task is killed at its time limit: what has been read is saved along the way.
         if ($Checkpoint -and $watch.Elapsed.TotalSeconds - $saved -ge $CheckpointSeconds) { & $Checkpoint; $saved = $watch.Elapsed.TotalSeconds }
-        try { Update-FromTranscript -State $State -Path $t.path -Root $t.root }
+        try { Update-FromTranscript -State $State -Path $t.path -Root $t.root; $State['files_pending']-- }
         catch { $complete = $false; Write-Warning "timeline: one transcript could not be read ($($_.Exception.GetType().Name))" }
     }
     foreach ($path in @($State.files.Keys | Where-Object { [int](Get-Key $State.files[$_] 'facts') -lt 3 -and $_ -notmatch '[\\/]subagents[\\/]' })) {
@@ -722,8 +1129,63 @@ function Update-TimelineTranscripts {
     $complete
 }
 
-function Remove-OldTimelineData($State, [datetimeoffset]$Now) {
+# The Monday 00:00 UTC at or before a time. The archive is kept in these weeks. (1970-01-05 was a Monday.)
+function Get-WeekStart([long]$Time) { $Time - (($Time - 345600) % $script:WeekSeconds) }
+
+# Where the page's daily files begin: a Monday, so a week is never half in the daily files and half in the archive.
+function Get-PublishFrom([datetimeoffset]$Now, [int]$Days) { Get-WeekStart ($Now.ToUnixTimeSeconds() - $Days * 86400) }
+
+function Write-JsonFile($Value, [string]$Path) {
+    $tmp = "$Path.tmp"
+    $Value | ConvertTo-Json -Depth 20 -Compress | Set-Content -LiteralPath $tmp -Encoding utf8
+    Move-Item -LiteralPath $tmp -Destination $Path -Force
+}
+
+# The raw record of what is about to leave the working state, one file a week. What a file already holds is kept as it
+# is: a row read again later could be a partial copy.
+function Save-TimelineRaw($State, [string]$Dir, [long]$Cut) {
+    $weeks = @{}
+    $weekOf = {
+        param([long]$t)
+        $name = 'raw-' + [datetimeoffset]::FromUnixTimeSeconds((Get-WeekStart $t)).UtcDateTime.ToString('yyyy-MM-dd') + '.json'
+        if (-not $weeks.ContainsKey($name)) { $weeks[$name] = @{ rows = @{}; meter = @{}; sessions = @{}; agents = @{}; gaps = @{} } }
+        $weeks[$name]
+    }
+    foreach ($rows in @($State.rows, (Get-Key $State 'rows_prev'))) {
+        if (-not $rows) { continue }
+        foreach ($k in @($rows.Keys)) {
+            $p = $k.Split('|'); $t = [long]$p[0]
+            if ($t -ge $Cut) { continue }
+            $w = & $weekOf $t
+            if (-not $w.rows.ContainsKey($k)) { $w.rows[$k] = $rows[$k] }
+            if ($State.sessions.Contains($p[1])) { $w.sessions[$p[1]] = $State.sessions[$p[1]] }
+            if ($p[2] -and $State.agents.Contains($p[2])) { $w.agents[$p[2]] = $State.agents[$p[2]] }
+        }
+    }
+    foreach ($t in @($State.meter.Keys)) { if ([long]$t -lt $Cut) { (& $weekOf ([long]$t)).meter[$t] = $State.meter[$t] } }
+    if (Get-Key $State 'gaps') { foreach ($id in @($State.gaps.Keys)) { if ([long]$State.gaps[$id].at -lt $Cut) { (& $weekOf ([long]$State.gaps[$id].at)).gaps[$id] = $State.gaps[$id] } } }
+    if (-not $weeks.Count) { return }
+    $null = New-Item -ItemType Directory -Force -Path $Dir
+    foreach ($name in $weeks.Keys) {
+        $path = Join-Path $Dir $name
+        $new = $weeks[$name]
+        if (Test-Path -LiteralPath $path) {
+            # A file that cannot be read stops the run before anything is removed from the state.
+            $old = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json -AsHashtable -Depth 20
+            foreach ($part in 'rows', 'meter', 'sessions', 'agents', 'gaps') {
+                if (-not $old[$part]) { $old[$part] = @{} }
+                foreach ($k in $new[$part].Keys) { if (-not $old[$part].ContainsKey($k)) { $old[$part][$k] = $new[$part][$k] } }
+            }
+            $new = $old
+        }
+        Write-JsonFile $new $path
+    }
+}
+
+# Takes what is older than KeepDays out of the working state, after writing it to $ArchiveDir.
+function Remove-OldTimelineData($State, [datetimeoffset]$Now, [Parameter(Mandatory)][string]$ArchiveDir) {
     $cut = $Now.ToUnixTimeSeconds() - $script:KeepDays * 86400
+    Save-TimelineRaw $State $ArchiveDir $cut
     if (Get-Key $State 'rows_prev') { foreach ($k in @($State.rows_prev.Keys | Where-Object { [long]($_.Split('|')[0]) -lt $cut })) { $State.rows_prev.Remove($k) } }
     $old = @($State.rows.Keys | Where-Object { [long]($_.Split('|')[0]) -lt $cut })
     if ($old.Count) {
@@ -732,6 +1194,7 @@ function Remove-OldTimelineData($State, [datetimeoffset]$Now) {
         $live = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         $liveAgents = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         foreach ($k in @($State.rows.Keys) + @(if (Get-Key $State 'rows_prev') { $State.rows_prev.Keys })) { $p = $k.Split('|'); [void]$live.Add($p[1]); [void]$liveAgents.Add($p[2]) }
+        foreach ($id in @(if (Get-Key $State 'gaps') { $State.gaps.Keys })) { if ([long]$State.gaps[$id].at -ge $cut) { [void]$live.Add($id) } }
         foreach ($sid in @($State.sessions.Keys)) { if (-not $live.Contains($sid)) { $State.sessions.Remove($sid) } }
         foreach ($a in @($State.agents.Keys)) { if (-not $liveAgents.Contains($a)) { $State.agents.Remove($a) } }
     }
@@ -739,6 +1202,9 @@ function Remove-OldTimelineData($State, [datetimeoffset]$Now) {
     foreach ($p in @($State.files.Keys)) { if ([long]$State.files[$p].at -lt $cut) { $State.files.Remove($p) } }
     foreach ($t in @($State.meter.Keys)) { if ([long]$t -lt $cut) { $State.meter.Remove($t) } }
     if ($State.Contains('cloud')) { foreach ($id in @($State.cloud.Keys)) { if ([long]$State.cloud[$id].at -lt $cut) { $State.cloud.Remove($id) } } }
+    # Whole sessions only: a session's segments are what its difference was added up from (see Update-ServiceGaps).
+    if (Get-Key $State 'gaps') { foreach ($id in @($State.gaps.Keys)) { if ([long]$State.gaps[$id].at -lt $cut) { $State.gaps.Remove($id) } } }
+    if (Get-Key $State 'checked') { foreach ($id in @($State.checked.Keys)) { if ([long]$State.checked[$id] -lt $cut) { $State.checked.Remove($id) } } }
 }
 
 # ---------- meter ----------
@@ -795,8 +1261,32 @@ function Read-JsonLines([string]$Path) {
 
 # Cloud sessions leave no transcript here. The usage-events clone holds two traces of them: guidance and skill events
 # (a session was running at that time; no tokens) and the routine fire ledger (start, finish and dollar cost).
+# A cloud session's events (written by its own hooks) name it by the first 16 hex of the sha256 of its log's sessionId,
+# never by its cse_ id. Its log's entries carry that sessionId, so reading the log is what ties the two together.
+function Get-SessionIdHash([string]$Text) {
+    [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Text))).Substring(0, 16).ToLowerInvariant()
+}
+
+function Add-CloudAlias($Record, $Entry) {
+    $sid = [string](Get-Key $Entry 'sessionId')
+    if (-not $sid) { return }
+    $hash = Get-SessionIdHash $sid
+    $list = @(@(Get-Key $Record 'aliases') | Where-Object { $_ })
+    # A resumed or compacted log can start a new sessionId; a few are kept.
+    if ($list -contains $hash -or $list.Count -ge 16) { return }
+    $Record['aliases'] = @($list + $hash)
+}
+
+# Event name -> session id: cloud sessions by what their logs showed, and sessions read here by their own id.
+function Get-CloudAliases($State) {
+    $map = @{}
+    if (Get-Key $State 'cloud') { foreach ($id in @($State.cloud.Keys)) { foreach ($h in @(Get-Key $State.cloud[$id] 'aliases')) { if ($h) { $map[[string]$h] = [string]$id } } } }
+    if (Get-Key $State 'sessions') { foreach ($id in @($State.sessions.Keys)) { if ($id -match '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') { $map[(Get-SessionIdHash $id)] = [string]$id } } }
+    $map
+}
+
 function Get-CloudActivity {
-    param([string]$Clone, [datetimeoffset]$Since)
+    param([string]$Clone, [datetimeoffset]$Since, [hashtable]$Aliases = @{})
     $sessions = @{}
     $routines = @{}
     $from = $Since.ToUnixTimeSeconds()
@@ -811,13 +1301,23 @@ function Get-CloudActivity {
                 foreach ($e in Read-JsonLines $file.FullName) {
                     $id = [string](Get-Key $e 'session'); $t = ConvertTo-Epoch (Get-Key $e 'ts')
                     if (-not $id -or $null -eq $t -or $t -lt $from) { continue }
+                    # An event names its session by a hash of the log's sessionId (see Get-CloudAliases), or by an id of the
+                    # form session_... where the session list says cse_...: one form, so that a trace is known by the same
+                    # key as the session's record.
+                    if ($Aliases.Contains($id)) { $id = $Aliases[$id] }
+                    elseif ($id.StartsWith('session_')) { $id = 'cse_' + $id.Substring(8) }
                     # Only the moments a session left a trace: a session can sit idle for days between them.
                     if (-not $sessions.Contains($id)) {
-                        $sessions[$id] = @{ id = Get-ShortHash $id; times = [Collections.Generic.SortedSet[long]]::new(); skills = [Collections.Generic.SortedSet[string]]::new(); surface = 'cloud' }
+                        $sessions[$id] = @{ id = Get-ShortHash $id; times = [Collections.Generic.SortedSet[long]]::new(); skills = [Collections.Generic.SortedSet[string]]::new(); repos = [Collections.Generic.SortedSet[string]]::new(); surface = 'cloud' }
                     }
                     $s = $sessions[$id]
                     $null = $s.times.Add([long]($t - ($t % $script:BucketSeconds)))
                     if ((Get-Key $e 'kind') -eq 'skill' -and (Get-Key $e 'name')) { $null = $s.skills.Add([string](Get-Key $e 'name')) }
+                    # The repository a hook or guidance event ran in: its name alone, without the owner.
+                    foreach ($repo in @(Get-Key $e 'repo')) {
+                        $name = ([string]$repo -split '/')[-1]
+                        if ($name -match '^[A-Za-z0-9._-]{1,100}$') { $null = $s.repos.Add($name) }
+                    }
                     $surface = [string](Get-Key $e 'surface')
                     if ($surface -like 'remote*') { $s.surface = $surface }
                 }
@@ -832,7 +1332,7 @@ function Get-CloudActivity {
             $usd = (Get-Key $e 'session_usage_cost_usd') ?? (Get-Key $e 'total_cost_usd')
             $id = [string]((Get-Key $e 'session_id') ?? "$(Get-Key $e 'trigger_id')@$start")
             $routines[$id] = @{
-                id = $id; start = $start; end = $(if ($null -eq $end) { $start } else { $end }); name = [string](Get-Key $e 'name')
+                id = $id; start = $start; end = $(if ($null -eq $end) { $start } else { $end }); name = [string](Get-Key $e 'name'); trigger = [string](Get-Key $e 'trigger_id')
                 model = [string](Get-Key $e 'last_served_model'); usd = $(if ($null -eq $usd) { $null } else { [double]$usd })
             }
         }
@@ -876,29 +1376,249 @@ function Get-SessionSurface($Session) {
     switch -Wildcard ([string]$Session.entrypoint) {
         'claude-desktop*' { return 'desktop' }
         'cli' { return 'cli' }
-        'sdk*' { return 'headless' }
-        default { return 'other' }
+        # Anything else is named by its own entrypoint label, which the page reads from `entry`: `sdk-cli` stays
+        # `sdk-cli`, and a session with no label is shown as having none.
+        default { return 'entrypoint' }
+    }
+}
+
+# The log's entrypoint label as it is published: one line, 80 characters at most.
+function Format-Entrypoint([string]$Label) {
+    $l = ($Label -replace '\s+', ' ').Trim()
+    if ($l.Length -gt 80) { $l.Substring(0, 80) } else { $l }
+}
+
+# ---------- Claude Duet's promotional credit ----------
+# A weekly amount in dollars that pays for Duet work before the plan's limits do. No endpoint the collector reads
+# reports it, so what it has paid for is estimated: Duet's tokens at list prices, in time order, until the week's
+# amount is used up. What the credit paid for does not move the plan meter, so the page keeps it out of the
+# percentages. config.json "timeline" "duetCredit": {} turns this on; each date and the amount can be set.
+$script:DuetDefaults = [ordered]@{
+    start     = '2026-11-24T00:00:00-05:00'   # from here Duet work can be paid by the credit
+    reset     = '2026-11-30T12:00:00-05:00'   # any one of the weekly resets: credit weeks are 7 days each from it, both ways
+    until     = '2027-01-09T00:00:00-08:00'   # the credit ends January 8, 2027 at 11:59 PM Pacific
+    hideAfter = '2027-01-01T00:00:00-05:00'   # from here the live card and the current week's block are not shown
+    weeklyUsd = 500
+}
+$script:DuetWeek = 7 * 86400
+
+# $null when not configured, and (with a warning the collector logs) when a value is not usable.
+function Get-DuetCredit($Settings) {
+    $given = Get-Key $Settings 'duetCredit'
+    if ($null -eq $given -or $given -is [bool] -and -not $given) { return $null }
+    $out = [ordered]@{}
+    foreach ($pair in @(@('start', 'start'), @('reset', 'reset'), @('until', 'until'), @('hideAfter', 'hide_after'))) {
+        $v = (Get-Key $given $pair[0]) ?? $script:DuetDefaults[$pair[0]]
+        # An offset is required: without one the machine's own zone would decide what the time means.
+        $ok = if ($v -is [datetime]) { $v.Kind -ne 'Unspecified' } else { "$v" -match '(Z|[+-]\d{2}:\d{2})$' }
+        $t = if ($ok) { ConvertTo-Epoch $v }
+        if ($null -eq $t) { $out = $null; break }
+        $out[$pair[1]] = [long]$t
+    }
+    $usd = 0.0
+    $amount = [Convert]::ToString(((Get-Key $given 'weeklyUsd') ?? $script:DuetDefaults.weeklyUsd), [cultureinfo]::InvariantCulture)
+    if (-not $out -or $out.start -ge $out.until -or -not [double]::TryParse($amount, [Globalization.NumberStyles]::Float, [cultureinfo]::InvariantCulture, [ref]$usd) -or $usd -le 0 -or $usd -gt 1000000) {
+        Write-Warning 'timeline: duetCredit in config.json is invalid; see the README'
+        return $null
+    }
+    $out['weekly_usd'] = $usd
+    $out
+}
+
+# Dollars at list price for one row's tokens (input, 5-minute write, 1-hour write, read, output); $null for a model
+# with no price. A model the table lacks is priced like its family's, as the weights are.
+function Get-ListCost {
+    param($Weights, [string]$Model, [long[]]$Tokens)
+    $prices = $Weights.list_usd_per_million.models
+    $name = $Model -replace '\[.*\]$', '' -replace '-\d{8}$', ''
+    $row = $prices[$name]
+    if (-not $row -and $name -match '^claude-(?<family>[a-z]+)-') {
+        $near = @($prices.Keys | Where-Object { $_ -like "claude-$($Matches.family)-*" } | Sort-Object)
+        if ($near.Count) { $row = $prices[$near[-1]] }
+    }
+    if (-not $row) { return $null }
+    $kinds = 'input', 'cache_write_5m', 'cache_write_1h', 'cache_read', 'output'
+    $total = 0.0
+    for ($i = 0; $i -lt 5; $i++) { $total += $Tokens[$i] / 1e6 * $row[$kinds[$i]] }
+    $total
+}
+
+# Readings of what Duet itself says a credit week has used: [[epoch, used dollars], ...], sorted, one per time,
+# inside the credit period. Two kinds: those typed into config.json ("readings": [{"at": "<time with offset>",
+# "leftUsd": 177.09} or "usedUsd"]) from the figure in Duet's settings, and those the collector saved from the usage
+# endpoint (Save-DuetReading). A reading is what calibrates the estimate (Set-DuetCovered).
+function Get-DuetReadings($Credit, $Given, [string]$Path) {
+    $seen = @{}
+    foreach ($r in @(Get-Key $Given 'readings')) {
+        if ($null -eq $r) { continue }
+        $at = Get-Key $r 'at'
+        $ok = if ($at -is [datetime]) { $at.Kind -ne 'Unspecified' } else { "$at" -match '(Z|[+-]\d{2}:\d{2})$' }
+        $t = if ($ok) { ConvertTo-Epoch $at }
+        $left = Get-Key $r 'leftUsd'; $used = Get-Key $r 'usedUsd'
+        $usd = if ($null -ne $used) { [double]$used } elseif ($null -ne $left) { $Credit.weekly_usd - [double]$left }
+        if ($null -eq $t -or $null -eq $usd -or $usd -lt 0 -or $usd -gt $Credit.weekly_usd) {
+            Write-Warning 'timeline: a duetCredit reading in config.json is invalid; see the README'
+            continue
+        }
+        $seen[[long]$t] = $usd
+    }
+    if ($Path -and (Test-Path -LiteralPath $Path)) {
+        try { foreach ($r in @(Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json)) { if ($r.Count -ge 2 -and -not $seen.Contains([long]$r[0])) { $seen[[long]$r[0]] = [double]$r[1] } } }
+        catch { Write-Warning "timeline: $Path is unreadable and was ignored" }
+    }
+    @($seen.Keys | Where-Object { $_ -ge $Credit.start -and $_ -lt $Credit.until } | Sort-Object | ForEach-Object { , @([long]$_, [double]$seen[$_]) })
+}
+
+# Saves the usage endpoint's own figure for the credit, when it reports one, to $Path: the window the config names
+# ("usageKey"), or else the one whose limit is the weekly amount and whose reset falls on a credit week's end. A
+# reading is kept when it changed, and at least every half hour; 60 days are kept.
+function Save-DuetReading($Credit, $ClaudeSource, [string]$Key, [string]$Path) {
+    if (-not (Get-Key $ClaudeSource 'ok')) { return }
+    $at = ConvertTo-Epoch (Get-Key $ClaudeSource 'fetched_at')
+    if ($null -eq $at) { return }
+    $hit = foreach ($o in @(Get-Key $ClaudeSource 'other')) {
+        if ($null -eq $o) { continue }
+        if ($Key) { if ((Get-Key $o 'id') -eq $Key) { $o }; continue }
+        $limit = Get-Key $o 'limit_usd'; $reset = ConvertTo-Epoch (Get-Key $o 'resets_at')
+        if ($null -eq $limit -or [Math]::Abs([double]$limit - $Credit.weekly_usd) -gt 0.005 -or $null -eq $reset) { continue }
+        $off = (($reset - $Credit.reset) % $script:DuetWeek + $script:DuetWeek) % $script:DuetWeek
+        if ([Math]::Min($off, $script:DuetWeek - $off) -le 3600) { $o }
+    }
+    $o = if ($hit) { @($hit)[0] }
+    if ($null -eq $o) { return }
+    $used = Get-Key $o 'used_usd'
+    if ($null -eq $used -and $null -ne (Get-Key $o 'remaining_usd')) { $used = [double](Get-Key $o 'limit_usd') - [double](Get-Key $o 'remaining_usd') }
+    if ($null -eq $used) { return }
+    $list = [Collections.Generic.List[object]]::new()
+    if (Test-Path -LiteralPath $Path) {
+        try { foreach ($r in @(Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json)) { if ($r.Count -ge 2 -and $r[0] -ge $at - 60 * 86400) { $list.Add(@([long]$r[0], [double]$r[1])) } } } catch { }
+    }
+    $last = if ($list.Count) { $list[$list.Count - 1] }
+    if ($last -and ($at -le $last[0] -or ([Math]::Abs($last[1] - $used) -lt 0.005 -and $at - $last[0] -lt 1800))) { return }
+    $list.Add(@([long]$at, [double]$used))
+    Set-Content -LiteralPath $Path -Value (ConvertTo-Json -InputObject $list.ToArray() -Compress -Depth 3) -Encoding utf8
+}
+
+# Marks what the credit paid for by appending its dollars to the row (place 19) or the span (place 8). Each credit
+# week is filled in time order; whatever starts after the week's amount is used up is left unmarked, so it counts
+# against the plan like any other work. The one that crosses the line is covered whole. $Items: @{t; usd; list; i}; list and i say where it is published.
+# The estimate misses what the logs do not show (Duet's own calls, tool fees), so a reading of Duet's own figure
+# calibrates it: ratio = Duet's figure / the estimate up to the reading's time, from the week's latest reading that is
+# at least an hour old (later logs can still arrive for a newer one), else its latest; a week with none takes the
+# latest ratio before it, and one with no earlier reading 1. A week is then filled up to its amount / ratio. A ratio
+# outside 0.5 to 3 is taken as a bad reading and ignored.
+# Returns the readings with the estimate at their time ([t, used, estimate]) and the ratio of each week that has one
+# ([week start, ratio, time of the reading it came from]).
+function Set-DuetCovered($Credit, [object[]]$Items, [Nullable[long]]$Now) {
+    $in = @($Items | Where-Object { $_.t -ge $Credit.start -and $_.t -lt $Credit.until -and $null -ne $_.usd } | Sort-Object { $_.t }, { $_.i })
+    $weekOf = { param([long]$t) [long][Math]::Floor(($t - $Credit.reset) / $script:DuetWeek) }
+    $readings = @(Get-Key $Credit 'readings')
+    $out = [Collections.Generic.List[object]]::new()
+    $byWeek = [ordered]@{}
+    foreach ($r in $readings) {
+        if ($null -eq $r) { continue }
+        $w = & $weekOf $r[0]
+        $est = 0.0
+        foreach ($x in $in) { if ($x.t -ge $r[0]) { break }; if ((& $weekOf $x.t) -eq $w) { $est += $x.usd } }
+        $out.Add(@([long]$r[0], [double]$r[1], $est))
+        if ($est -le 0 -or $r[1] -le 0) { continue }
+        $ratio = $r[1] / $est
+        if ($ratio -lt 0.5 -or $ratio -gt 3) { continue }
+        $settled = $null -eq $Now -or $Now - $r[0] -ge 3600
+        $had = $byWeek[[string]$w]
+        if (-not $had -or $settled -or -not $had.settled) { $byWeek[[string]$w] = @{ week = $w; ratio = $ratio; at = [long]$r[0]; settled = $settled } }
+    }
+    $ratios = @($byWeek.Values | Sort-Object { $_.week })
+    $ratioOf = { param([long]$w) $f = 1.0; foreach ($q in $ratios) { if ($q.week -gt $w) { break }; $f = $q.ratio }; $f }
+    $spent = @{}
+    foreach ($x in $in) {
+        $week = & $weekOf $x.t
+        $before = [double]$spent[$week]
+        if ($before -ge $Credit.weekly_usd / (& $ratioOf $week)) { continue }
+        $spent[$week] = $before + $x.usd
+        # No list: older than the document, so only counted.
+        if ($null -ne $x.list) { $x.list[$x.i] = @($x.list[$x.i]) + $x.usd }
+    }
+    @{
+        readings = @($out)
+        ratios   = @($ratios | ForEach-Object { , @(($Credit.reset + $_.week * $script:DuetWeek), $_.ratio, $_.at) })
+    }
+}
+
+# What the current credit week has used, for the main page's card; $null outside the credit period. spent_usd is the
+# estimate at list prices; calibrated_usd is that times the week's ratio (Set-DuetCovered), so Duet's own figure when
+# a reading exists. From six hours into the week, the week's pace so far gives where it would end at the reset and, when
+# that is past the amount, when it would run out.
+function Get-DuetCreditSummary($Doc, [datetimeoffset]$Now) {
+    $credit = Get-Key $Doc 'duet_credit'
+    if ($null -eq $credit) { return $null }
+    $at = $Now.ToUnixTimeSeconds()
+    if ($at -lt $credit.start -or $at -ge $credit.until) { return $null }
+    $from = $credit.reset + [long][Math]::Floor(($at - $credit.reset) / $script:DuetWeek) * $script:DuetWeek
+    $to = [Math]::Min($from + $script:DuetWeek, $credit.until)
+    $spent = 0.0
+    foreach ($r in $Doc.rows) { if ($r.Count -gt 19 -and $r[0] -ge $from -and $r[0] -lt $to) { $spent += $r[19] } }
+    foreach ($g in $Doc.gaps) { if ($g.Count -gt 8 -and $g[0] -ge $from -and $g[0] -lt $to) { $spent += $g[8] } }
+    $iso = { param([long]$t) [datetimeoffset]::FromUnixTimeSeconds($t).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ') }
+    $ratio = 1.0; $ratioAt = $null
+    foreach ($q in @(Get-Key $credit 'ratios')) { if ($null -ne $q -and $q[0] -le $from) { $ratio = [double]$q[1]; $ratioAt = [long]$q[2] } }
+    $official = $null
+    foreach ($r in @(Get-Key $credit 'readings')) { if ($null -ne $r -and $r[0] -ge $from -and $r[0] -lt $to -and $r[0] -le $at) { $official = $r } }
+    $calibrated = [Math]::Min($credit.weekly_usd, $spent * $ratio)
+    $begun = [Math]::Max($from, $credit.start)
+    $projected = $null; $runsOut = $null
+    if ($at - $begun -ge 6 * 3600) {
+        $projected = $calibrated * ($to - $begun) / ($at - $begun)
+        if ($calibrated -gt 0 -and $projected -gt $credit.weekly_usd) { $runsOut = & $iso ([long]($begun + ($at - $begun) * $credit.weekly_usd / $calibrated)) }
+    }
+    [ordered]@{
+        as_of = $Doc.generated_at; week_start = & $iso $from; week_end = & $iso $to; hide_after = & $iso $credit.hide_after
+        spent_usd = $spent; weekly_usd = $credit.weekly_usd; complete = [bool]$Doc.complete
+        ratio = $ratio; ratio_at = $(if ($null -ne $ratioAt) { & $iso $ratioAt }); calibrated_usd = $calibrated
+        official_usd = $(if ($official) { [double]$official[1] }); official_at = $(if ($official) { & $iso $official[0] })
+        projected_usd = $projected; runs_out_at = $runsOut
+    }
+}
+
+# Each week that has left the daily files is sealed once, as one document of its own (block-<monday>.json in
+# $ArchiveDir), and never made again: the page loads it when someone looks that far back.
+function Save-TimelineBlocks {
+    param($State, [string]$ArchiveDir, $Weights, [string]$Clone, [datetimeoffset]$Now, [int]$Days = 21, $ContextWindows = @{}, $RoutineAliases, $DuetCredit)
+    $until = Get-PublishFrom $Now $Days
+    $weeks = [Collections.Generic.SortedSet[long]]::new()
+    foreach ($k in $State.rows.Keys) { $t = [long]($k.Split('|')[0]); if ($t -lt $until) { $null = $weeks.Add((Get-WeekStart $t)) } }
+    foreach ($k in $State.meter.Keys) { if ([long]$k -lt $until) { $null = $weeks.Add((Get-WeekStart ([long]$k))) } }
+    foreach ($week in $weeks) {
+        $path = Join-Path $ArchiveDir ('block-' + [datetimeoffset]::FromUnixTimeSeconds($week).UtcDateTime.ToString('yyyy-MM-dd') + '.json')
+        if (Test-Path -LiteralPath $path) { continue }
+        $null = New-Item -ItemType Directory -Force -Path $ArchiveDir
+        $cloud = Get-CloudActivity -Clone $Clone -Since ([datetimeoffset]::FromUnixTimeSeconds($week)) -Aliases (Get-CloudAliases $State)
+        $doc = ConvertTo-TimelineDocument -State $State -Weights $Weights -Cloud $cloud -Roots @() -Complete $true -Now $Now -Days $Days -ContextWindows $ContextWindows -RoutineAliases $RoutineAliases -DuetCredit $DuetCredit -From $week -To ($week + $script:WeekSeconds)
+        Write-JsonFile $doc $path
     }
 }
 
 # Rows keep their numbers unrounded; the page rounds for display.
 function ConvertTo-TimelineDocument {
-    param($State, $Weights, $Cloud, [object[]]$Roots, [bool]$Complete, [datetimeoffset]$Now, [int]$Days = 21, $ContextWindows = @{})
-    # From midnight UTC, so the oldest daily file stays as it is until it leaves.
-    $from = $Now.ToUnixTimeSeconds() - $Days * 86400
-    $from -= $from % 86400
+    param($State, $Weights, $Cloud, [object[]]$Roots, [bool]$Complete, [datetimeoffset]$Now, [int]$Days = 21, $ContextWindows = @{}, $RoutineAliases, $DuetCredit, [Nullable[long]]$From, [Nullable[long]]$To)
+    # [$from, $until): by default everything from the publish start on; a sealed week names its own.
+    $from = if ($null -ne $From) { [long]$From } else { Get-PublishFrom $Now $Days }
+    $until = if ($null -ne $To) { [long]$To } else { [long]::MaxValue }
     $sessions = [Collections.Generic.List[object]]::new(); $sessionIndex = @{}
     $agents = [Collections.Generic.List[object]]::new(); $agentIndex = @{}
     $models = [Collections.Generic.List[string]]::new()
     $efforts = [Collections.Generic.List[string]]::new()
     $rows = [Collections.Generic.List[object]]::new()
     $marks = @{}
-    foreach ($key in @($State.rows.Keys | Sort-Object)) {
-        $p = $key.Split('|')
-        $t = [long]$p[0]
-        if ($t -lt $from) { continue }
-        $r = $State.rows[$key]
-        $sid = $p[1]; $aid = $p[2]
+    # Duet's rows and spans, to be marked once all are known.
+    $duet = [Collections.Generic.List[object]]::new()
+    $isDuet = { param([int]$i) $DuetCredit -and $sessions[$i].surface -eq 'duet' }
+    $routineNames = Get-RoutineNames $State $Cloud $RoutineAliases
+    $checkedAt = @{}
+    if (Get-Key $State 'checked') { foreach ($id in $State.checked.Keys) { $checkedAt[(Get-ShortHash $id)] = [long]$State.checked[$id] } }
+    # A session's place in the document's table, added the first time something names it.
+    $place = {
+        param([string]$sid)
         if (-not $sessionIndex.Contains($sid)) {
             $s = $State.sessions[$sid]
             $sessionIndex[$sid] = $sessions.Count
@@ -907,11 +1627,25 @@ function ConvertTo-TimelineDocument {
             $sessions.Add([ordered]@{
                     key = Get-ShortHash $sid; id = $sid.Substring([Math]::Max(0, $sid.Length - 8)); title = $title; from_task = [bool]($title -and $s.title_rank -eq 0)
                     surface = Get-SessionSurface $s; kind = (Get-Key $s 'kind')
-                    project = (Get-ProjectOf $State $s); scheduled = [bool](Get-Key $s 'scheduled')
-                    entry = (Get-Key $s 'entrypoint'); origin = (Get-Key $s 'origin')
+                    project = (Get-ProjectOf $State $s); scheduled = [bool](Get-Key $s 'scheduled'); routine = $routineNames.sessions[$sid]
+                    entry = (Format-Entrypoint ([string](Get-Key $s 'entrypoint'))); origin = (Get-Key $s 'origin')
                     repo = $s.repo; branch = (Get-Key $s 'branch'); root = $s.root; remote = [bool]$s.remote; prs = @($s.prs)
                 })
         }
+        $sessionIndex[$sid]
+    }
+    foreach ($key in @($State.rows.Keys | Sort-Object)) {
+        $p = $key.Split('|')
+        $t = [long]$p[0]
+        if ($t -ge $until) { continue }
+        if ($t -lt $from) {
+            # Too old to publish, but still part of what its credit week has used up.
+            if ($DuetCredit -and (Get-SessionSurface $State.sessions[$p[1]]) -eq 'duet') { $duet.Add(@{ t = $t; usd = (Get-ListCost -Weights $Weights -Model $p[3] -Tokens ([long[]]@($State.rows[$key].k))); list = $null; i = $duet.Count }) }
+            continue
+        }
+        $r = $State.rows[$key]
+        $sid = $p[1]; $aid = $p[2]
+        $null = & $place $sid
         $ai = -1
         if ($aid) {
             if (-not $agentIndex.Contains($aid)) {
@@ -941,12 +1675,36 @@ function ConvertTo-TimelineDocument {
             if ($mk[1] -or $mk[2] -eq 'human') { $client = $mk[1] }
             $trigger = $mk[2]
         }
+        if (& $isDuet $sessionIndex[$sid]) { $duet.Add(@{ t = $t; usd = (Get-ListCost -Weights $Weights -Model $p[3] -Tokens $tokens); list = $rows; i = $rows.Count }) }
         $rows.Add(@($t, $sessionIndex[$sid], $ai, $models.IndexOf($p[3]), $efforts.IndexOf($p[4]), [int]$r.n,
                 $tokens[0], $tokens[1], $tokens[2], $tokens[3], $tokens[4], $points.points, $points.assumed, $tools, @(Get-Key $r 'skills' | Where-Object { $_ }), $client, $trigger,
                 [long](Get-Key $r 'cx'), [long](Get-Key $r 'cl')))
     }
+    # Use the service counted for one session beyond its log (see Update-ServiceGaps): [from, to, session, points,
+    # input, cache write, cache read, output]. The points are the most the page may put down to the session in that
+    # span: the tokens at the weights of the model the list names for the session, cache writes at the 5-minute weight
+    # (the service does not say which kind they were). Without a weight there is no such limit, so nothing is published.
+    $gaps = [Collections.Generic.List[object]]::new()
+    $known = Get-Key $State 'gaps'
+    foreach ($sid in @(if ($known) { $known.Keys | Sort-Object })) {
+        if (-not $State.sessions.Contains($sid)) { continue }
+        $g = $known[$sid]
+        foreach ($seg in @($g.segs)) {
+            if ([long]$seg[0] -ge $until) { continue }
+            if ([long]$seg[1] -lt $from) {
+                if ($DuetCredit -and (Get-SessionSurface $State.sessions[$sid]) -eq 'duet') { $duet.Add(@{ t = [long]$seg[0]; usd = (Get-ListCost -Weights $Weights -Model ([string](Get-Key $g 'model')) -Tokens ([long[]]@([long]$seg[2], [long]$seg[3], 0, [long]$seg[4], [long]$seg[5]))); list = $null; i = $duet.Count }) }
+                continue
+            }
+            $points = (Get-CallPoints -Weights $Weights -Model ([string](Get-Key $g 'model')) -Tokens ([long[]]@([long]$seg[2], [long]$seg[3], 0, [long]$seg[4], [long]$seg[5]))).points
+            if ($null -eq $points -or $points -le 0) { continue }
+            $at = & $place $sid
+            if (& $isDuet $at) { $duet.Add(@{ t = [long]$seg[0]; usd = (Get-ListCost -Weights $Weights -Model ([string](Get-Key $g 'model')) -Tokens ([long[]]@([long]$seg[2], [long]$seg[3], 0, [long]$seg[4], [long]$seg[5]))); list = $gaps; i = $gaps.Count }) }
+            $gaps.Add(@([long]$seg[0], [long]$seg[1], $at, $points, [long]$seg[2], [long]$seg[3], [long]$seg[4], [long]$seg[5]))
+        }
+    }
+    $calibration = if ($DuetCredit) { Set-DuetCovered $DuetCredit @($duet) -Now $Now.ToUnixTimeSeconds() }
     # Meter: a reading is kept when it differs from a neighbor, and at least every half hour, so gaps stay visible.
-    $times = @($State.meter.Keys | ForEach-Object { [long]$_ } | Where-Object { $_ -ge $from } | Sort-Object)
+    $times = @($State.meter.Keys | ForEach-Object { [long]$_ } | Where-Object { $_ -ge $from -and $_ -lt $until } | Sort-Object)
     $meter = [Collections.Generic.List[object]]::new()
     $kept = [long]0
     for ($i = 0; $i -lt $times.Count; $i++) {
@@ -959,17 +1717,29 @@ function ConvertTo-TimelineDocument {
             $meter.Add(@($times[$i], $m[0], $m[1], $m[2])); $kept = $times[$i]
         }
     }
-    [ordered]@{
+    $doc = [ordered]@{
         schema = 1; generated_at = $Now.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); from = $from
-        pending_cloud = [int](Get-Key $State 'cloud_pending')
+        pending_cloud = [int](Get-Key $State 'cloud_pending'); pending_files = [int](Get-Key $State 'files_pending')
         weights = $Weights.id; usd_per_point = $Weights.usd_per_point; complete = $Complete
         roots = @($Roots | ForEach-Object { [ordered]@{ name = $_.name; ok = [bool]$_.ok } })
         meter = @($meter); sessions = @($sessions); agents = @($agents); models = @($models); efforts = @($efforts); rows = @($rows)
         context_windows = $ContextWindows
-        cloud = @($Cloud.sessions | Where-Object { $_.times.Max -ge $from } |
-                ForEach-Object { , @($_.surface, @($_.times | Where-Object { $_ -ge $from }), @($_.skills | Select-Object -First 5), $_.id) })
-        routines = @($Cloud.routines | Where-Object { $_.end -ge $from -and -not ($_.id -and $sessionIndex.Contains($_.id)) } | ForEach-Object { , @($_.start, $_.end, $_.name, $_.model, $_.usd) })
+        gaps = @($gaps)
+        # Fifth: the repositories its events ran in. Sixth: the latest time the session's log was seen to hold all the service counted for it, or null.
+        cloud = @($Cloud.sessions | Where-Object { @($_.times | Where-Object { $_ -ge $from -and $_ -lt $until }).Count } |
+                ForEach-Object { , @($_.surface, @($_.times | Where-Object { $_ -ge $from -and $_ -lt $until }), @($_.skills | Select-Object -First 5), $_.id, @(@(Get-Key $_ 'repos') | Where-Object { $_ } | Select-Object -First 8), $checkedAt[$_.id]) })
+        routines = @($Cloud.routines | Where-Object { $_.end -ge $from -and $_.start -lt $until -and -not ($_.id -and $sessionIndex.Contains($_.id)) } | ForEach-Object { , @($_.start, $_.end, ($routineNames.triggers[[string](Get-Key $_ 'trigger')] ?? $(if ($RoutineAliases -and $RoutineAliases.ContainsKey([string]$_.name)) { $RoutineAliases[[string]$_.name] } else { $_.name })), $_.model, $_.usd) })
     }
+    if ($DuetCredit) {
+        # The credit's dates and amount, Duet's own readings with the estimate at their time (the newest 400), and each
+        # week's ratio.
+        $c = [ordered]@{}
+        foreach ($k in 'start', 'reset', 'until', 'hide_after', 'weekly_usd') { $c[$k] = $DuetCredit[$k] }
+        $c['readings'] = @($calibration.readings | Select-Object -Last 400)
+        $c['ratios'] = @($calibration.ratios)
+        $doc['duet_credit'] = $c
+    }
+    $doc
 }
 
 # gzip, then AES-256-GCM with the dashboard's key. Same envelope as usage.json plus "zip". The gist keeps every
@@ -1064,7 +1834,7 @@ function Split-TimelineDocument($Doc) {
             $days[$name] = @{
                 at = $t - ($t % 86400)
                 meter = [Collections.Generic.List[object]]::new(); rows = [Collections.Generic.List[object]]::new()
-                cloud = [Collections.Generic.List[object]]::new(); routines = [Collections.Generic.List[object]]::new()
+                cloud = [Collections.Generic.List[object]]::new(); routines = [Collections.Generic.List[object]]::new(); gaps = [Collections.Generic.List[object]]::new()
                 sessions = [Collections.Generic.List[object]]::new(); agents = [Collections.Generic.List[object]]::new()
                 models = [Collections.Generic.List[string]]::new(); efforts = [Collections.Generic.List[string]]::new()
                 sessionAt = @{}; agentAt = @{}
@@ -1093,10 +1863,20 @@ function Split-TimelineDocument($Doc) {
     foreach ($c in $Doc.cloud) {
         foreach ($group in @($c[1] | Group-Object { & $dayOf $_ })) {
             $times = @($group.Group)
-            (& $part $times[0]).cloud.Add(@($c[0], $times, @($c[2]), $(if ($c.Count -gt 3) { $c[3] })))
+            # Held to the day's own last trace, so a day that is over stops changing while the session goes on.
+            $matched = if ($c.Count -gt 5 -and $null -ne $c[5] -and [long]$c[5] -ge [long]$times[0]) { [Math]::Min([long]$c[5], [long]$times[-1]) }
+            (& $part $times[0]).cloud.Add(@($c[0], $times, @($c[2]), $(if ($c.Count -gt 3) { $c[3] }), @(if ($c.Count -gt 4) { $c[4] }), $matched))
         }
     }
     foreach ($x in $Doc.routines) { (& $part $x[0]).routines.Add($x) }
+    # A span is filed under the day it began on.
+    foreach ($x in @(Get-Key $Doc 'gaps')) {
+        if ($null -eq $x) { continue }
+        $d = & $part $x[0]
+        $gap = @($x)
+        $gap[2] = & $place $d.sessions $d.sessionAt $x[2] $Doc.sessions[$x[2]]
+        $d.gaps.Add($gap)
+    }
     $out = [ordered]@{}
     foreach ($name in $days.Keys) {
         $d = $days[$name]
@@ -1107,7 +1887,7 @@ function Split-TimelineDocument($Doc) {
             usd_per_point = $Doc.usd_per_point; weights = $Doc.weights; roots = @()
             meter = @($d.meter); sessions = @($d.sessions); agents = @($d.agents); models = @($d.models); efforts = @($d.efforts); rows = @($d.rows)
             context_windows = (Get-Key $Doc 'context_windows')
-            cloud = @(& $stable $d.cloud); routines = @(& $stable $d.routines)
+            cloud = @(& $stable $d.cloud); routines = @(& $stable $d.routines); gaps = @(& $stable $d.gaps)
         }
     }
     $out
@@ -1126,9 +1906,43 @@ function Publish-TimelineGist([string]$GistId, $Files) {
     finally { Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue }
 }
 
-# Sends the daily files that changed, drops those that left the window, and rewrites the small index that lists them.
+# Sends sealed weeks the archive gist does not hold yet, a few a run, and returns the list the index carries. The
+# archive gist is never listed by the page (it asks for each file by name), so it can grow without slowing anything.
+function Send-TimelineArchive {
+    param($State, [string]$ArchiveDir, [string]$Key, $Archive, [scriptblock]$Publish, [int]$Max = 4)
+    if (-not $Archive -or -not $Archive.gist -or -not $Archive.owner) { return $null }
+    # A new archive gist or a new key holds none of the weeks yet.
+    $mark = Get-ShortHash "$($Archive.gist)|$Key"
+    if ((Get-Key $State 'archive_mark') -ne $mark) { $State['archive_mark'] = $mark; $State['archived'] = @{} }
+    $files = [ordered]@{}; $added = @{}
+    foreach ($file in @(Get-ChildItem -LiteralPath $ArchiveDir -Filter 'block-*.json' -File -ErrorAction SilentlyContinue | Sort-Object Name -Descending)) {
+        if ($file.Name -notmatch '^block-(?<day>\d{4}-\d{2}-\d{2})\.json$') { continue }
+        $day = $Matches.day
+        if ($State.archived.Contains($day)) { continue }
+        if ($files.Count -ge $Max) { break }
+        $json = Get-Content -Raw -LiteralPath $file.FullName
+        $doc = $json | ConvertFrom-Json -AsHashtable -Depth 20
+        $name = "block-$day-$((Get-ShortHash $json).ToLowerInvariant()).json"
+        $text = Protect-TimelineJson -Json $json -Key $Key
+        if ($text.Length -gt 3500000) { throw 'timeline: one week has too much data for the page' }
+        $files[$name] = $text
+        $resets = @($doc.meter | Where-Object { $null -ne $_[3] } | ForEach-Object { [long]([Math]::Round($_[3] / 3600.0, [MidpointRounding]::AwayFromZero) * 3600) } | Sort-Object -Unique)
+        $added[$day] = @{ from = [long]$doc.from; name = $name; resets = $resets }
+    }
+    if ($files.Count) {
+        & $Publish $Archive.gist $files
+        foreach ($day in $added.Keys) { $State.archived[$day] = $added[$day] }
+    }
+    [ordered]@{
+        owner = $Archive.owner; gist = $Archive.gist
+        blocks = @($State.archived.Keys | Sort-Object | ForEach-Object { $b = $State.archived[$_]; [ordered]@{ from = [long]$b.from; name = $b.name; resets = @($b.resets) } })
+    }
+}
+
+# Sends the daily files that changed and rewrites the small index that lists them. A daily file is removed only once
+# the sealed week that holds its day is listed in the index, so nothing published ever disappears.
 function Send-Timeline {
-    param($State, $Doc, [string]$Key, [string]$GistId, [scriptblock]$Publish)
+    param($State, $Doc, [string]$Key, [string]$GistId, [scriptblock]$Publish, [string]$ArchiveDir, $Archive)
     # A new gist (Install.ps1 -Rotate) holds none of the files yet.
     $sent = if ((Get-Key $State 'gist') -eq (Get-ShortHash $GistId) -and (Get-Key $State 'parts')) { $State.parts } else { @{} }
     $parts = Split-TimelineDocument $Doc
@@ -1138,17 +1952,33 @@ function Send-Timeline {
         $hashes[$name] = Get-ShortHash $json
         if ($sent[$name] -ne $hashes[$name]) { $files[$name] = Protect-TimelineJson -Json $json -Key $Key }
     }
-    foreach ($name in @($sent.Keys)) { if (-not $hashes.Contains($name)) { $files[$name] = $null } }
+    $listed = if ($ArchiveDir) { Send-TimelineArchive -State $State -ArchiveDir $ArchiveDir -Key $Key -Archive $Archive -Publish $Publish }
+    $days = [Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($name in $parts.Keys) { $null = $days.Add($name) }
+    foreach ($name in @($sent.Keys)) {
+        if ($hashes.Contains($name)) { continue }
+        $t = ConvertTo-Epoch ($name -replace '^timeline-|\.json$', '')
+        $week = [datetimeoffset]::FromUnixTimeSeconds((Get-WeekStart $t)).UtcDateTime.ToString('yyyy-MM-dd')
+        if ($listed -and $State.archived.Contains($week)) { $files[$name] = $null; continue }
+        # Not archived yet (or there is no archive gist): the file stays. Only with an archive on its way is it still
+        # listed, as the week it belongs to will be within a few runs.
+        $hashes[$name] = $sent[$name]
+        if ($listed) { $null = $days.Add($name) }
+    }
     $index = [ordered]@{
         schema = 1; index = $true; generated_at = $Doc.generated_at; from = $Doc.from; complete = $Doc.complete
-        roots = @($Doc.roots); days = @($parts.Keys); pending_cloud = $Doc.pending_cloud
+        roots = @($Doc.roots); days = @($days); pending_cloud = $Doc.pending_cloud; pending_files = (Get-Key $Doc 'pending_files')
     }
-    $core = Get-ShortHash ($index.complete, $index.roots, $index.days | ConvertTo-Json -Depth 4 -Compress)
+    $duet = Get-Key $Doc 'duet_credit'
+    if ($duet) { $index['duet_credit'] = $duet }
+    if ($listed) { $index['archive'] = $listed }
+    # How much is unread is part of what the index says: the page's notice follows it.
+    $core = Get-ShortHash ($index.complete, $index.roots, $index.days, [int]$index.pending_cloud, [int]$index.pending_files, $duet, $listed | ConvertTo-Json -Depth 6 -Compress)
     # The index also goes out hourly with nothing new, so the page can tell an idle machine from a stopped one.
     $quiet = -not $files.Count -and (Get-Key $State 'last_hash') -eq $core
     $sentAt = ConvertTo-Epoch (Get-Key $State 'last_publish')
     if ($quiet -and $null -ne $sentAt -and (ConvertTo-Epoch $Doc.generated_at) - $sentAt -lt 3600) { return $false }
-    $files['timeline.json'] = Protect-TimelineJson -Json ($index | ConvertTo-Json -Depth 4 -Compress) -Key $Key
+    $files['timeline.json'] = Protect-TimelineJson -Json ($index | ConvertTo-Json -Depth 6 -Compress) -Key $Key
     # GitHub returns a gist file inline up to 1 MB, and the page refuses more than 4 MB.
     foreach ($text in $files.Values) { if ($text -and $text.Length -gt 3500000) { throw 'timeline: one day has too much data for the page' } }
     & $Publish $GistId $files
@@ -1174,9 +2004,10 @@ function Get-ContextWindows($Settings) {
 function Invoke-AiUsageTimeline {
     [CmdletBinding()]
     param([string]$ConfigDir, $Config, $ClaudeSource, [datetimeoffset]$Now, [switch]$NoPublish,
-        [object[]]$Roots, [double]$MaxSeconds = 150, [scriptblock]$CloudFetch, [scriptblock]$Publish = { param($Id, $Files) Publish-TimelineGist -GistId $Id -Files $Files })
+        [object[]]$Roots, [double]$MaxSeconds = 150, [scriptblock]$CloudFetch, [scriptblock]$CloudFetchMany, [scriptblock]$Publish = { param($Id, $Files) Publish-TimelineGist -GistId $Id -Files $Files })
     $settings = Get-Key $Config 'timeline'
     if ($null -eq $settings) { return }
+    $spent = [Diagnostics.Stopwatch]::StartNew()
     $int = { param($name, $default, $max) $n = 0; if ([int]::TryParse([string](Get-Key $settings $name), [ref]$n) -and $n -gt 0) { [Math]::Min($n, $max) } else { $default } }
     $days = & $int 'days' 21 28
     $every = & $int 'publishEveryMinutes' 30 1440
@@ -1188,15 +2019,19 @@ function Invoke-AiUsageTimeline {
     $own = $PSBoundParameters.ContainsKey('Roots')
     if (-not $own) { $Roots = Get-TimelineRoots }
     $complete = Update-TimelineTranscripts -State $state -Roots $Roots -Now $Now -Days $days -BudgetSeconds $budget -Checkpoint { Save-TimelineState $state $statePath }
+    Update-RoutinePrompts $state @(Get-RoutinePromptRules $settings)
     Add-LiveBridges $state $Roots
     $clone = [string](Get-Key (Get-Key $Config 'meterHistory') 'clone')
-    $cloud = Get-CloudActivity -Clone $clone -Since $Now.AddDays(-$days)
+    $cloud = Get-CloudActivity -Clone $clone -Since ([datetimeoffset]::FromUnixTimeSeconds((Get-PublishFrom $Now $days))) -Aliases (Get-CloudAliases $state)
     # Cloud sessions: on unless config.json "timeline" has "cloud": false, and only when the caller can sign requests.
     if ($CloudFetch -and (Get-Key $settings 'cloud') -ne $false) {
         $cloudRoot = @{ name = 'cloud sessions'; ok = $true }
         try {
-            $left = [Math]::Max(5, [Math]::Min(40, $MaxSeconds - $budget))
-            if (-not (Update-TimelineCloud -State $state -Fetch $CloudFetch -Now $Now -Days $days -BudgetSeconds $left -Runs $cloud.routines -Checkpoint { Save-TimelineState $state $statePath })) { $complete = $false }
+            # The cloud logs get the time the transcripts did not use, less what making and sending the document takes
+            # (about 15 s, measured 2026-12-03), and never more than 90 s: the task is stopped at 3 minutes, so a run
+            # ends well before the next one starts, and Task Scheduler starts no second one beside it (IgnoreNew).
+            $left = [Math]::Max(5, [Math]::Min(90, $MaxSeconds - $spent.Elapsed.TotalSeconds - 30))
+            if (-not (Update-TimelineCloud -State $state -Fetch $CloudFetch -FetchMany $CloudFetchMany -Now $Now -Days $days -BudgetSeconds $left -Runs $cloud.routines -Checkpoint { Save-TimelineState $state $statePath })) { $complete = $false }
         }
         catch {
             $cloudRoot.ok = $false
@@ -1217,10 +2052,30 @@ function Invoke-AiUsageTimeline {
     if (-not $own) { Add-DesktopTitles $state }
     Update-TaskLines $state
     if ($complete -and (Get-Key $state 'rows_prev')) { $state.Remove('rows_prev') }
-    Remove-OldTimelineData $state $Now
+    $weights = Get-TimelineWeights
+    $archiveDir = Join-Path $ConfigDir 'archive'
+    # The credit, with Duet's own readings: the usage endpoint's figure is saved first, when it reports one.
+    $credit = Get-DuetCredit $settings
+    if ($credit) {
+        $given = Get-Key $settings 'duetCredit'
+        $readPath = Join-Path $ConfigDir 'duet-readings.json'
+        Save-DuetReading $credit $ClaudeSource ([string](Get-Key $given 'usageKey')) $readPath
+        $credit['readings'] = @(Get-DuetReadings $credit $given $readPath)
+    }
+    # Weeks are sealed while the working state still holds them, and only then may rows leave it. Not while a rebuild
+    # is partway: the old rows it shows are not the ones kept.
+    if (-not (Get-Key $state 'rows_prev')) {
+        Save-TimelineBlocks -State $state -ArchiveDir $archiveDir -Weights $weights -Clone $clone -Now $Now -Days $days -ContextWindows (Get-ContextWindows $settings) -RoutineAliases (Get-RoutineAliases $settings) -DuetCredit $credit
+        Remove-OldTimelineData $state $Now -ArchiveDir $archiveDir
+    }
     # Saved before publishing, so a failed publish never loses what was read.
     Save-TimelineState $state $statePath
-    $doc = ConvertTo-TimelineDocument -State (Get-TimelineView $state) -Weights (Get-TimelineWeights) -Cloud $cloud -Roots $Roots -Complete $complete -Now $Now -Days $days -ContextWindows (Get-ContextWindows $settings)
+    $doc = ConvertTo-TimelineDocument -State (Get-TimelineView $state) -Weights $weights -Cloud $cloud -Roots $Roots -Complete $complete -Now $Now -Days $days -ContextWindows (Get-ContextWindows $settings) -RoutineAliases (Get-RoutineAliases $settings) -DuetCredit $credit
+    # For the main page's card, which the next collector run publishes.
+    $duetPath = Join-Path $ConfigDir 'duet-credit.json'
+    $summary = Get-DuetCreditSummary $doc $Now
+    if ($summary) { Set-Content -LiteralPath $duetPath -Value ($summary | ConvertTo-Json -Compress) -Encoding utf8 }
+    else { Remove-Item -LiteralPath $duetPath -ErrorAction SilentlyContinue }
     $json = $doc | ConvertTo-Json -Depth 12 -Compress
     Set-Content -LiteralPath (Join-Path $ConfigDir 'timeline.json') -Value $json -Encoding utf8
     if ($NoPublish) { return }
@@ -1228,11 +2083,15 @@ function Invoke-AiUsageTimeline {
     if (-not $key) { throw 'timeline: not published without an encryption key; run Install.ps1' }
     $last = ConvertTo-Epoch $state.last_publish
     if ($null -ne $last -and $Now.ToUnixTimeSeconds() - $last -lt $every * 60 - 30) { return }
-    if (-not (Send-Timeline -State $state -Doc $doc -Key $key -GistId ([string](Get-Key $Config 'gistId')) -Publish $Publish)) { return }
+    $archive = @{ gist = [string](Get-Key $Config 'archiveGistId'); owner = [string](Get-Key $Config 'archiveOwner') }
+    if (-not (Send-Timeline -State $state -Doc $doc -Key $key -GistId ([string](Get-Key $Config 'gistId')) -Publish $Publish -ArchiveDir $archiveDir -Archive $archive)) {
+        Save-TimelineState $state $statePath
+        return
+    }
     $state.last_publish = $Now.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
     Save-TimelineState $state $statePath
 }
 
 Export-ModuleMember -Function Invoke-AiUsageTimeline, New-TimelineState, Read-TimelineState, Save-TimelineState, Update-FromTranscript,
-    Update-TimelineTranscripts, Remove-OldTimelineData, Update-TimelineMeter, Get-CloudActivity, Get-CallPoints, Get-TimelineWeights,
-    ConvertTo-TimelineDocument, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Format-TaskLine, Update-TaskLines, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows, Start-ContextRebuild, Get-TimelineView
+    Update-TimelineTranscripts, Remove-OldTimelineData, Update-ServiceGaps, Get-ServiceUsage, Send-Timeline, Update-TimelineMeter, Get-CloudActivity, Get-CloudAliases, Get-CallPoints, Get-TimelineWeights,
+    ConvertTo-TimelineDocument, Get-RoutinePromptRules, Get-RoutineAliases, Update-RoutinePrompts, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Format-TaskLine, Update-TaskLines, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows, Save-TimelineBlocks, Get-WeekStart, Get-PublishFrom, Send-TimelineArchive, Start-ContextRebuild, Get-TimelineView, Get-DuetCredit, Get-ListCost, Get-DuetCreditSummary, Get-DuetReadings, Save-DuetReading

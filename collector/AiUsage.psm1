@@ -224,6 +224,7 @@ function Get-ErrorText {
     elseif ($m -like 'Claude Code token expired*') { 'Claude Code login expired; open Claude Code to renew it' }
     elseif ($m -like 'config.json claudePaceFrom*') { 'claudePaceFrom in config.json is invalid; see the README' }
     elseif ($m -like 'No Codex ChatGPT login found*') { 'no Codex login; run codex login' }
+    elseif ($m -like 'Claude usage rate-limited until *') { "rate-limited (HTTP 429); next try after $($m.Substring(32))" }
     elseif ($m -like 'loop: *') { $m.Substring(6) }   # Get-LoopSource throws only fixed phrases
     elseif ($m -like 'Claude platform access is not set up*') { 'platform access is not set up; run Install.ps1 -SetupWif' }
     elseif ($m -like 'Token exchange failed*') { if ($code) { "token exchange failed (HTTP $code)" } else { 'token exchange failed' } }
@@ -477,9 +478,9 @@ function Update-ClaudeLogin {
     if ($code -ne 0) { "$(ConvertTo-IsoUtc $Now) claude login renewal failed (exit $code)" | Add-Content (Join-Path $ConfigDir 'error.log') }
 }
 
-# A read-only GET with the login, for the timeline's cloud sessions. Returns $null when there is no usable login:
-# like the usage reading, this never refreshes one.
-function Get-ClaudeSessionFetch([datetimeoffset]$Now) {
+# The headers of a read-only GET with the login, for the timeline's cloud sessions. $null when there is no usable
+# login: like the usage reading, this never refreshes one.
+function Get-ClaudeSessionHeaders([datetimeoffset]$Now) {
     $cred = Select-ClaudeCredential -JsonCandidates (Get-ClaudeCredentialCandidates)
     if (-not $cred -or [long]$cred.expiresAt -lt $Now.ToUnixTimeMilliseconds()) { return $null }
     $org = $null
@@ -494,7 +495,13 @@ function Get-ClaudeSessionFetch([datetimeoffset]$Now) {
         if ($found -match '^[0-9a-f-]{36}$') { $org = $found; break }
     }
     if (-not $org) { return $null }
-    $headers = @{ Authorization = "Bearer $($cred.accessToken)"; 'anthropic-version' = '2023-06-01'; 'x-organization-uuid' = $org; 'User-Agent' = 'ai-usage-collector/1' }
+    @{ Authorization = "Bearer $($cred.accessToken)"; 'anthropic-version' = '2023-06-01'; 'x-organization-uuid' = $org; 'User-Agent' = 'ai-usage-collector/1' }
+}
+
+# One read-only GET. Returns $null when there is no usable login.
+function Get-ClaudeSessionFetch([datetimeoffset]$Now, $Headers = (Get-ClaudeSessionHeaders $Now)) {
+    $headers = $Headers
+    if (-not $headers) { return $null }
     {
         param([string]$Path)
         # The host is fixed here; a redirect is not followed, so the login goes nowhere else.
@@ -504,13 +511,77 @@ function Get-ClaudeSessionFetch([datetimeoffset]$Now) {
     }.GetNewClosure()
 }
 
-function Get-ClaudeSource([datetimeoffset]$Now) {
+# Several of those GETs at once: paths in, their answers out in the same order. The requests are sent together and
+# only waited for here, so nothing else runs beside the collector's one thread. A request that fails or times out
+# answers with status 0 and is asked again on a later run. At most $Limit are in flight at a time.
+function Get-ClaudeSessionFetchMany([datetimeoffset]$Now, $Headers = (Get-ClaudeSessionHeaders $Now), [int]$Limit = 16) {
+    $headers = $Headers
+    if (-not $headers) { return $null }
+    {
+        param([string[]]$Paths)
+        # The host is fixed here; a redirect is not followed, so the login goes nowhere else.
+        $handler = [Net.Http.SocketsHttpHandler]::new()
+        $handler.AllowAutoRedirect = $false
+        $client = [Net.Http.HttpClient]::new($handler, $true)
+        try {
+            $client.Timeout = [timespan]::FromSeconds(20)
+            foreach ($name in $headers.Keys) { $null = $client.DefaultRequestHeaders.TryAddWithoutValidation($name, [string]$headers[$name]) }
+            $answers = [object[]]::new($Paths.Count)
+            for ($from = 0; $from -lt $Paths.Count; $from += $Limit) {
+                $last = [Math]::Min($Paths.Count, $from + $Limit) - 1
+                $tasks = @(foreach ($i in $from..$last) { $client.GetAsync("https://api.anthropic.com/$($Paths[$i])") })
+                foreach ($i in $from..$last) {
+                    $answers[$i] = @{ status = 0; body = $null }
+                    try {
+                        $r = $tasks[$i - $from].GetAwaiter().GetResult()
+                        $answers[$i].status = [int]$r.StatusCode
+                        if ($answers[$i].status -eq 200) { $answers[$i].body = $r.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json -AsHashtable -Depth 100 }
+                        $r.Dispose()
+                    }
+                    # Named by type only: the message could quote the address or a response.
+                    catch { $answers[$i] = @{ status = 0; body = $null }; Write-Verbose "one cloud request failed ($($_.Exception.GetType().Name))" }
+                }
+            }
+            $answers
+        }
+        finally { $client.Dispose() }
+    }.GetNewClosure()
+}
+
+# The time before which the usage endpoint asked not to be called again, from a 429's Retry-After: $null when none,
+# or when the saved time is unreadable or has passed. A missing header waits 10 minutes; a long one is held to an hour.
+function Get-ClaudeRetryAfter([string]$Path, [datetimeoffset]$Now) {
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $null }
+    $t = [datetimeoffset]::MinValue
+    $ok = [datetimeoffset]::TryParse((Get-Content -LiteralPath $Path -Raw).Trim(), [cultureinfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$t)
+    if ($ok -and $t -gt $Now) { $t } else { $null }
+}
+
+function Get-RetryAfterSeconds($Response) {
+    $ra = try { $Response.Headers.RetryAfter } catch { $null }
+    $s = if ($ra -and $null -ne $ra.Delta) { $ra.Delta.TotalSeconds } elseif ($ra -and $null -ne $ra.Date) { ($ra.Date - [datetimeoffset]::UtcNow).TotalSeconds } else { 600 }
+    [Math]::Min(3600, [Math]::Max(60, $s))
+}
+
+function Get-ClaudeSource([datetimeoffset]$Now, [string]$ConfigDir) {
+    # While the endpoint is rate-limiting, calling it every run only keeps the limit going: wait until it says.
+    $hold = if ($ConfigDir) { Join-Path $ConfigDir 'claude-retry-after.txt' }
+    $until = Get-ClaudeRetryAfter $hold $Now
+    if ($until) { throw "Claude usage rate-limited until $(ConvertTo-IsoUtc $until)" }
     $cred = Select-ClaudeCredential -JsonCandidates (Get-ClaudeCredentialCandidates)
     if (-not $cred) { throw 'No Claude Code login found. Run `claude` and log in.' }
     if ([long]$cred.expiresAt -lt $Now.ToUnixTimeMilliseconds()) { throw 'Claude Code token expired. Open Claude Code to renew it.' }
-    $resp = Invoke-RestMethod -Uri 'https://api.anthropic.com/api/oauth/usage' -TimeoutSec 30 -Headers @{
-        Authorization = "Bearer $($cred.accessToken)"; 'anthropic-beta' = 'oauth-2025-04-20'; 'User-Agent' = 'claude-code/2.0.0'
+    try {
+        $resp = Invoke-RestMethod -Uri 'https://api.anthropic.com/api/oauth/usage' -TimeoutSec 30 -Headers @{
+            Authorization = "Bearer $($cred.accessToken)"; 'anthropic-beta' = 'oauth-2025-04-20'; 'User-Agent' = 'claude-code/2.0.0'
+        }
     }
+    catch {
+        $code = try { [int]$_.Exception.Response.StatusCode } catch { 0 }
+        if ($code -eq 429 -and $hold) { Set-Content -LiteralPath $hold -Value (ConvertTo-IsoUtc ($Now.AddSeconds((Get-RetryAfterSeconds $_.Exception.Response)))) -Encoding utf8 }
+        throw
+    }
+    if ($hold) { Remove-Item -LiteralPath $hold -ErrorAction SilentlyContinue }
     ConvertTo-ClaudeSource -Response $resp -Plan (Get-Prop $cred 'subscriptionType') -Now $Now
 }
 
@@ -541,6 +612,34 @@ function Get-CollectDays($Config) {
     $n = 0
     if (-not [int]::TryParse([string](Get-Prop $Config 'days'), [ref]$n) -or $n -le 0) { return 30 }
     [Math]::Min(300, $n)
+}
+
+# The API is asked for the last `days` days only, so every day it ever gave is kept in platform-history.json and
+# published with them: history is never deleted. A day the new answer covers is replaced by it. Returns the source to
+# publish, with the newest rows the page can take if there are ever more.
+function Add-PlatformHistory {
+    param([string]$ConfigDir, $Source)
+    if (-not (Get-Prop $Source 'ok')) { return $Source }
+    $path = Join-Path $ConfigDir 'platform-history.json'
+    # An unreadable file stops here (the source is published as fetched), so it is never overwritten with less.
+    $held = if (Test-Path -LiteralPath $path) {
+        try { Get-Content -Raw -LiteralPath $path | ConvertFrom-Json }
+        catch { Write-Warning 'platform history is unreadable; left as it is'; return $Source }
+    }
+    $out = [ordered]@{}
+    foreach ($k in $Source.Keys) { $out[$k] = $Source[$k] }
+    $all = @{}
+    foreach ($list in 'usage', 'costs') {
+        $new = @($Source[$list])
+        $dates = [Collections.Generic.HashSet[string]]::new([string[]]@($new | ForEach-Object { [string]$_.date }), [StringComparer]::Ordinal)
+        $old = @(Get-Prop $held $list | Where-Object { $null -ne $_ -and -not $dates.Contains([string]$_.date) })
+        $all[$list] = @($old + $new | Sort-Object { [string]$_.date }, { [string]$_.model })
+        $out[$list] = @($all[$list] | Select-Object -Last $script:MaxPlatformRows)
+    }
+    $tmp = "$path.tmp"
+    $all | ConvertTo-Json -Depth 4 -Compress | Set-Content -LiteralPath $tmp -Encoding utf8
+    Move-Item -LiteralPath $tmp -Destination $path -Force
+    $out
 }
 
 function Get-PlatformSource([datetimeoffset]$Now, $Headers, [int]$Days) {
@@ -640,6 +739,27 @@ function New-PublishPayload {
     $r
 }
 
+# The Claude Duet credit's week, as the timeline left it on the run before (duet-credit.json). $null when it is not
+# turned on, from the date the live card is hidden, and when what is on file is of a week that is over.
+function Get-DuetSource([string]$ConfigDir, $Config, [datetimeoffset]$Now) {
+    if (-not (Get-Prop (Get-Prop $Config 'timeline') 'duetCredit')) { return $null }
+    $path = Join-Path $ConfigDir 'duet-credit.json'
+    if (-not (Test-Path -LiteralPath $path)) { return $null }
+    try { $d = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json }
+    catch { return @{ ok = $false; error = 'duet: could not read the credit estimate' } }
+    $end = ConvertTo-IsoUtc (Get-Prop $d 'week_end'); $hide = ConvertTo-IsoUtc (Get-Prop $d 'hide_after')
+    if (-not $end -or -not $hide -or $Now -ge [datetimeoffset]$end -or $Now -ge [datetimeoffset]$hide) { return $null }
+    $num = { param($n) $x = Get-Prop $d $n; if ($null -eq $x) { $null } else { [double]$x } }
+    [ordered]@{
+        ok = $true; fetched_at = ConvertTo-IsoUtc (Get-Prop $d 'as_of'); week_end = $end; hide_after = $hide
+        spent_usd = [double](Get-Prop $d 'spent_usd'); weekly_usd = [double](Get-Prop $d 'weekly_usd'); complete = [bool](Get-Prop $d 'complete')
+        # Calibration by Duet's own readings (see Set-DuetCovered in Timeline.psm1); absent from an older file.
+        ratio = & $num 'ratio'; ratio_at = ConvertTo-IsoUtc (Get-Prop $d 'ratio_at'); calibrated_usd = & $num 'calibrated_usd'
+        official_usd = & $num 'official_usd'; official_at = ConvertTo-IsoUtc (Get-Prop $d 'official_at')
+        projected_usd = & $num 'projected_usd'; runs_out_at = ConvertTo-IsoUtc (Get-Prop $d 'runs_out_at')
+    }
+}
+
 function Invoke-AiUsageCollect {
     param([string]$ConfigDir = (Join-Path $HOME '.config/ai-usage'), [switch]$NoPublish)
     $config = Get-Content -Raw (Join-Path $ConfigDir 'config.json') | ConvertFrom-Json
@@ -651,9 +771,9 @@ function Invoke-AiUsageCollect {
     try { Update-ClaudeLogin -ConfigDir $ConfigDir -Config $config -Now $now }
     catch { "$(ConvertTo-IsoUtc $now) claude login renewal failed ($($_.Exception.GetType().Name))" | Add-Content (Join-Path $ConfigDir 'error.log') }
     $fetchers = [ordered]@{
-        claude   = { Set-ClaudePace (Get-ClaudeSource $now) (Get-ClaudePaceFrom $config $now) }
+        claude   = { Set-ClaudePace (Get-ClaudeSource $now $ConfigDir) (Get-ClaudePaceFrom $config $now) }
         codex    = { Get-CodexSource $now }
-        platform = { Get-PlatformSource $now (Get-PlatformHeaders $config $ConfigDir $now) $days }
+        platform = { Add-PlatformHistory -ConfigDir $ConfigDir -Source (Get-PlatformSource $now (Get-PlatformHeaders $config $ConfigDir $now) $days) }
     }
     $sources = [ordered]@{}
     foreach ($name in $fetchers.Keys) {
@@ -666,6 +786,8 @@ function Invoke-AiUsageCollect {
         $result = try { Get-LoopSource -Now $now -Settings $loopSettings -ClaudeSource $sources['claude'] } catch { @{ ok = $false; error = Get-ErrorText $_.Exception 'loop' } }
         $sources['loop'] = Merge-Source -Previous (Get-Prop $prev 'loop') -Result $result
     }
+    $duet = Get-DuetSource $ConfigDir $config $now
+    if ($duet) { $sources['duet'] = $duet }
     # Encrypted when the install has a key; an older install keeps publishing plaintext until Install.ps1 reruns.
     $payload = New-PublishPayload -Sources $sources -Now $now -Key (Get-Prop $config 'key') -PreviousPlatform (Get-Prop $prev 'platform')
     Set-Content -LiteralPath $statePath -Value $payload.json -Encoding utf8
@@ -682,8 +804,10 @@ function Invoke-AiUsageCollect {
             Import-Module (Join-Path $PSScriptRoot 'Timeline.psm1')
             # The task is killed at 3 minutes; what the sources above took comes out of the timeline's time.
             $left = 140 - ([datetimeoffset]::UtcNow - $now).TotalSeconds
-            $fetch = Get-ClaudeSessionFetch $now
-            Invoke-AiUsageTimeline -ConfigDir $ConfigDir -Config $config -ClaudeSource $sources['claude'] -Now $now -NoPublish:$NoPublish -MaxSeconds $left -CloudFetch $fetch -WarningVariable notes
+            $headers = Get-ClaudeSessionHeaders $now
+            $fetch = Get-ClaudeSessionFetch $now $headers
+            $fetchMany = Get-ClaudeSessionFetchMany $now $headers
+            Invoke-AiUsageTimeline -ConfigDir $ConfigDir -Config $config -ClaudeSource $sources['claude'] -Now $now -NoPublish:$NoPublish -MaxSeconds $left -CloudFetch $fetch -CloudFetchMany $fetchMany -WarningVariable notes
             foreach ($note in $notes) { if ("$note" -like 'timeline: *') { "$(ConvertTo-IsoUtc $now) $note" | Add-Content (Join-Path $ConfigDir 'error.log') } }
         }
         catch {
@@ -736,10 +860,13 @@ function Push-MeterRows {
     for ($n = 1; $n -le $Tries; $n++) {
         try {
             Invoke-Git $Clone fetch -q origin $Branch | Out-Null
+            # A checkout made under core.autocrlf=true holds CRLF, and git leaves a file it takes for unchanged as it is.
+            # Remove it, so the reset writes the committed bytes and the commit below cannot rewrite every line ending.
+            $file = Join-Path $Clone $Path
+            if (Test-Path -LiteralPath $file -PathType Leaf) { Remove-Item -LiteralPath $file -Force }
             Invoke-Git $Clone reset -q --hard | Out-Null
             Invoke-Git $Clone clean -fdq | Out-Null
             Invoke-Git $Clone checkout -q -B $Branch "origin/$Branch" | Out-Null
-            $file = Join-Path $Clone $Path
             $have = if (Test-Path -LiteralPath $file) { [IO.File]::ReadAllText($file) } else { "$script:MeterHeader`n" }
             $held = [Collections.Generic.HashSet[string]]::new([string[]]($have -split "`r?`n"), [StringComparer]::Ordinal)
             $new = @($Rows | Where-Object { -not $held.Contains($_) })
@@ -789,4 +916,4 @@ function Invoke-MeterHistory {
     else { "$(ConvertTo-IsoUtc $Now) meter history: push failed; $($pending.Count) row(s) kept for the next try" | Add-Content (Join-Path $ConfigDir 'error.log') }
 }
 
-Export-ModuleMember -Function ConvertTo-*, ConvertFrom-Base64Url, New-UsageKey, Protect-UsageJson, Unprotect-UsageJson, Get-WindowLabel, New-Wif*, Select-PlatformAuth, Get-WifKey, Merge-Source, Get-ErrorText, New-PublishPayload, Get-CollectDays, Get-ClaudePaceFrom, Set-ClaudePace, Select-ClaudeCredential, Get-CodexCredential, Save-AdminKey, Read-AdminKey, Invoke-AiUsageCollect, Get-LoopSource, Push-MeterRows, Invoke-MeterHistory, Update-ClaudeLogin
+Export-ModuleMember -Function ConvertTo-*, ConvertFrom-Base64Url, New-UsageKey, Protect-UsageJson, Unprotect-UsageJson, Get-WindowLabel, New-Wif*, Select-PlatformAuth, Get-WifKey, Merge-Source, Get-ErrorText, New-PublishPayload, Get-CollectDays, Get-ClaudePaceFrom, Set-ClaudePace, Select-ClaudeCredential, Get-CodexCredential, Save-AdminKey, Read-AdminKey, Invoke-AiUsageCollect, Get-LoopSource, Get-DuetSource, Get-ClaudeRetryAfter, Add-PlatformHistory, Push-MeterRows, Invoke-MeterHistory, Update-ClaudeLogin
