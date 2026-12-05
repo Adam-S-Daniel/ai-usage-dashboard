@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-5SIJDj82xoOcvj2z6A3q5DpP4kr3ZWY9UGqzb9cR5gw=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-tamf16uIMCwxuZkHcwkWP7SrjMW5uDL+QNm2GZMuuLU=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -131,6 +131,10 @@ html.fullmodel{overflow:hidden}
 .ratehead div{display:flex;gap:6px}
 svg text.total{fill:var(--ink);font-weight:600;paint-order:stroke;stroke:var(--sheet);stroke-width:3px}
 svg rect.daybox{fill:var(--rule2);stroke:var(--ink2);stroke-width:1}
+.duetline{display:block;width:100%;max-width:480px;height:auto;margin:6px 0 2px}
+.duetline .cap{stroke:var(--rule);stroke-dasharray:3 3}
+.duetline .cum{fill:none;stroke:var(--ink);stroke-width:1.5}
+.duetline .said{fill:var(--mark)}
 .plot{background:var(--sheet);border:1px solid var(--rule);border-radius:12px;padding:4px 0 0;overflow:hidden}
 .readout{min-height:20px;font:12px/1.5 var(--mono);color:var(--ink2);padding:0 8px 4px;white-space:nowrap;overflow-x:auto;scrollbar-width:none}
 /* A day’s breakdown is long and does not change as a finger moves, so it wraps. */
@@ -236,6 +240,7 @@ svg text.what{font:italic 12px var(--text);paint-order:stroke;stroke:var(--sheet
 .sheet .bar{position:sticky;top:0;background:var(--sheet);display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--ink)}
 .sheet .bar h2{margin:0}
 details{margin-top:18px}
+details.more{margin-top:0}
 summary{cursor:pointer;font:600 13px var(--display);text-transform:uppercase;letter-spacing:.08em;min-height:44px;display:flex;align-items:center}
 @media (min-width:760px){
   body:has(.sheet) main{margin-right:430px}
@@ -273,7 +278,9 @@ const SURFACES = [
 const SURFACE = new Map(SURFACES.map(([k, label, c]) => [k, { label, color: `var(--c${c})` }]));
 const KINDS = { "Project thread": "thread", "Project coordinator": "coordinator", "Claude Duet": "duet", Routine: "routine", iPhone: "mobile", Android: "mobile", Web: "mobile", Desktop: "desktop", "Claude Code": "cli" };
 // What the week can be sliced by. "surface" counts subagents on their own; "parent" counts them with their session.
-const DIMS = [["surface", "Surface"], ["parent", "Parent surface"], ["project", "Project"], ["repo", "Repo"], ["skill", "Skill"], ["client", "Driven from"], ["trigger", "Started by"], ["app", "App"], ["where", "Ran on"], ["sched", "Scheduled"], ["routine", "Routine"], ["model", "Model"], ["effort", "Effort"], ["conf", "Confidence"], ["band", "Prompt size"], ["cost", "Cost per call"]];
+// "session" is one piece of work: a session with its subagents (a Duet task, a project thread, a terminal session), or a
+// routine known only from the fire ledger, by its name.
+const DIMS = [["surface", "Surface"], ["parent", "Parent surface"], ["project", "Project"], ["session", "Session"], ["repo", "Repo"], ["skill", "Skill"], ["client", "Driven from"], ["trigger", "Started by"], ["app", "App"], ["where", "Ran on"], ["sched", "Scheduled"], ["routine", "Routine"], ["model", "Model"], ["effort", "Effort"], ["conf", "Confidence"], ["band", "Prompt size"], ["cost", "Cost per call"]];
 // Use the meter shows that no log explains is grouped the same way however the rest is sliced.
 const GUESS = "~cloud", SEVERAL = "~several", NONE = "~none";
 
@@ -487,6 +494,8 @@ function keyOf(e, dim) {
     case "parent": return e.parent;
     case "project": return e.filed ? e.filed.name : e.stands ? e.stands : s ? projectOf(s) : "No project";
     case "repo": return s ? repoOf(s) : "No repo";
+    // Marked, so no session's key can pass for a routine's or for a group that names nothing.
+    case "session": return s ? "session:" + (s.key || s.id) : "routine:" + e.routine.name;
     case "skill": return skillsOf(e);
     case "sched": return isScheduled(e) ? "Scheduled" : isEntry(e.parent) ? "Script-run, unknown" : "On demand";
     case "routine": return routineOf(e);
@@ -531,6 +540,20 @@ function makeGroups(dim, all) {
   else if (dim === "band") named = inOrder(total.keys(), order).map((k, i) => [k, k, k === NO_BAND ? "var(--other)" : nth(i)]);
   // A cost band keeps its color whichever others are on record.
   else if (dim === "cost") named = inOrder(total.keys(), order).map((k) => [k, k, k === NO_COST ? "var(--other)" : `var(--c${order.known.indexOf(k)})`]);
+  // A session is named as everywhere else on the page; two that share a name are told apart by their short ids.
+  else if (dim === "session") {
+    const names = new Map(), uses = new Map();
+    for (const e of all) {
+      if (e.inferred) continue;
+      const k = keyOf(e, dim);
+      if (!names.has(k)) names.set(k, e.session ? [sessionName(e.session), e.session.id] : [e.routine.name, null]);
+    }
+    for (const [name] of names.values()) uses.set(name, (uses.get(name) || 0) + 1);
+    named = inOrder(byUse, { rest: (a, b) => byUse.indexOf(a) - byUse.indexOf(b) }).map((k) => {
+      const [name, id] = names.get(k);
+      return [k, uses.get(name) > 1 && id ? `${name} · ${id}` : name, nth(byUse.indexOf(k))];
+    });
+  }
   else {
     // Under Routine, the entrypoint labels stand after the routines that have names and before the groups that name nothing.
     const labels = dim === "routine" ? inOrder(new Set(all.filter((e) => !e.inferred && !e.routine && isEntry(e.parent)).map((e) => entryLabel(e.parent)))).filter((k) => !NOTHING.includes(k)) : [];
@@ -594,6 +617,9 @@ function validate(doc) {
   list(doc.gaps ?? [], "gaps", MAX_LIST, (g) => Array.isArray(g) && num(g[0]) && num(g[1]) && g[1] >= g[0] && idx(g[2], doc.sessions.length) && num(g[3]) && g[3] >= 0 && (g[8] == null || (num(g[8]) && g[8] >= 0)));
   const duet = doc.duet_credit;
   need(duet == null || (obj(duet) && ["start", "reset", "until", "hide_after", "weekly_usd"].every((k) => num(duet[k]))), "duet_credit");
+  // Duet's own readings [time, used, estimate then] and each week's ratio [week start, ratio, time of its reading]; both optional.
+  const triples = (v) => v == null || (Array.isArray(v) && v.every((x) => Array.isArray(x) && x.length === 3 && x.every(num)));
+  need(duet == null || (triples(duet.readings) && triples(duet.ratios) && (duet.ratios || []).every((x) => x[1] > 0)), "duet_credit readings");
   // Window sizes the collector was told about (config.json timeline.contextWindows): model name to tokens.
   need(doc.context_windows == null || (obj(doc.context_windows) && Object.keys(doc.context_windows).length <= 20 && Object.entries(doc.context_windows).every(([k, v]) => k.length <= 80 && num(v) && v >= 1000)), "context_windows");
   list(doc.cloud, "cloud", MAX_LIST, (c) => Array.isArray(c) && ostr(c[3]) && onum(c[5]) && str(c[0]) && Array.isArray(c[1]) && c[1].length <= 6000 && c[1].every(num) && Array.isArray(c[2]) && c[2].length <= 8 && c[2].every(str) && (c[4] == null || (Array.isArray(c[4]) && c[4].length <= 8 && c[4].every(str))));
@@ -829,20 +855,46 @@ function duetWeek(doc, week, now) {
   // The credit's own week (7 days from a weekly reset, as the collector fills it) that most of this one falls in, so the
   // total is never measured against the wrong week's amount.
   const from = credit.reset + Math.floor((week.start + WEEK / 2 - credit.reset) / WEEK) * WEEK, to = from + WEEK;
-  const by = new Map();
+  const by = new Map(), paid = [];
   let spent = 0;
-  const add = (t, at, usd) => { if (usd != null && t >= from && t < to) { spent += usd; by.set(at, (by.get(at) || 0) + usd); } };
+  const add = (t, at, usd) => { if (usd != null && t >= from && t < to) { spent += usd; paid.push([t, usd]); by.set(at, (by.get(at) || 0) + usd); } };
   for (const r of doc.rows) add(r[0], r[1], r[19]);
   for (const g of doc.gaps || []) add(g[0], g[2], g[8]);
-  return { spent, weekly: credit.weekly_usd, work: [...by].sort((a, b) => b[1] - a[1]).map(([at, usd]) => ({ session: doc.sessions[at], usd })) };
+  // The collector's calibration: the latest ratio of Duet's own figure to the estimate, from this week or one before.
+  let ratio = 1, ratioAt = null;
+  for (const [start, r, at] of credit.ratios || []) if (start <= from) { ratio = r; ratioAt = at; }
+  const readings = (credit.readings || []).filter(([t]) => t >= from && t < to && t <= now).map(([t, used, est]) => ({ t, used, est }));
+  // What the credit has paid, at the calibrated rate, as it built up through the week.
+  let cum = 0;
+  const series = [[Math.max(from, credit.start), 0]].concat(paid.sort((a, b) => a[0] - b[0]).map(([t, usd]) => [t, Math.min(credit.weekly_usd, (cum += usd) * ratio)]));
+  return { spent, weekly: credit.weekly_usd, ratio, ratioAt, from, to, readings, series,
+    calibrated: Math.min(credit.weekly_usd, spent * ratio), official: readings.length ? readings[readings.length - 1] : null,
+    work: [...by].sort((a, b) => b[1] - a[1]).map(([at, usd]) => ({ session: doc.sessions[at], usd })) };
 }
-function duetBlock(d) {
+// The credit week as a small chart: what it paid as it built up, Duet's own readings as dots, the weekly amount as a rule.
+function duetChart(d) {
+  if (d.series.length < 2 && !d.readings.length) return "";
+  const W = 320, Hh = 64, top = Math.max(d.weekly, ...d.readings.map((r) => r.used)) * 1.08;
+  const x = (t) => ((t - d.from) / (d.to - d.from)) * W, y = (v) => Hh - (v / top) * Hh;
+  let path = "";
+  d.series.forEach(([t, v], i) => { path += i ? `H${x(t).toFixed(1)}V${y(v).toFixed(1)}` : `M${x(t).toFixed(1)},${y(v).toFixed(1)}`; });
+  const dots = d.readings.map((r) => `<circle class="said" cx="${x(r.t).toFixed(1)}" cy="${y(r.used).toFixed(1)}" r="3"><title>Duet said $${r.used.toFixed(2)} used, ${fStamp(r.t)}</title></circle>`).join("");
+  return `<svg class="duetline" viewBox="0 -4 ${W} ${Hh + 8}" role="img" aria-label="What the credit paid through the week, against its weekly amount">
+    <line class="cap" x1="0" x2="${W}" y1="${y(d.weekly).toFixed(1)}" y2="${y(d.weekly).toFixed(1)}"/><path class="cum" d="${path}"/>${dots}</svg>`;
+}
+// The five largest pieces of Duet work are listed; the rest open under them (`open` keeps them open across redraws).
+function duetBlock(d, open = false) {
   if (!d) return "";
-  const usd = (n) => "$" + n.toFixed(2);
-  return `<h2>Claude Duet credit <span class="sub">week, estimate</span></h2>
-    <p>≈<b>${usd(d.spent)}</b> of ${usd(d.weekly)} paid by the credit${d.spent >= d.weekly ? " (used up: later Duet work counts against the plan)" : ""}</p>
-    <ul>${d.work.slice(0, 5).map((w) => `<li>${esc(sessionName(w.session))} <span class="sub">≈${usd(w.usd)}</span></li>`).join("")}</ul>${d.work.length > 5 ? `<p class="sub">+${d.work.length - 5} smaller</p>` : ""}
-    <p class="sub">Duet’s logged tokens at list prices. Not counted in any percentage on this page, or in the scaling. The credit covers most Duet work, not all, so some of this may still have used plan limits.</p>`;
+  const usd = (n) => "$" + n.toFixed(2), pct = (n) => (n * 100).toFixed(1) + "%";
+  const item = (w) => `<li>${esc(sessionName(w.session))} <span class="sub">≈${usd(w.usd)}</span></li>`;
+  const scaled = d.ratio !== 1;
+  const said = d.official
+    ? `<p>Duet said <b>${usd(d.official.used)}</b> used, ${fStamp(d.official.t)}.${scaled ? ` The logs at list prices came to ${pct(1 / d.ratio)} of Duet’s figure, so this week’s estimate is scaled ${d.ratio > 1 ? "up" : "down"} by ${pct(Math.abs(d.ratio - 1))}.` : ""}</p>`
+    : scaled ? `<p class="sub">Scaled ${d.ratio > 1 ? "up" : "down"} by ${pct(Math.abs(d.ratio - 1))}, as Duet’s own figure was on ${fStamp(d.ratioAt)}.</p>` : "";
+  return `<h2>Claude Duet credit <span class="sub">week, ${scaled ? "calibrated " : ""}estimate</span></h2>
+    <p>≈<b>${usd(d.calibrated)}</b> of ${usd(d.weekly)} paid by the credit${d.calibrated >= d.weekly ? " (used up: later Duet work counts against the plan)" : ""}</p>${said}${duetChart(d)}
+    <ul>${d.work.slice(0, 5).map(item).join("")}</ul>${d.work.length > 5 ? `<details class="more"${open ? " open" : ""}><summary data-duet="1">${d.work.length - 5} smaller</summary><ul>${d.work.slice(5).map(item).join("")}</ul></details>` : ""}
+    <p class="sub">Duet’s logged tokens at list prices${scaled ? ", scaled by Duet’s own reading for the total (each piece of work is at list prices)" : ""}. Not counted in any percentage on this page, or in the scaling. The credit covers most Duet work, not all, so some of this may still have used plan limits.</p>`;
 }
 
 // Where the week is heading if the rest of it goes like the part so far.
@@ -960,7 +1012,7 @@ function savedOrder() {
   catch { return DEFAULT_ORDER.slice(); }
 }
 // The first three levels have names of their own; they are read from the order, so they cannot disagree with it.
-const state = { doc: null, all: null, split: null, week: -1, span: 3 * HOUR, from: null, bucket: null, lane: null, order: savedOrder(), filters: {}, layer: null, tower: null, cube: null, err: null, hours: null, groups: [], rateBy: savedRate(), refresh: null, full: false, opened: new Set(), lists: {},
+const state = { doc: null, all: null, split: null, week: -1, span: 3 * HOUR, from: null, bucket: null, lane: null, order: savedOrder(), filters: {}, layer: null, tower: null, cube: null, err: null, hours: null, groups: [], rateBy: savedRate(), refresh: null, full: false, opened: new Set(), lists: {}, duetAll: false,
   get dim() { return this.order[0]; }, get cross() { return this.order[1] ?? null; }, get depth() { return this.order[2] ?? null; } };
 function setOrder(next) {
   if (!validOrder(next) || (next.length === state.order.length && next.every((k, i) => k === state.order[i]))) return false;
@@ -1662,6 +1714,19 @@ function card(r) {
 // Redrawing replaces the elements, so the one that had the keyboard's focus is found again by its data, and strips
 // keep where they were scrolled to. A control that is gone after its own tap names the one to focus in its place.
 let focusNext = null;
+// The legend's chips: the groups this week used, in the one order. A slice with more than LEGEND_MAX of them (a week
+// has hundreds of sessions) keeps the largest, the one shown alone and the inferred groups; Totals and the table reach
+// the rest.
+const LEGEND_MAX = 24;
+function legendGroups(m) {
+  const used = new Map();
+  for (const e of m.list) { const k = keyOf(e, state.dim); used.set(k, (used.get(k) || 0) + e.points); }
+  const all = state.groups.filter((g) => used.has(g.key)), named = all.filter((g) => !g.hatch);
+  if (named.length <= LEGEND_MAX) return { shown: all, more: 0 };
+  const keep = new Set([...named].sort((a, b) => used.get(b.key) - used.get(a.key)).slice(0, LEGEND_MAX).map((g) => g.key).concat(picked_()));
+  const shown = all.filter((g) => g.hatch || keep.has(g.key));
+  return { shown, more: all.length - shown.length };
+}
 function render() {
   // A redraw replaces the order row, and with it a chip in the hand: it waits until the chip is let go.
   if (hold) { hold.stale = true; return; }
@@ -1713,16 +1778,16 @@ function draw() {
   const behind = unread ? `<p class="warn behind" role="status">▲ Still processing: ${unread} session log${unread === 1 ? "" : "s"} not read yet (${where}). Numbers such as “Cloud, inferred” may shift until they are.</p>`
     : doc.complete === false && !missing.length ? '<p class="warn behind" role="status">▲ Still processing: some session logs are not read yet. Numbers such as “Cloud, inferred” may shift until they are.</p>' : "";
   const parts = meterParts(m), share = (test) => pts(parts.filter(test).reduce((t, e) => t + e.points, 0));
-  const present = new Set(m.list.map((e) => keyOf(e, state.dim)));
+  const chips = legendGroups(m);
   // A category at level 2 or deeper wears its number on the strip.
   const chip = ([k, n]) => { const at = state.order.indexOf(k); return at > 0 ? `<button data-dim="${esc(k)}" aria-pressed="false" class="in" aria-label="${esc(n)}, level ${at + 1} of the order"><span class="ord" aria-hidden="true">${at + 1}</span>${esc(n)}</button>` : `<button data-dim="${esc(k)}" aria-pressed="${at === 0}">${esc(n)}</button>`; };
   app.innerHTML = behind + `<div class="slicer"><div class="strip" role="group" aria-label="Slice by">${DIMS.map(chip).join("")}</div>${orderRow()}${state.full ? "" : filterBar()}</div>
-    <div class="legend" role="group" aria-label="Show only">${state.groups.filter((g) => present.has(g.key)).map((g) => `<button data-only="${esc(g.key)}" aria-pressed="${picked_() === g.key}" class="${picked_() != null && picked_() !== g.key ? "off" : ""}">${sw(g)}${esc(g.label)}</button>`).join("")}</div>` +
+    <div class="legend" role="group" aria-label="Show only">${chips.shown.map((g) => `<button data-only="${esc(g.key)}" aria-pressed="${picked_() === g.key}" class="${picked_() != null && picked_() !== g.key ? "off" : ""}">${sw(g)}${esc(g.label)}</button>`).join("")}${chips.more ? `<span class="sub">+${chips.more} smaller</span>` : ""}</div>` +
     (state.err ? `<p class="warn">▲ Refresh failed: ${esc(state.err)}</p>` : "") +
     (missing.length ? `<p class="warn">▲ Not read last run: ${esc(missing.join(", "))}</p>` : "") +
     (m.unmetered ? '<p class="sub">No meter readings from this week: the figures are estimates from the logs, not held to the meter.</p>' : "") +
     `<div class="sums"><span>Logged <b>≈${share((e) => !e.inferred && !e.traced)}%</b></span>${m.traced > 0 ? `<span>Traced <b>≈${share((e) => e.traced)}%</b></span>` : ""}<span>Inferred <b>≈${share((e) => e.inferred)}%</b></span>${state.order.includes("project") ? `<span>Project filled in <b>≈${share((e) => e.filed)}%</b></span><span>Placed by timing <b>≈${share((e) => e.timed)}%</b></span>` : ""}${m.scale < 0.995 ? `<span>Scaled <b>×${m.scale.toFixed(2)}</b></span>` : ""}</div>` +
-    duetBlock(duetWeek(doc, m.week, Date.now() / 1000)) +
+    duetBlock(duetWeek(doc, m.week, Date.now() / 1000), state.duetAll) +
     weekCharts(m) + totals(meterParts(m), "w", "week, % of meter") + crossTab(m) + topList(m) + zoom(m) +
     `<details${state.about ? " open" : ""}><summary data-about="1">About these numbers</summary>
       <p class="sub">The red line is the account meter. Tokens, models, effort and titles come from session logs. Percent of week is estimated with weights measured on one account (${esc(doc.weights || "?")}), then scaled to fit the meter: ×${m.scale.toFixed(2)} this week, applied to every logged figure.</p>
@@ -2182,7 +2247,7 @@ document.addEventListener("click", (e) => {
   if (!state.doc) return;
   const el = e.target.closest && e.target.closest("[data-rise], svg.pick, rect.slot, button[data-span], button[data-move], button[data-clear], button[data-lane], button[data-top], button[data-dim], button[data-only], button[data-all], button[data-step], button[data-drop], button[data-cell], button[data-layer], button[data-rate], button[data-undo], button[data-full], button[data-unlevel], button[data-tw], button[data-path], button[data-openall], summary");
   if (!el) return;
-  if (el.matches("summary")) { state.about = !el.parentElement.open; return; }
+  if (el.matches("summary")) { state[el.dataset.duet ? "duetAll" : "about"] = !el.parentElement.open; return; }
   if (el.dataset && el.dataset.rise != null) {
     show(floorTo(state.rises[+el.dataset.rise].from, HOUR), 3 * HOUR); render(); toZoom(); return;
   }

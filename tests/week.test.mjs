@@ -1170,7 +1170,7 @@ test("the order row adds a level with +, removes one with ✕, and says the new 
   assert.match(orderRow(p), /<span class="lvl"><button class="grip" data-grip="where"/);
   assert.equal((orderRow(p).match(/class="then"/g) || []).length, 1);
   const offered = () => [...orderRow(p).match(/<select data-add[\s\S]*?<\/select>/)[0].matchAll(/<option value="([^"]+)"/g)].map((m) => m[1]);
-  assert.equal(offered().length, 14);
+  assert.equal(offered().length, 15);
   assert.ok(!offered().includes("parent") && !offered().includes("where"));
   pick(p, { add: "" }, "project");
   assert.deepEqual(order(p), ["parent", "where", "project"]);
@@ -1194,7 +1194,7 @@ test("the order row adds a level with +, removes one with ✕, and says the new 
   // With every category in the order there is nothing left to add.
   p.run("setOrder(DIMS.map(([k]) => k)); render()");
   assert.doesNotMatch(orderRow(p), /data-add|class="add"/);
-  assert.equal((orderRow(p).match(/data-grip=/g) || []).length, 16);
+  assert.equal((orderRow(p).match(/data-grip=/g) || []).length, 17);
 });
 
 test("with a chip's grip focused, Left and Right move it along the order and the focus stays on it", async () => {
@@ -1591,6 +1591,62 @@ test("routine is a slice: a ledger run, a logged session a routine started, ordi
   // Use near a cloud session's trace is the cloud's at this level too.
   const q = await boot({ file: seal(doc({ rows: [], cloud: [["remote_projects", [T - 90 * 60], []]] })) });
   assert.deepEqual(Object.keys(sumBy(q, "routine")).sort(), ["~cloud", "~none"]);
+});
+
+// ---------- one piece of work at a time ----------
+
+test("session is a slice: each session with its subagents is one group, a ledger-only run stands by its routine's name", async () => {
+  const p = await boot({ file: seal(routined()) });
+  assert.deepEqual(sumBy(p, "session"), { "session:r1": 1, "session:r2": 0.5, "session:o": 1.5, "session:u": 0.25, "session:h": 0.25, "session:l": 0.25,
+    "routine:Morning digest": 0.5, "routine:Unnamed routine": 0.25, "~none": 0.5 });
+  // The subagent counts with its session, as under Parent surface.
+  assert.deepEqual(plain(p.run("state.all.filter((e) => e.agent).map((e) => keyOf(e, 'session'))")), ["session:r1"]);
+  // By use over everything on record, ties by key, then the inferred groups; each named as the rest of the page names it.
+  const made = plain(p.run("groups('session', state.all)"));
+  assert.deepEqual(made.map((g) => g.key), ["session:o", "session:r1", "routine:Morning digest", "session:r2", "routine:Unnamed routine", "session:h", "session:l", "session:u", "~several", "~cloud", "~none"]);
+  assert.deepEqual(made.map((g) => g.label).slice(0, 8), ["Ordinary work", "⚡ Morning digest", "Morning digest", "⚡ Dependency watch", "Unnamed routine", "Script run", "Named by the ledger", "Nightly run"]);
+  assert.deepEqual(made.map((g) => g.color).slice(0, 3), ["var(--c0)", "var(--c1)", "var(--c2)"]);
+  // It is in the strip, and a group can be shown alone like any other.
+  click(p, { dim: "session" });
+  assert.match(p.app(), /<button data-dim="session" aria-pressed="true">Session<\/button>/);
+  click(p, { only: "session:o" });
+  assert.match(p.app(), /data-drop="session">Session: Ordinary work ✕<\/button>/);
+  assert.equal(+p.run("meterParts(state.model).reduce((t, e) => t + e.points, 0)").toFixed(9), 1.5);
+});
+
+test("sessions that share a name are told apart by their ids, and a session's name is escaped where the slice draws it", async () => {
+  const d = doc(), evil = '<img src=x onerror=1>';
+  d.sessions = [{ ...d.sessions[0], id: "aaaa1111", key: "k1", title: evil, prs: [] }, { ...d.sessions[0], id: "bbbb2222", key: "k2", title: evil, prs: [] }];
+  const second = row(T - 2 * H + 600, 1);
+  second[1] = 1;
+  d.rows.push(second);
+  const p = await boot({ file: seal(d) });
+  const made = plain(p.run("groups('session', state.all)")).filter((g) => !g.hatch);
+  assert.deepEqual(made.map((g) => g.key), ["session:k1", "session:k2"]);
+  assert.deepEqual(made.map((g) => g.label), [evil + " · aaaa1111", evil + " · bbbb2222"]);
+  click(p, { dim: "session" });
+  assert.doesNotMatch(p.app(), /<img/);
+  assert.match(p.app(), /&lt;img src=x onerror=1&gt; · aaaa1111/);
+});
+
+test("a slice with more groups than the legend holds keeps the largest, the one shown alone and the inferred ones", async () => {
+  const d = doc();
+  d.sessions = Array.from({ length: 30 }, (_, i) => ({ ...d.sessions[0], id: "s" + i, key: "k" + i, title: "Work " + i, prs: [] }));
+  d.rows = d.sessions.map((_, i) => { const r = row(T - 2 * H + 300, 0.01 * (i + 1)); r[1] = i; return r; });
+  const p = await boot({ file: seal(d) });
+  click(p, { dim: "session" });
+  const legend = () => p.app().match(/<div class="legend" role="group" aria-label="Show only">([\s\S]*?)<\/div>/)[1];
+  const shown = () => [...legend().matchAll(/data-only="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(shown().filter((k) => k.startsWith("session:")).length, 24);
+  assert.ok(!shown().includes("session:k0") && shown().includes("session:k29") && shown().includes("~none"));
+  assert.match(legend(), /\+6 smaller/);
+  // A small one shown alone keeps its chip, so it can be let go again.
+  click(p, { only: "session:k0" });
+  assert.ok(shown().includes("session:k0"));
+  assert.match(legend(), /\+5 smaller/);
+  // A slice with fewer groups than that shows them all, with no count.
+  click(p, { dim: "model" });
+  assert.doesNotMatch(legend(), /smaller/);
 });
 
 test("routines stand by use over everything on record, then entrypoint labels, the unnamed ones, and work no routine started", async () => {
@@ -2012,6 +2068,39 @@ test("Duet credit: the total is of the credit's own week, even when the meter's 
   assert.equal(plain(p.run("duetWeek(input.d, input.shifted, input.shifted.end)", { d, shifted })).spent, 7);
 });
 
+test("Duet credit: the five largest pieces of Duet work are listed and the rest open under them; none is in a slice", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const week = weekFrom("2026-11-30T17:00:00Z"), d = duetDoc(week, 1);
+  const base = d.sessions[1];
+  d.sessions = [d.sessions[0], ...Array.from({ length: 7 }, (_, i) => ({ ...base, id: "duet" + i, key: "d" + i, title: "Duet task " + i }))];
+  d.rows = [d.rows[0], ...d.sessions.slice(1).map((_, i) => { const r = d.rows[1].slice(); r[1] = i + 1; r[19] = i + 1; return r; })];
+  const s = duetState(p, d, week, week.start + 2 * 86400);
+  assert.equal(s.shown.spent, 28);
+  const listed = (html) => [...html.matchAll(/<li>(Duet task \d)/g)].map((m) => m[1]);
+  assert.deepEqual(listed(s.block), ["Duet task 6", "Duet task 5", "Duet task 4", "Duet task 3", "Duet task 2", "Duet task 1", "Duet task 0"]);
+  assert.match(s.block, /<details class="more"><summary data-duet="1">2 smaller<\/summary><ul><li>Duet task 1/);
+  assert.match(plain(p.run("duetBlock(duetWeek(input.d, input.week, input.now), true)", { d, week, now: week.start + 2 * 86400 })), /<details class="more" open>/);
+  // Five or fewer have nothing to open.
+  d.sessions.length = 6; d.rows.length = 6;
+  assert.doesNotMatch(duetState(p, d, week, week.start + 2 * 86400).block, /<details/);
+  // What the credit paid for is in dollars, never in a slice of the meter.
+  assert.deepEqual(plain(p.run("[...new Set(entries(input).map((e) => keyOf(e, 'session')))]", d)), ["session:abc"]);
+});
+
+test("Duet credit: opening the rest of the list is kept across redraws, apart from About these numbers", async () => {
+  const p = await boot({ file: seal(doc()) });
+  // The browser toggles the details itself; the click says what it was before.
+  const toggle = (dataset, open) => (p.listeners["doc:click"] || p.listeners.click)({ target: { closest: () => ({ dataset, matches: (q) => q === "summary", parentElement: { open } }) } });
+  toggle({ duet: "1" }, false);
+  assert.equal(p.run("state.duetAll"), true);
+  assert.notEqual(p.run("state.about"), true);
+  toggle({ about: "1" }, false);
+  assert.equal(p.run("state.about"), true);
+  toggle({ duet: "1" }, true);
+  assert.equal(p.run("state.duetAll"), false);
+  assert.equal(p.run("state.about"), true);
+});
+
 test("Duet credit: a covered span is not traced into the meter, and bad amounts are refused", async () => {
   const p = await boot({ file: seal(doc()) });
   const kept = [{ t: T, points: 3 }];
@@ -2035,6 +2124,33 @@ test("Duet credit: the index carries the credit through to the drawn page", asyn
   assert.match(p.app(), /Claude Duet credit/);
   assert.match(p.app(), /≈<b>\$12\.50<\/b> of \$500\.00/);
   assert.match(p.app(), /Sample Duet work/);
+});
+
+test("Duet credit: Duet's own reading calibrates the week's figure, is said beside it, and is drawn as a dot", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const week = weekFrom("2026-11-30T17:00:00Z"), d = duetDoc(week, 100);
+  const at = week.start + 2 * H;
+  d.duet_credit = { ...CREDIT, readings: [[at, 125, 100]], ratios: [[week.start, 1.25, at]] };
+  const s = duetState(p, d, week, week.start + 2 * 86400);
+  assert.equal(s.shown.spent, 100);
+  assert.equal(s.shown.calibrated, 125);
+  assert.equal(s.shown.official.used, 125);
+  assert.equal(s.estimated, 2, "the plan figures are unchanged");
+  assert.match(s.block, /≈<b>\$125\.00<\/b> of \$500\.00/);
+  assert.match(s.block, /Duet said <b>\$125\.00<\/b> used/);
+  assert.match(s.block, /came to 80\.0% of Duet’s figure, so this week’s estimate is scaled up by 25\.0%/);
+  assert.match(s.block, /<svg class="duetline"[^]*<circle class="said"/);
+  // The next week has no reading and keeps the ratio, saying so.
+  const next = weekFrom("2026-12-07T17:00:00Z"), n = duetDoc(next, 40);
+  n.duet_credit = d.duet_credit;
+  const later = duetState(p, n, next, next.start + 86400);
+  assert.equal(later.shown.calibrated, 50);
+  assert.equal(later.shown.official, null);
+  assert.match(later.block, /Scaled up by 25\.0%, as Duet’s own figure was on/);
+  // A reading from later than now is not shown yet.
+  assert.equal(duetState(p, d, week, at - 1).shown.official, null);
+  for (const bad of [{ readings: [[at, 1]] }, { ratios: [[week.start, 0, at]] }, { readings: "x" }])
+    assert.throws(() => p.run("validate(input)", { ...d, duet_credit: { ...CREDIT, ...bad } }), /malformed: duet_credit readings/);
 });
 
 // A sealed week two weeks back, listed by the index and served from the second gist.
@@ -2086,6 +2202,29 @@ test("the breakdown tool opens a gist with the page's own open() and reads its t
     const out = JSON.parse(r.stdout);
     assert.ok(out.week.start && typeof out.split.meter_rise === "number");
     assert.equal(typeof out.near.cloud_traces, "number");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the Duet breakdown tool totals a credit week at list prices and compares it with what Duet said", () => {
+  const dir = fs.mkdtempSync(fileURLToPath(new URL("../.tmp-explain-duet-", import.meta.url)));
+  try {
+    const week = weekFrom("2026-11-30T17:00:00Z"), d = duetDoc(week, 100);
+    d.models = ["claude-opus-5-5"];
+    d.rows[1][3] = 0; d.rows[1].splice(6, 5, 0, 0, 0, 0, 5000000);   // $100 of Opus output
+    d.generated_at = new Date((week.start + 2 * 86400) * 1000).toISOString();
+    d.gaps = [[week.start + 3 * H, week.start + 3 * H + 60, 1, 1, 0, 1000000, 0, 0]];   // 1M cache writes: $5 at 5 minutes, $8 at 1 hour
+    const plain = dir + "/plain.json";
+    fs.writeFileSync(plain, JSON.stringify(d));
+    const tool = fileURLToPath(new URL("../tools/explain-duet.mjs", import.meta.url));
+    const r = spawnSync(process.execPath, [tool, "--doc", plain, "--said", "125", "--at", new Date((week.start + 2 * H) * 1000).toISOString()], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout);
+    assert.equal(out.duet_sessions, 1);
+    assert.deepEqual(out.estimate_usd, { total: 105, logged_rows: 100, service_spans: 5, service_spans_if_1h_writes: 8, covered_by_credit: 100 });
+    assert.deepEqual(out.said, { at: new Date((week.start + 2 * H) * 1000).toISOString(), duet_used: 125, estimate_then: 100, gap: 25, ratio: 1.25 });
+    assert.doesNotMatch(r.stdout, /Sample Duet work/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
