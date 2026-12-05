@@ -555,6 +555,76 @@ test("Duet's channels are marked as Duet's among the projects", async () => {
   assert.ok(plain(p.run("[...new Set(state.all.filter((e) => !e.inferred).map((e) => keyOf(e, 'parent')))]")).includes("duet"));
 });
 
+
+// Sessions for filing under projects: [id, project, repo, extra]. Every row is one point.
+const filing = (list) => {
+  const sessions = list.map(([id, project, repo, extra = {}]) => ({ id, title: id, surface: "cli", root: "wsl", remote: false, prs: [], project, repo, ...extra }));
+  return doc({ sessions, rows: sessions.map((_, i) => { const r = row(T - 2 * H + 300, 1); r[1] = i; return r; }), meter: [[T - 2 * H, 10, 1, RESET], [T - H, 10 + sessions.length, 1, RESET]] });
+};
+const filedAs = (p) => plain(p.run("Object.fromEntries(state.all.filter((e) => !e.inferred).map((e) => [e.session.id, keyOf(e, 'project')]))"));
+
+test("a session with no project is filed by Duet, then its routine, then its repository", async () => {
+  const d = filing([
+    ["a1", "Alpha", "tools", { routine: "nightly" }], ["a2", "Alpha", "tools", { routine: "nightly" }],
+    ["b1", "Beta", "lab"], ["b2", "Beta", "lab"], ["n1", "Gamma", "elsewhere"],
+    ["duet", null, "tools", { surface: "duet", kind: "Claude Duet", root: "cloud" }],
+    ["byRoutine", null, "never-seen", { routine: "nightly" }],
+    ["byRepo", null, "lab"],
+    ["byName", null, "gamma"],
+    ["byPrs", null, "repos", { prs: ["example/lab#1", "example/lab#2"] }],
+    ["unknown", null, "never-seen"],
+    ["noRepo", null, "repos"],
+  ]);
+  const p = await boot({ file: seal(d) });
+  const got = filedAs(p);
+  assert.deepEqual([got.duet, got.byRoutine, got.byRepo, got.byName, got.byPrs, got.unknown, got.noRepo], ["Claude Duet", "Alpha", "Beta", "Gamma", "Beta", "No project", "No project"]);
+  assert.equal(got.a1, "Alpha");
+  // The log's own answer is kept: the document is untouched, and the card says the project was filled in.
+  assert.equal(p.run("state.doc.sessions.find((s) => s.id === 'byRepo').project"), null);
+  assert.match(p.run("card(state.all.find((e) => e.session?.id === 'byRepo'))"), /Project “Beta”, filled in by its repository: its log names no project/);
+  assert.doesNotMatch(p.run("card(state.all.find((e) => e.session?.id === 'b1'))"), /filled in/);
+});
+
+test("a repository or routine that does not clearly belong to one project files nothing", async () => {
+  const d = filing([
+    ["a1", "Alpha", "shared"], ["a2", "Alpha", "shared"], ["b1", "Beta", "shared"],
+    ["once", "Alpha", "thin"],
+    ["c1", "Gamma", "other"], ["c2", "Gamma", "other"], ["d1", "Delta", "mine"], ["d2", "Delta", "mine"],
+    // A Duet channel is not evidence about a repository, and a filing is not evidence for the next one.
+    ["chan1", "Epsilon", "duo", { surface: "duet", kind: "Claude Duet", root: "cloud" }], ["chan2", "Epsilon", "duo", { surface: "duet", kind: "Claude Duet", root: "cloud" }],
+    ["split", null, "shared"], ["single", null, "thin"], ["fromChannel", null, "duo"],
+    ["crossing", null, "mine", { prs: ["example/mine#1", "example/mine#2", "example/other#3"] }],
+    ["filed", null, "mine", { routine: "weekly" }], ["filed2", null, "mine", { routine: "weekly" }],
+    ["chained", null, "never-seen", { routine: "weekly" }],
+  ]);
+  const p = await boot({ file: seal(d) });
+  const got = filedAs(p);
+  for (const id of ["split", "single", "fromChannel", "crossing", "chained"]) assert.equal(got[id], "No project", id);
+  assert.equal(got.filed, "Delta");
+});
+
+test("a routine and a repository that disagree file nothing, and a project's name does not outweigh its repository's sessions", async () => {
+  const d = filing([
+    ["a1", "Alpha", "tools", { routine: "nightly" }], ["a2", "Alpha", "tools", { routine: "nightly" }],
+    ["b1", "Beta", "lab"], ["b2", "Beta", "lab"], ["o1", "Other", "gamma"], ["o2", "Other", "gamma"], ["g1", "Gamma", "gamma"],
+    ["disagree", null, "lab", { routine: "nightly" }], ["outweighed", null, "gamma"],
+  ]);
+  const p = await boot({ file: seal(d) });
+  const got = filedAs(p);
+  assert.deepEqual([got.disagree, got.outweighed], ["No project", "No project"]);
+  p.run('setOrder(["project"]); render()');
+  assert.match(p.app(), /Project filled in <b>≈/);
+});
+
+test("a routine known only from the fire ledger is filed with its other runs, and use with no log is not filed", async () => {
+  const d = filing([["a1", "Alpha", "tools", { routine: "nightly" }], ["a2", "Alpha", "tools", { routine: "nightly" }]]);
+  d.routines = [[T - 2 * H, T - 2 * H + 300, "nightly", "claude-opus-5-5", 5]];
+  d.meter = [[T - 2 * H, 10, 1, RESET], [T - H, 30, 1, RESET]];
+  const p = await boot({ file: seal(d) });
+  assert.equal(p.run("keyOf(state.all.find((e) => e.routine), 'project')"), "Alpha");
+  assert.deepEqual(plain(p.run("[...new Set(state.all.filter((e) => e.inferred).map((e) => keyOf(e, 'project')))]")), ["~none"]);
+});
+
 test("tapping a week chart reads out the hour and leaves the zoom where it is", async () => {
   const p = await boot({ file: seal(doc()) });
   const from = p.run("state.from");
