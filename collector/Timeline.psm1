@@ -1497,7 +1497,7 @@ function ConvertTo-TimelineDocument {
         gaps = @($gaps)
         # Fifth: the repositories its events ran in. Sixth: the latest time the session's log was seen to hold all the service counted for it, or null.
         cloud = @($Cloud.sessions | Where-Object { @($_.times | Where-Object { $_ -ge $from -and $_ -lt $until }).Count } |
-                ForEach-Object { , @($_.surface, @($_.times | Where-Object { $_ -ge $from -and $_ -lt $until }), @($_.skills | Select-Object -First 5), $_.id, @($_.repos | Select-Object -First 8), $checkedAt[$_.id]) })
+                ForEach-Object { , @($_.surface, @($_.times | Where-Object { $_ -ge $from -and $_ -lt $until }), @($_.skills | Select-Object -First 5), $_.id, @(@(Get-Key $_ 'repos') | Where-Object { $_ } | Select-Object -First 8), $checkedAt[$_.id]) })
         routines = @($Cloud.routines | Where-Object { $_.end -ge $from -and $_.start -lt $until -and -not ($_.id -and $sessionIndex.Contains($_.id)) } | ForEach-Object { , @($_.start, $_.end, ($routineNames.triggers[[string](Get-Key $_ 'trigger')] ?? $(if ($RoutineAliases -and $RoutineAliases.ContainsKey([string]$_.name)) { $RoutineAliases[[string]$_.name] } else { $_.name })), $_.model, $_.usd) })
     }
     if ($DuetCredit) { $doc['duet_credit'] = $DuetCredit }
