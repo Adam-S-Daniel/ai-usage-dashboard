@@ -25,7 +25,12 @@ const ctx = {
   document: { querySelector: (s) => (els[s] ||= el()), querySelectorAll: () => [], addEventListener() {}, hidden: true },
   addEventListener() {}, history: null, setInterval() {}, setTimeout, clearTimeout, console, Date, Intl, atob, TextDecoder, Response, DecompressionStream,
   crypto: globalThis.crypto, URL, location: { hash: "" }, localStorage: { getItem: () => null, setItem() {} },
-  fetch: async () => { throw new Error("offline"); },
+  // Offline, except that --gist may download a file the gist listing cut short (over about 1 MB), from GitHub's raw host
+  // only, as the page itself does.
+  fetch: async (url, init) => {
+    if (args.gist && new URL(url).hostname === "gist.githubusercontent.com") return fetch(url, init);
+    throw new Error("offline");
+  },
 };
 vm.createContext(ctx);
 vm.runInContext(script, ctx);
@@ -36,7 +41,7 @@ if (args.doc) doc = run("validate(input)", JSON.parse(fs.readFileSync(args.doc, 
 else if (args.gist) {
   const key = process.env.AI_USAGE_KEY;
   if (!key) throw new Error("Set AI_USAGE_KEY to the key part of the dashboard link.");
-  doc = await run("open(input.files, input.key)", { files: JSON.parse(fs.readFileSync(args.gist, "utf8")).files, key });
+  doc = (await run("open(input.files, input.key)", { files: JSON.parse(fs.readFileSync(args.gist, "utf8")).files, key })).doc;
 } else throw new Error("Give --doc plain.json or --gist gist.json");
 
 const list = run("entries(input)", doc);
@@ -66,7 +71,7 @@ const out = {
 // The same windows the page uses: a gap span within NEAR of the bucket, a cloud trace within NEAR.
 const gaps = (doc.gaps || []).filter((g) => !doc.duet_credit || g[8] == null);
 const nearGaps = (t) => new Set(gaps.filter((g) => g[0] - NEAR < t + BUCKET && g[1] + NEAR >= t).map((g) => g[2]));
-const traces = doc.cloud.map(([surface, times, , id, , matched]) => ({ surface, times: new Set(times), id, matched }));
+const traces = doc.cloud.filter(([, times]) => times.some(inWeek)).map(([surface, times, , id, , matched]) => ({ surface, times: new Set(times), id, matched }));
 const nearTraces = (t) => traces.filter((c) => { for (let a = t - NEAR; a <= t + NEAR; a += BUCKET) if (c.times.has(a)) return true; return false; });
 const keys = new Set(doc.sessions.map((s) => s.key).filter(Boolean));
 const classes = {};

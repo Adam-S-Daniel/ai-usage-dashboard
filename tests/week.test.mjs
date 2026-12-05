@@ -2033,3 +2033,20 @@ test("an archive that names anything but its own sealed files is refused", async
     assert.equal(p.fetched.length, 1);
   }
 });
+
+test("the breakdown tool opens a gist with the page's own open() and reads its timeline", () => {
+  const dir = fs.mkdtempSync(fileURLToPath(new URL("../.tmp-explain-", import.meta.url)));
+  try {
+    const files = Object.fromEntries(Object.entries(seal(doc())).map(([name, content]) => [name, { content }]));
+    const gist = dir + "/gist.json";
+    fs.writeFileSync(gist, JSON.stringify({ files }));
+    const tool = fileURLToPath(new URL("../tools/explain-inferred.mjs", import.meta.url));
+    const r = spawnSync(process.execPath, [tool, "--gist", gist], { env: { ...process.env, AI_USAGE_KEY: KEY }, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout);
+    assert.ok(out.week.start && typeof out.split.meter_rise === "number");
+    assert.equal(typeof out.near.cloud_traces, "number");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
