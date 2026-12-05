@@ -11,7 +11,7 @@ Each limit is drawn against how much of its period has elapsed.
     pwsh D:\repos\adam-s-daniel\ai-usage-dashboard\collector\Install.ps1
 
 First run creates the public repo (code only), turns on Pages, creates the secret gist, and registers the scheduled task.
-The scheduled task runs the collector from this clone as it stands: it never pulls. After a change to `collector/` merges, update the clone (`git switch main`, then `git pull --ff-only`) or the collector keeps running the old code; the page itself is served from Pages and updates on its own.
+The scheduled task runs the collector from the clone you ran `Install.ps1` from, as it stands: it never pulls. After a change to `collector/` merges, update that clone (`git switch main`, then `git pull --ff-only`) or the collector keeps running the old code. Another copy of the repo, such as one inside WSL, doesn't count; the task's action shows which `Collect.ps1` it runs. the page itself is served from Pages and updates on its own.
 Open the printed link on your phone: `<pages url>#<gist id>.<key>`. The key lives only in the URL fragment, which browsers never send to a server, so GitHub and anyone who learns the gist id see only ciphertext. The id and key are remembered in this device's browser storage for the site's origin.
 
 Run `Install.ps1 -Rotate` the first time after upgrading (the old gist's revision history is still plaintext), and whenever the link may have leaked. It creates a new gist and key, publishes to it, then deletes the old gist and its history. Open the new link afterward; a bare `#<gist id>` link still works for a gist that was never encrypted.
