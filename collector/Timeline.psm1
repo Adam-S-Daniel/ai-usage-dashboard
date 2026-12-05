@@ -1134,11 +1134,16 @@ function Get-CloudActivity {
                     if (-not $id -or $null -eq $t -or $t -lt $from) { continue }
                     # Only the moments a session left a trace: a session can sit idle for days between them.
                     if (-not $sessions.Contains($id)) {
-                        $sessions[$id] = @{ id = Get-ShortHash $id; times = [Collections.Generic.SortedSet[long]]::new(); skills = [Collections.Generic.SortedSet[string]]::new(); surface = 'cloud' }
+                        $sessions[$id] = @{ id = Get-ShortHash $id; times = [Collections.Generic.SortedSet[long]]::new(); skills = [Collections.Generic.SortedSet[string]]::new(); repos = [Collections.Generic.SortedSet[string]]::new(); surface = 'cloud' }
                     }
                     $s = $sessions[$id]
                     $null = $s.times.Add([long]($t - ($t % $script:BucketSeconds)))
                     if ((Get-Key $e 'kind') -eq 'skill' -and (Get-Key $e 'name')) { $null = $s.skills.Add([string](Get-Key $e 'name')) }
+                    # The repository a hook or guidance event ran in: its name alone, without the owner.
+                    foreach ($repo in @(Get-Key $e 'repo')) {
+                        $name = ([string]$repo -split '/')[-1]
+                        if ($name -match '^[A-Za-z0-9._-]{1,100}$') { $null = $s.repos.Add($name) }
+                    }
                     $surface = [string](Get-Key $e 'surface')
                     if ($surface -like 'remote*') { $s.surface = $surface }
                 }
@@ -1442,7 +1447,7 @@ function ConvertTo-TimelineDocument {
         context_windows = $ContextWindows
         gaps = @($gaps)
         cloud = @($Cloud.sessions | Where-Object { @($_.times | Where-Object { $_ -ge $from -and $_ -lt $until }).Count } |
-                ForEach-Object { , @($_.surface, @($_.times | Where-Object { $_ -ge $from -and $_ -lt $until }), @($_.skills | Select-Object -First 5), $_.id) })
+                ForEach-Object { , @($_.surface, @($_.times | Where-Object { $_ -ge $from -and $_ -lt $until }), @($_.skills | Select-Object -First 5), $_.id, @($_.repos | Select-Object -First 8)) })
         routines = @($Cloud.routines | Where-Object { $_.end -ge $from -and $_.start -lt $until -and -not ($_.id -and $sessionIndex.Contains($_.id)) } | ForEach-Object { , @($_.start, $_.end, ($routineNames.triggers[[string](Get-Key $_ 'trigger')] ?? $(if ($RoutineAliases -and $RoutineAliases.ContainsKey([string]$_.name)) { $RoutineAliases[[string]$_.name] } else { $_.name })), $_.model, $_.usd) })
     }
     if ($DuetCredit) { $doc['duet_credit'] = $DuetCredit }
@@ -1570,7 +1575,7 @@ function Split-TimelineDocument($Doc) {
     foreach ($c in $Doc.cloud) {
         foreach ($group in @($c[1] | Group-Object { & $dayOf $_ })) {
             $times = @($group.Group)
-            (& $part $times[0]).cloud.Add(@($c[0], $times, @($c[2]), $(if ($c.Count -gt 3) { $c[3] })))
+            (& $part $times[0]).cloud.Add(@($c[0], $times, @($c[2]), $(if ($c.Count -gt 3) { $c[3] }), @(if ($c.Count -gt 4) { $c[4] })))
         }
     }
     foreach ($x in $Doc.routines) { (& $part $x[0]).routines.Add($x) }
