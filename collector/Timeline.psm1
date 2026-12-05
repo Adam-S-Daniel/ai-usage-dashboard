@@ -730,7 +730,7 @@ function Update-GuidanceVersions {
         if ($LASTEXITCODE -ne 0) { throw "git failed ($LASTEXITCODE)" }
         $files = 'agents-md/base.md', '.claude/hooks/fleet-guidance.md'
         $main = @{}
-        $commit = $null; $when = $null
+        $when = $null
         # Oldest first, so the first commit to hold a text names it.
         foreach ($line in @(git -C $clone log --first-parent --diff-merges=first-parent --reverse --raw --no-abbrev --format='C %ct' HEAD -- @files)) {
             if ($line -match '^C (\d+)$') { $when = [long]$Matches[1] }
