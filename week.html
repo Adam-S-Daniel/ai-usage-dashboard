@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-xIiRqVxja+gKKOyi/8/OHQeMIu3wNcAD0qQo6RhPsF4=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-5SIJDj82xoOcvj2z6A3q5DpP4kr3ZWY9UGqzb9cR5gw=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -275,7 +275,7 @@ const KINDS = { "Project thread": "thread", "Project coordinator": "coordinator"
 // What the week can be sliced by. "surface" counts subagents on their own; "parent" counts them with their session.
 const DIMS = [["surface", "Surface"], ["parent", "Parent surface"], ["project", "Project"], ["repo", "Repo"], ["skill", "Skill"], ["client", "Driven from"], ["trigger", "Started by"], ["app", "App"], ["where", "Ran on"], ["sched", "Scheduled"], ["routine", "Routine"], ["model", "Model"], ["effort", "Effort"], ["conf", "Confidence"], ["band", "Prompt size"], ["cost", "Cost per call"]];
 // Use the meter shows that no log explains is grouped the same way however the rest is sliced.
-const GUESS = "~cloud", NONE = "~none";
+const GUESS = "~cloud", SEVERAL = "~several", NONE = "~none";
 
 // A session that is none of the surfaces above is named by the entrypoint label its log carries, as written there
 // (`sdk-cli`, say), and one whose log has no label says so: neither is folded into a group of this page's making.
@@ -360,12 +360,13 @@ function standsAs(e) {
   return repo === "No repo" ? null : "Repo · " + repo;
 }
 // The project all the cloud traces near five inferred minutes point at, or null when there is none, two of them differ,
-// or any one points nowhere. The traces counted are those that made the use "the cloud's" (see infer()). A trace points
+// or any one points nowhere. The traces counted are those that made the use "the cloud's" (see infer()), so a trace from
+// before its session's log was seen to hold everything (c[5]) neither places nor vetoes. A trace points
 // where its session's log or filing says, else where each of its repositories is filed.
 function guessedProject(t, doc, file, sessions) {
   const found = new Set();
-  for (const [, times, , key, repos] of doc.cloud) {
-    if (!times.some((at) => floorTo(at - CLOUD_NEAR, BUCKET) <= t && t <= at + CLOUD_NEAR)) continue;
+  for (const [, times, , key, repos, matched] of doc.cloud) {
+    if (!times.some((at) => (matched == null || at > matched) && floorTo(at - CLOUD_NEAR, BUCKET) <= t && t <= at + CLOUD_NEAR)) continue;
     const s = key ? sessions.get(key) : null;
     const known = s && (isDuets(s) ? "Claude Duet" : s.project || file(s)?.name);
     if (known) found.add(known);
@@ -381,9 +382,9 @@ function placeProjects(doc, all) {
   const file = projectFiler(doc.sessions), sessions = new Map(doc.sessions.filter((s) => s.key).map((s) => [s.key, s]));
   for (const e of all) {
     if (e.inferred) {
-      const to = e.surface === "guess" ? guessedProject(e.t, doc, file, sessions) : null;
+      const to = e.surface === "guess" || e.surface === "several" ? guessedProject(e.t, doc, file, sessions) : null;
       // A lane of its own for each project, so one lane never mixes two.
-      if (to) { e.timed = to; e.lane = "inferred/cloud/" + to; }
+      if (to) { e.timed = to; e.lane = e.lane + "/" + to; }
       continue;
     }
     const filed = file(e.session, e.routine?.name);
@@ -479,7 +480,7 @@ const ORDERS = {
 // The group an entry falls in under one dimension.
 function keyOf(e, dim) {
   if (dim === "project" && e.timed) return e.timed;
-  if (e.inferred) return e.surface === "guess" ? GUESS : NONE;
+  if (e.inferred) return e.surface === "guess" ? GUESS : e.surface === "several" ? SEVERAL : NONE;
   const s = e.session;
   switch (dim) {
     case "surface": return e.surface;
@@ -537,10 +538,11 @@ function makeGroups(dim, all) {
     named = keys.map((k) => [k, k, /^No[t ]/.test(k) ? "var(--other)" : nth(byUse.indexOf(k))]);
   }
   return named.map(([key, label, color]) => ({ key, label, color })).concat(
-    { key: GUESS, label: "Cloud, inferred", color: "var(--c5)", hatch: true }, { key: NONE, label: "Not logged", color: "var(--other)", hatch: true });
+    { key: SEVERAL, label: "Cloud, one of several sessions", color: "var(--c6)", hatch: true }, { key: GUESS, label: "Cloud, inferred", color: "var(--c5)", hatch: true },
+    { key: NONE, label: "Chats or other apps, inferred", color: "var(--other)", hatch: true });
 }
 // Some of one dimension's keys, put in the order of its groups.
-const sortKeys = (dim, keys, all = state.all) => inOrder(keys, { known: groups(dim, all).filter((g) => !g.hatch).map((g) => g.key), last: [GUESS, NONE] });
+const sortKeys = (dim, keys, all = state.all) => inOrder(keys, { known: groups(dim, all).filter((g) => !g.hatch).map((g) => g.key), last: [SEVERAL, GUESS, NONE] });
 
 // A queued estimate that the meter has not shown within this long is dropped (the meter moves in whole points).
 const CREDIT_SECONDS = 3 * HOUR;
@@ -594,7 +596,7 @@ function validate(doc) {
   need(duet == null || (obj(duet) && ["start", "reset", "until", "hide_after", "weekly_usd"].every((k) => num(duet[k]))), "duet_credit");
   // Window sizes the collector was told about (config.json timeline.contextWindows): model name to tokens.
   need(doc.context_windows == null || (obj(doc.context_windows) && Object.keys(doc.context_windows).length <= 20 && Object.entries(doc.context_windows).every(([k, v]) => k.length <= 80 && num(v) && v >= 1000)), "context_windows");
-  list(doc.cloud, "cloud", MAX_LIST, (c) => Array.isArray(c) && ostr(c[3]) && str(c[0]) && Array.isArray(c[1]) && c[1].length <= 6000 && c[1].every(num) && Array.isArray(c[2]) && c[2].length <= 8 && c[2].every(str) && (c[4] == null || (Array.isArray(c[4]) && c[4].length <= 8 && c[4].every(str))));
+  list(doc.cloud, "cloud", MAX_LIST, (c) => Array.isArray(c) && ostr(c[3]) && onum(c[5]) && str(c[0]) && Array.isArray(c[1]) && c[1].length <= 6000 && c[1].every(num) && Array.isArray(c[2]) && c[2].length <= 8 && c[2].every(str) && (c[4] == null || (Array.isArray(c[4]) && c[4].length <= 8 && c[4].every(str))));
   list(doc.routines, "routines", MAX_LIST, (c) => Array.isArray(c) && num(c[0]) && num(c[1]) && ostr(c[2]) && ostr(c[3]) && onum(c[4]));
   return doc;
 }
@@ -691,7 +693,12 @@ function cloudNear(doc, from, to) {
 // nothing known. Covered plus unexplained always equals the meter's own rise.
 function infer(doc, list) {
   const extra = [], covered = [], resets = [], queue = [], seen = new Set();
-  for (const [, times] of doc.cloud) for (const t of times) for (let a = floorTo(t - CLOUD_NEAR, BUCKET); a <= t + CLOUD_NEAR; a += BUCKET) seen.add(a);
+  // A trace from before the time up to which the service's count for its session matched the session's log (c[5]) is
+  // left out: every token that session used by then is logged, so it cannot be where unexplained rise came from.
+  for (const [, times, , , , matched] of doc.cloud) for (const t of times) {
+    if (matched != null && t <= matched) continue;
+    for (let a = floorTo(t - CLOUD_NEAR, BUCKET); a <= t + CLOUD_NEAR; a += BUCKET) seen.add(a);
+  }
   const spare = [];   // every queued estimate, to pay from later what is left of it
   let next = 0, prev = null, era = 0;
   for (const [t, used, , reset] of doc.meter) {
@@ -746,20 +753,27 @@ function infer(doc, list) {
 // Tracing what is still unexplained back to a session. For a cloud session the service keeps its own count of tokens,
 // and the collector publishes where that count is more than the session's log shows (doc.gaps): which session, the
 // span the difference arose in, and the most it can come to at the weights. The rule: five minutes of unexplained rise
-// are put down to a session only when it is the one session with such a difference within CLOUD_NEAR of them, and
-// only up to what is left of that difference. With two or more candidate sessions, or none, the rise stays inferred:
-// it is never shared out. The amount is the meter's own, so the week's total does not change, and nothing logged is
-// rescaled.
+// are put down to a session only when it is the one session with something left of such a difference within
+// CLOUD_NEAR of them, and only up to what is left. With two or more such sessions the rise is put down to all of them
+// together ("several", still inferred), up to what is left of their differences together, and never shared out among
+// them: which one used it is not known. What is left of their differences is spent in the order the differences arose,
+// only so that the same tokens are never counted twice. With none, the rise stays as it was. The amount is the
+// meter's own, so the week's total does not change, and nothing logged is rescaled.
 function trace(doc, kept) {
   const gaps = (doc.gaps || []).filter((g) => !doc.duet_credit || g[8] == null).map(([from, to, at, points]) => ({ from, to, at, left: points }));
   const still = [], traced = [];
   for (const e of kept) {
-    const near = gaps.filter((g) => g.from - CLOUD_NEAR < e.t + BUCKET && g.to + CLOUD_NEAR >= e.t);
+    // A difference spent in full on one session's own rise can no longer be where a rise came from. One that went to
+    // several sessions together still can: it is not known which of them that rise came out of.
+    const near = gaps.filter((g) => (g.left > 1e-9 || g.shared) && g.from - CLOUD_NEAR < e.t + BUCKET && g.to + CLOUD_NEAR >= e.t);
     // Several differences of one session are one candidate, used in the order they arose.
     const one = near.length > 0 && near.every((g) => g.at === near[0].at);
     let take = 0;
-    if (one) for (const g of near) { const part = Math.min(e.points - take, g.left); if (part > 0) { g.left -= part; take += part; } }
-    if (take > 1e-9) {
+    for (const g of near) { const part = Math.min(e.points - take, g.left); if (part > 0) { g.left -= part; take += part; } }
+    if (take > 1e-9 && !one) {
+      for (const g of near) g.shared = true;
+      still.push({ ...e, surface: "several", lane: "inferred/several", points: take, sessions: new Set(near.map((g) => g.at)).size });
+    } else if (take > 1e-9) {
       const s = doc.sessions[near[0].at], parent = surfaceOf(s);
       // The session is known; the model, the effort and the calls are not, so those read as not recorded.
       traced.push({ t: e.t, surface: parent, parent, session: s, agent: null, lane: `${near[0].at}/-1`, model: "", effort: "", calls: 0, input: 0, write: 0, read: 0, output: 0,
@@ -963,7 +977,7 @@ function sayOrder() { $("#said").textContent = "Order: " + state.order.map(dimNa
 
 const title = (e) => {
   if (e.routine) return e.routine.name;
-  if (e.inferred) return e.surface === "guess" ? "Cloud sessions (inferred)" : "No record (inferred)";
+  if (e.inferred) return e.surface === "guess" ? "Cloud sessions (inferred)" : e.surface === "several" ? `One of ${e.sessions} cloud sessions (inferred)` : "Chats or other apps (inferred)";
   if (e.agent) return e.agent.desc || e.agent.type || "subagent " + e.agent.id;
   return sessionName(e.session);
 };
@@ -987,7 +1001,7 @@ function sessionName(s) {
 
 const groupOf = (key) => state.groups.find((g) => g.key === key) || { key, label: key, color: "var(--other)" };
 const sw = (g) => `<span class="sw${g.hatch ? " hatch" : ""}" style="background-color:${g.color}"></span>`;
-const patternId = (g) => "h-" + (g.key === GUESS ? "cloud" : "none");
+const patternId = (g) => "h-" + (g.key === GUESS ? "cloud" : g.key === SEVERAL ? "several" : "none");
 const fill = (g) => (g.hatch ? `url(#${patternId(g)})` : g.color);
 const defs = () => `<defs>${state.groups.filter((g) => g.hatch).map((g) => `<pattern id="${patternId(g)}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="${g.color}"/><rect width="1.6" height="5" fill="var(--sheet)"/></pattern>`).join("")}</defs>`;
 // Filters stay when the slice changes, so one slice can be read within a group of another.
@@ -1114,7 +1128,7 @@ function riseWhat(parts) {
   for (const part of parts) {
     const e = part.src || part;
     total += part.points;
-    if (e.inferred) { if (e.surface === "guess") cloud += part.points; else none += part.points; continue; }
+    if (e.inferred) { if (e.surface === "guess" || e.surface === "several") cloud += part.points; else none += part.points; continue; }
     const key = e.session || e.routine.name;
     let w = by.get(key);
     if (!w) by.set(key, (w = { e, points: 0 }));
@@ -1386,7 +1400,7 @@ function outline(list, order, isOpen) {
     const known = groups(dim, state.all);
     for (const k of sortKeys(dim, kept.keys())) {
       const g = named_(known, k), here = path.concat([[dim, k]]), shade = level === 1 ? g.color : color;
-      const kids = level < order.length && k !== GUESS && k !== NONE, open = kids && isOpen(here);
+      const kids = level < order.length && k !== GUESS && k !== SEVERAL && k !== NONE, open = kids && isOpen(here);
       out.push({ level, path: here, key: k, label: g.label, color: shade, hatch: level === 1 && !!g.hatch, value: kept.get(k), kids, open });
       if (open) under(part.filter((e) => keyOf(e, dim) === k), here, shade);
     }
@@ -1632,7 +1646,9 @@ function card(r) {
   if (logged && (r.client || r.trigger)) meta.push([appOf(r), r.client ? (r.trigger && r.trigger !== "human" ? "last prompt from " : "driven from ") + named(CLIENTS, r.client) : "", r.session.remote ? "Remote Control" : "", r.trigger ? "started by " + named(TRIGGERS, r.trigger).toLowerCase() : ""].filter(Boolean).join(" · "));
   if (s && s.from_task && !r.agent) meta.push(`task: “${s.title}”`);
   if (r.routine) meta.push(`${fTime(r.routine.start)} to ${fTime(r.routine.end)}${r.routine.usd == null ? "" : ` · $${r.routine.usd.toFixed(2)}`}`);
-  if (r.inferred) meta.push(r.surface === "guess" ? "meter rose while a cloud session was active" : "meter rose with no record: maybe Duet, claude.ai or another device");
+  if (r.inferred) meta.push(r.surface === "guess" ? "meter rose while a cloud session not known to be fully logged was active"
+    : r.surface === "several" ? `${r.sessions} cloud sessions nearby each used more than their logs show; which one, is not known`
+    : "meter rose with no record: maybe claude.ai or desktop chats, another device, or error in the weights");
   const tools = Object.entries(r.tools).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([n, c]) => `${esc(n)}×${c}`).join(", ");
   // A subagent's pull requests are its session's, already shown on the session's own card.
   const links = s && !r.agent ? s.prs.map((p) => { const m = PR.exec(p); return m ? `<a href="https://github.com/${m[1]}/pull/${m[2]}" rel="noopener noreferrer" target="_blank">${esc(p.split("/")[1])}</a>` : ""; }).filter(Boolean) : [];
@@ -1710,10 +1726,10 @@ function draw() {
     weekCharts(m) + totals(meterParts(m), "w", "week, % of meter") + crossTab(m) + topList(m) + zoom(m) +
     `<details${state.about ? " open" : ""}><summary data-about="1">About these numbers</summary>
       <p class="sub">The red line is the account meter. Tokens, models, effort and titles come from session logs. Percent of week is estimated with weights measured on one account (${esc(doc.weights || "?")}), then scaled to fit the meter: ×${m.scale.toFixed(2)} this week, applied to every logged figure.</p>
-      <p class="sub">Project: where a session’s log names none, it is filed by what else is known about it (Duet’s work, its routine, or its repository) when that is clear; what is left stands under its routine’s or repository’s name. Use inferred to be the cloud’s is placed by timing when every cloud trace around it points at one project, and stays “Cloud, inferred” otherwise. Use with no trace stays “Not logged”. A card says how its project was found.</p>
+      <p class="sub">Project: where a session’s log names none, it is filed by what else is known about it (Duet’s work, its routine, or its repository) when that is clear; what is left stands under its routine’s or repository’s name. Use inferred to be the cloud’s (“Cloud, inferred” or “Cloud, one of several sessions”) is placed by timing when every cloud trace around it points at one project, and stays in its inferred group otherwise. Use with no trace stays “Chats or other apps, inferred”. A card says how its project was found.</p>
       <p class="sub">Confidence is about the percent of week, not the token counts. <span class="conf high">high</span> under 25% of the estimate rests on assumed weights · <span class="conf medium">medium</span> 25% to under 75%, or priced from a routine’s cost · <span class="conf low">low</span> 75% or more, no weight, or inferred from the meter</p>
       <p class="sub">Cost per call is the estimate before that scaling, in dollars at $${doc.usd_per_point.toFixed(2)} for 1% of the week, averaged over the calls one piece of work made on one model, at one effort and prompt size, in five minutes.</p>
-      <p class="sub">“Inferred” is meter rise that no log within six hours can cover. “Traced” is such a rise put down to one cloud session: the service counted more tokens for that session than its log shows, and it was the only session with such a difference within fifteen minutes; its model and effort are not known. With two or more candidates, or none, the rise stays inferred. A session that is none of the named surfaces is shown by the entrypoint label its log carries, such as sdk-cli, or as “No entrypoint label”. Dashed line: even pace. Dotted line: Fable. “Driven from” is the client a person’s prompt came from; turns nothing human started read “No person”. “Skill” is the one the log puts on a call, counted for the five minutes of that session, agent, model, effort and prompt size it falls in, not the whole session; two or more together are a group of their own. “Routine” is the named schedule that started a session: a cloud run’s name is the one its session is titled with, a scheduled task on this machine names itself, and scheduled work with no name on record reads “Unnamed routine”. Codex and claude.ai chats leave no log, so they are not shown.</p></details>` + sheet(m);
+      <p class="sub">“Inferred” is meter rise that no log within six hours can cover. “Traced” is such a rise put down to one cloud session: the service counted more tokens for that session than its log shows, and it was the only session with such a difference within fifteen minutes; its model and effort are not known. With two or more candidates the rise goes to all of them together as “Cloud, one of several sessions”, never split among them. “Cloud, inferred” is the rest that a cloud session was active within fifteen minutes of, not counting sessions whose log was known to hold everything the service counted for them by then. “Chats or other apps, inferred” is the rest: claude.ai and desktop chats, another device, or error in the weights. A session that is none of the named surfaces is shown by the entrypoint label its log carries, such as sdk-cli, or as “No entrypoint label”. Dashed line: even pace. Dotted line: Fable. “Driven from” is the client a person’s prompt came from; turns nothing human started read “No person”. “Skill” is the one the log puts on a call, counted for the five minutes of that session, agent, model, effort and prompt size it falls in, not the whole session; two or more together are a group of their own. “Routine” is the named schedule that started a session: a cloud run’s name is the one its session is titled with, a scheduled task on this machine names itself, and scheduled work with no name on record reads “Unnamed routine”. Codex and claude.ai chats leave no log, so they are not shown.</p></details>` + sheet(m);
 }
 
 // ---------- the model ----------
@@ -2335,8 +2351,8 @@ function join(index, parts) {
     // A cloud session split across days is one session again.
     for (const c of part.cloud) {
       const had = c[3] ? traces.get(c[3]) : null;
-      if (had) { had[1].push(...c[1]); for (const k of c[2]) if (!had[2].includes(k) && had[2].length < 8) had[2].push(k); for (const r of c[4] || []) if (!had[4].includes(r) && had[4].length < 8) had[4].push(r); }
-      else { const copy = [c[0], c[1].slice(), c[2].slice(), c[3], (c[4] || []).slice()]; if (c[3]) traces.set(c[3], copy); out.cloud.push(copy); }
+      if (had) { had[1].push(...c[1]); for (const k of c[2]) if (!had[2].includes(k) && had[2].length < 8) had[2].push(k); for (const r of c[4] || []) if (!had[4].includes(r) && had[4].length < 8) had[4].push(r); if (c[5] != null && !(had[5] >= c[5])) had[5] = c[5]; }
+      else { const copy = [c[0], c[1].slice(), c[2].slice(), c[3], (c[4] || []).slice(), c[5] ?? null]; if (c[3]) traces.set(c[3], copy); out.cloud.push(copy); }
     }
   }
   out.meter.sort((x, y) => x[0] - y[0]);

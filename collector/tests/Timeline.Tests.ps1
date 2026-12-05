@@ -1,6 +1,8 @@
 BeforeAll {
     Import-Module "$PSScriptRoot/../Timeline.psm1" -Force
     $script:Now = [datetimeoffset]'2026-10-04T12:00:00Z'
+    # The module's own short hash, which it does not export.
+    function Get-TestHash([string]$Text) { & (Get-Module Timeline) { param($t) Get-ShortHash $t } $Text }
 
     function New-Dir {
         $d = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
@@ -351,6 +353,22 @@ Describe 'Get-CloudActivity' {
         $c.routines.Count | Should -Be 1
         $c.routines[0].usd | Should -Be 1.5
     }
+    It 'knows a session by one id whichever form an event names it by' {
+        $dir = New-Dir
+        Write-Lines (Join-Path $dir 'events/2026-10/cloud-guidance.jsonl') '{"ts":"2026-10-03T10:00:00Z","session":"session_01abc","surface":"remote_projects"}', '{"ts":"2026-10-03T10:30:00Z","session":"cse_01abc","surface":"remote_projects"}'
+        $c = Get-CloudActivity -Clone $dir -Since ([datetimeoffset]'2026-09-30T00:00:00Z')
+        $c.sessions.Count | Should -Be 1
+        $c.sessions[0].id | Should -Be (Get-TestHash 'cse_01abc')
+        $c.sessions[0].times.Count | Should -Be 2
+    }
+    It 'knows a cloud session by the hash its own events name it by' {
+        $dir = New-Dir
+        $hex = (Get-TestHash 'log-id').ToLowerInvariant()
+        Write-Lines (Join-Path $dir "events/2026-10/cloud-skills/$hex.jsonl") ('{"ts":"2026-10-03T10:00:00Z","session":"' + $hex + '","surface":"cloud"}')
+        $c = Get-CloudActivity -Clone $dir -Since ([datetimeoffset]'2026-09-30T00:00:00Z') -Aliases @{ $hex = 'cse_01abc' }
+        $c.sessions.Count | Should -Be 1
+        $c.sessions[0].id | Should -Be (Get-TestHash 'cse_01abc')
+    }
     It 'names the repositories a cloud trace ran in, without their owner, and carries them into the daily files' {
         $dir = New-Dir
         Write-Lines (Join-Path $dir 'events/2026-10/cloud-guidance.jsonl') '{"ts":"2026-10-03T10:00:00Z","session":"s1","surface":"cloud","repo":"example/sample-repo"}', '{"ts":"2026-10-03T10:05:00Z","session":"s1","repo":"bad name"}'
@@ -465,6 +483,28 @@ Describe 'Update-TimelineCloud' {
         # Nothing new: the list is read, no log is asked for again.
         $before = $asked.Count
         $null = Update-TimelineCloud -State $st -Fetch (New-CloudFetch $asked) -Now $script:Now -Days 7
+        @($asked | Select-Object -Skip $before | Where-Object { $_ -like '*teleport*' }).Count | Should -Be 0
+    }
+    It 'learns from a cloud session''s log the name its events give it, and asks an older session''s first page once' {
+        $asked = [Collections.Generic.List[string]]::new()
+        $fetch = {
+            param($Path)
+            $asked.Add($Path)
+            if ($Path -like 'v1/code/sessions[?]*') { return @{ status = 200; body = @{ data = @(@{ id = 'cse_new'; last_event_at = '2026-10-04T11:00:00Z' }, @{ id = 'cse_old'; last_event_at = '2026-10-04T11:00:00Z' }) } } }
+            if ($Path -like '*subagents=true*') { return @{ status = 200; body = @{ data = @() } } }
+            $sid = if ($Path -like '*cse_new/*') { 'log-new' } else { 'log-old' }
+            @{ status = 200; body = @{ data = @(@{ created_at = '2026-10-04T10:30:00Z'; payload = @{ type = 'system'; sessionId = $sid } }) } }
+        }.GetNewClosure()
+        $st = New-TimelineState
+        # Read before names were kept: up to date, so its log is not read again in full.
+        $st['cloud'] = @{ cse_old = @{ id = '1'; first = $false; cursor = $null; sub_cursor = $null; at = (ConvertTo-Epoch '2026-10-04T11:00:00Z'); facts = 3 } }
+        $null = Update-TimelineCloud -State $st -Fetch $fetch -Now $script:Now -Days 7
+        $map = Get-CloudAliases $st
+        $map[(Get-TestHash 'log-new').ToLowerInvariant()] | Should -Be 'cse_new'
+        $map[(Get-TestHash 'log-old').ToLowerInvariant()] | Should -Be 'cse_old'
+        @($asked | Where-Object { $_ -like '*cse_old/*limit=20*' }).Count | Should -Be 1
+        $before = $asked.Count
+        $null = Update-TimelineCloud -State $st -Fetch $fetch -Now $script:Now -Days 7
         @($asked | Select-Object -Skip $before | Where-Object { $_ -like '*teleport*' }).Count | Should -Be 0
     }
     It 'shows a session labeled as Claude Duet as its own surface' {
@@ -1039,6 +1079,46 @@ Describe 'Use the service counted beyond a log' {
         # A document made before gaps were collected still splits.
         $doc.Remove('gaps')
         (@((Split-TimelineDocument $doc).Keys) -join ',') | Should -Be 'timeline-2026-10-04.json'
+    }
+    It 'remembers when a session''s log last held all the service counted, and publishes it on that session''s traces' {
+        $st = New-TimelineState
+        Add-Logged $st 'cse_g1' 100, 200, 3000, 40
+        Update-Gaps $st (New-Listed)
+        $st.checked['cse_g1'] | Should -Be $script:End
+        # A difference after that is kept from then on, and leaves the time where it was; the log catching up moves it on.
+        $later = New-Listed -At '2026-10-04T11:30:00Z' -Usage @(100, 200, 3500, 40)
+        Update-Gaps $st $later
+        $st.checked['cse_g1'] | Should -Be $script:End
+        Add-Logged $st 'cse_g1' 100, 200, 3500, 40
+        Update-Gaps $st $later
+        $st.checked['cse_g1'] | Should -Be ($script:End + 1800)
+        # It survives the state file.
+        $path = Join-Path (New-Dir) 'state.json'
+        Save-TimelineState $st $path
+        $st = Read-TimelineState $path
+        [long]$st.checked['cse_g1'] | Should -Be ($script:End + 1800)
+        # A session whose log is short of the count, or whose numbers cannot be trusted, has none.
+        $short = New-TimelineState
+        Add-Logged $short 'cse_g1' 60, 200, 1000, 40
+        Update-Gaps $short (New-Listed)
+        $short.checked.Contains('cse_g1') | Should -Be $false
+        $here = New-TimelineState
+        Add-Logged $here 'cse_g1' 100, 200, 3000, 40
+        Update-Gaps $here (New-Listed) -Here 'cse_g1'
+        $here.checked.Contains('cse_g1') | Should -Be $false
+        # On the traces: the whole document has the time; each day has it only up to its own last trace, so a day that is
+        # over stops changing.
+        $times = [Collections.Generic.SortedSet[long]]::new()
+        foreach ($t in ($script:Start - 86400), $script:Start, ($script:End + 3600)) { $null = $times.Add($t) }
+        $cloud = @{ sessions = @(@{ id = Get-TestHash 'cse_g1'; times = $times; skills = [Collections.Generic.SortedSet[string]]::new(); surface = 'remote_projects' },
+                @{ id = Get-TestHash 'cse_other'; times = $times; skills = [Collections.Generic.SortedSet[string]]::new(); surface = 'remote_projects' }); routines = @() }
+        $doc = ConvertTo-TimelineDocument -State $st -Weights (Get-TimelineWeights) -Cloud $cloud -Roots @() -Complete $true -Now $script:Now
+        $mine = $doc.cloud | Where-Object { $_[3] -eq (Get-TestHash 'cse_g1') }
+        $mine[5] | Should -Be ($script:End + 1800)
+        ($doc.cloud | Where-Object { $_[3] -eq (Get-TestHash 'cse_other') })[5] | Should -Be $null
+        $parts = Split-TimelineDocument $doc
+        ($parts['timeline-2026-10-03.json'].cloud | Where-Object { $_[3] -eq (Get-TestHash 'cse_g1') })[5] | Should -Be ($script:Start - 86400)
+        ($parts['timeline-2026-10-04.json'].cloud | Where-Object { $_[3] -eq (Get-TestHash 'cse_g1') })[5] | Should -Be ($script:End + 1800)
     }
     It 'keeps a session only a segment names when old rows leave, and drops it with its segments by age' {
         $st = New-TimelineState
