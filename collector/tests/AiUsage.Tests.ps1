@@ -357,6 +357,7 @@ Describe 'Get-ErrorText' {
             'Could not create a key in the TPM (is the TPM present and enabled?): boom' = 'claude: signing key unavailable'
             'Bearer token is invalid' = 'claude: request failed'
             'something unexpected' = 'claude: request failed'
+            'Claude usage rate-limited until 2026-12-05T16:24:00Z' = 'claude: rate-limited (HTTP 429); next try after 2026-12-05T16:24:00Z'
         }
         foreach ($m in $cases.Keys) { Get-ErrorText ([Exception]::new($m)) 'claude' | Should -Be $cases[$m] }
     }
@@ -862,6 +863,48 @@ Describe 'Claude Duet credit source' {
         (Get-DuetSource $script:DuetDir $script:DuetOn ([datetimeoffset]'2026-12-07T17:00:00Z')) | Should -Be $null
         (Get-DuetSource $script:DuetDir ('{"timeline":{}}' | ConvertFrom-Json) ([datetimeoffset]'2026-12-02T00:05:00Z')) | Should -Be $null
         (Get-DuetSource $script:DuetDir $script:DuetOn ([datetimeoffset]'2027-01-01T05:00:00Z')) | Should -Be $null
+        # An older file has no calibration.
+        $s.ratio | Should -Be $null
+        $s.calibrated_usd | Should -Be $null
+    }
+    It 'passes on the calibration by Duet''s own figure and when the week runs out at its pace' {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N')); $null = New-Item -ItemType Directory -Path $dir
+        '{"as_of":"2026-12-02T00:00:00Z","week_end":"2026-12-07T17:00:00Z","hide_after":"2027-01-01T05:00:00Z","spent_usd":200,"weekly_usd":500,"complete":true,"ratio":1.25,"ratio_at":"2026-12-01T11:30:00Z","calibrated_usd":250,"official_usd":250,"official_at":"2026-12-01T11:30:00Z","projected_usd":1750,"runs_out_at":"2026-12-02T17:00:00Z"}' |
+            Set-Content (Join-Path $dir 'duet-credit.json')
+        $s = Get-DuetSource $dir $script:DuetOn ([datetimeoffset]'2026-12-02T00:05:00Z')
+        $s.ratio | Should -Be 1.25
+        $s.calibrated_usd | Should -Be 250
+        $s.official_usd | Should -Be 250
+        $s.official_at | Should -Be '2026-12-01T11:30:00Z'
+        $s.projected_usd | Should -Be 1750
+        $s.runs_out_at | Should -Be '2026-12-02T17:00:00Z'
+    }
+}
+
+Describe 'Claude usage rate limit' {
+    It 'waits out a 429 until the time it gave, without calling again' {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N')); $null = New-Item -ItemType Directory -Path $dir
+        $hold = Join-Path $dir 'claude-retry-after.txt'
+        $now = [datetimeoffset]'2026-12-05T16:06:00Z'
+        (Get-ClaudeRetryAfter $hold $now) | Should -Be $null
+        '2026-12-05T16:24:00Z' | Set-Content $hold
+        (Get-ClaudeRetryAfter $hold $now) | Should -Be ([datetimeoffset]'2026-12-05T16:24:00Z')
+        (Get-ClaudeRetryAfter $hold ([datetimeoffset]'2026-12-05T16:24:00Z')) | Should -Be $null
+        'not a time' | Set-Content $hold
+        (Get-ClaudeRetryAfter $hold $now) | Should -Be $null
+        '2026-12-05T16:24:00Z' | Set-Content $hold
+        $err = try { & (Get-Module AiUsage) { param($n, $d) Get-ClaudeSource $n $d } $now $dir; $null } catch { $_.Exception.Message }
+        $err | Should -Be 'Claude usage rate-limited until 2026-12-05T16:24:00Z'
+    }
+    It 'takes the wait from Retry-After, ten minutes without one, between a minute and an hour' {
+        $r = [Net.Http.HttpResponseMessage]::new(429)
+        & (Get-Module AiUsage) { param($x) Get-RetryAfterSeconds $x } $r | Should -Be 600
+        $r.Headers.RetryAfter = [Net.Http.Headers.RetryConditionHeaderValue]::new([timespan]::FromSeconds(1108))
+        & (Get-Module AiUsage) { param($x) Get-RetryAfterSeconds $x } $r | Should -Be 1108
+        $r.Headers.RetryAfter = [Net.Http.Headers.RetryConditionHeaderValue]::new([timespan]::FromSeconds(9000))
+        & (Get-Module AiUsage) { param($x) Get-RetryAfterSeconds $x } $r | Should -Be 3600
+        $r.Headers.RetryAfter = [Net.Http.Headers.RetryConditionHeaderValue]::new([timespan]::FromSeconds(5))
+        & (Get-Module AiUsage) { param($x) Get-RetryAfterSeconds $x } $r | Should -Be 60
     }
 }
 
