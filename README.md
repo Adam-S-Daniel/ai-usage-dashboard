@@ -40,7 +40,7 @@ The collector never uses a refresh token or writes a login file. If a login expi
 
 ## Configuration
 
-`~/.config/ai-usage/config.json` accepts an optional `days`: how many days of Claude platform history to fetch. The default is 30 and the maximum is 300 (larger values are capped). The collector reads at most 10 pages of 31 daily buckets (310), and the page rejects data older than 398 days, so 300 is the most that both can carry. A missing, zero, negative or non-numeric value means 30.
+`~/.config/ai-usage/config.json` accepts an optional `days`: how many days of Claude platform history to fetch. The default is 30 and the maximum is 300 (larger values are capped). The collector reads at most 10 pages of 31 daily buckets (310), so 300 is the most it can carry. A missing, zero, negative or non-numeric value means 30. This is only how far back each run asks: every day the API ever gave is kept in `platform-history.json` and published (see History).
 
 `claudeRenew` is optional: `true` keeps the Claude login in WSL current without anyone opening Claude Code, whose access token lasts about 8 hours. When every Claude login the collector can read has expired, WSL is already running and it holds a login, the collector runs one `claude -p` request there (Haiku, no tools, no MCP servers, no saved session) and Claude Code renews its own login. It spends a little of the plan's allowance, about once per token lifetime while the machine is otherwise idle. A try that does not renew is repeated at most once an hour (`claude-renew.txt` in the config folder holds the last try), and a failed one is noted in `error.log`. It cannot help when WSL is stopped or the login was revoked; run `claude` and log in then.
 
@@ -82,7 +82,22 @@ Each numbered rise on the climb says what the meter's rise was made of: the sess
 
 The routine and inferred-cloud rows exist only as far as the `meterHistory` clone is a usage-events clone. Codex use is not on this page.
 
-The data is more files in the same gist, one per UTC day (`timeline-2026-01-31.json`) and a small index (`timeline.json`): gzip, then the same AES-256-GCM key as `usage.json`; never published without a key. It holds session titles, the client and trigger labels the log puts on each prompt (never its text), Claude project names and ids (taken from the line of a session's prompt context that names its project, or a wake's project id), whether a schedule started the run (from the first prompt's marker), repository folder and branch names, pull request numbers, tool and skill names, and each subagent's short description (120 characters at most, written by the Claude that started it). No prompt or reply text, with one exception: a project thread that never named itself is titled with the first telling line (90 characters at most) of the task it was given. The gist keeps every revision, so only days that changed are sent, at most every `publishEveryMinutes`: usually today's file and the index. `Install.ps1 -Rotate` drops the history.
+The data is more files in the same gist, one per UTC day (`timeline-2026-01-31.json`) and a small index (`timeline.json`): gzip, then the same AES-256-GCM key as `usage.json`; never published without a key. It holds session titles, the client and trigger labels the log puts on each prompt (never its text), Claude project names and ids (taken from the line of a session's prompt context that names its project, or a wake's project id), whether a schedule started the run (from the first prompt's marker), repository folder and branch names, pull request numbers, tool and skill names, and each subagent's short description (120 characters at most, written by the Claude that started it). No prompt or reply text, with one exception: a project thread that never named itself is titled with the first telling line (90 characters at most) of the task it was given. The gist keeps every revision, so only days that changed are sent, at most every `publishEveryMinutes`: usually today's file and the index. `Install.ps1 -Rotate` replaces both gists, dropping the old revisions; the sealed weeks are sent again from the local archive.
+
+## History
+
+**Nothing is deleted.** The page stays fast because it loads only recent days until someone looks further back.
+
+| Where | What it holds |
+|---|---|
+| `timeline-state.json` | the working state: the last 42 days |
+| `archive/block-<monday>.json` (config folder) | each week, sealed once when it leaves the daily files: one document, as the page draws it |
+| `archive/raw-<monday>.json` | the raw rows, meter readings and session records, written before they leave the working state |
+| first gist | the daily files from the Monday on or before `days` ago, and the index |
+| second gist (`archiveGistId` in `config.json`, made by `Install.ps1`) | the sealed weeks, encrypted with the same key. The week page asks for a week's file by name when you go back to it, and never lists this gist |
+| `platform-history.json` | every day of Claude platform usage and cost; the main page shows the last 31 days until "Show all history" |
+
+A daily file is removed from the first gist only after the second one holds its week. With no `archiveGistId` nothing is removed there. Back up the `archive` folder: it is the full local copy. Claude Code removes its own old transcripts after `cleanupPeriodDays` (30 by default); what the collector has already read stays here either way.
 
 ### Claude Duet's weekly credit (temporary)
 
@@ -96,7 +111,7 @@ Claude Duet has a promotional credit, $500 a week until January 8, 2027 at 11:59
 | `hideAfter` | `2027-01-01T00:00:00-05:00` | from here the main page's card and the running week's block are gone. Past weeks of the credit period still show it |
 | `weeklyUsd` | `500` | the weekly amount |
 
-Times need an offset. Leave the key in `config.json` after the credit ends: removing it puts the weeks still on record back to counting Duet against the plan. The page holds only the last `days` days (21 by default, 28 at most), so older weeks leave it as they always have.
+Times need an offset. Leave the key in `config.json` after the credit ends: removing it puts the weeks still on record back to counting Duet against the plan. Older weeks keep their credit marks (see History).
 
 ## Tests and CI
 

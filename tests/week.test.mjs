@@ -153,7 +153,7 @@ test("unexplained use is called cloud only within 15 minutes of a trace, not acr
 
 test("a trace of a session whose log was known to hold all the service counted for it by then is not called cloud", async () => {
   const p = await boot({ file: seal(doc()) });
-  const at = (matched) => split(p, doc({ rows: [], meter: [[T - 3 * H, 10, 1, RESET], [T - H, 15, 1, RESET]], cloud: [["remote_projects", [T - 2 * H], [], "k1", matched]] }));
+  const at = (matched) => split(p, doc({ rows: [], meter: [[T - 3 * H, 10, 1, RESET], [T - H, 15, 1, RESET]], cloud: [["remote_projects", [T - 2 * H], [], "k1", null, matched]] }));
   const kinds = (s) => [...new Set(s.extra.map((e) => e.surface))].sort();
   // Matched up to the trace or after it: the session used nothing the log lacks, so the rise near it has no known source.
   assert.deepEqual(kinds(at(T - 2 * H)), ["unlogged"]);
@@ -163,7 +163,7 @@ test("a trace of a session whose log was known to hold all the service counted f
   assert.deepEqual(kinds(at(null)), ["guess", "unlogged"]);
   assert.equal(total(at(T).extra).toFixed(9), "5.000000000");
   // Anything but a number there is refused.
-  const bad = doc({ cloud: [["remote_projects", [T - 2 * H], [], "k1", "soon"]] });
+  const bad = doc({ cloud: [["remote_projects", [T - 2 * H], [], "k1", null, "soon"]] });
   assert.match((await boot({ file: seal(bad) })).app(), /timeline\.json is malformed: cloud\[0\]/);
 });
 
@@ -815,11 +815,11 @@ test("daily files are joined, with a session kept as one across days", async () 
 });
 
 test("a cloud session split across daily files is counted once, and the backfill says what is left", async () => {
-  const one = doc({ cloud: [["remote_projects", [T - 2 * H + 300], [], "c1", T - 2 * H + 300]] }), two = doc({ meter: [], rows: [], cloud: [["remote_projects", [T - H], [], "c1", T - H]] });
+  const one = doc({ cloud: [["remote_projects", [T - 2 * H + 300], [], "c1", null, T - 2 * H + 300]] }), two = doc({ meter: [], rows: [], cloud: [["remote_projects", [T - H], [], "c1", null, T - H]] });
   const p = await boot({ file: seal(doc({ complete: false }), KEY, [one, two]) });
   assert.equal(p.run("state.doc.cloud.length"), 1);
   // The time up to which its log was known to hold everything is the later of the days' own.
-  assert.equal(p.run("state.doc.cloud[0][4]"), T - H);
+  assert.equal(p.run("state.doc.cloud[0][5]"), T - H);
   assert.match(p.app(), /^<p class="warn behind" role="status">▲ Still processing: some session logs are not read yet\. Numbers such as “Cloud, inferred” may shift until they are\.<\/p>/);
 });
 
@@ -1995,4 +1995,41 @@ test("Duet credit: the index carries the credit through to the drawn page", asyn
   assert.match(p.app(), /Claude Duet credit/);
   assert.match(p.app(), /≈<b>\$12\.50<\/b> of \$500\.00/);
   assert.match(p.app(), /Sample Duet work/);
+});
+
+// A sealed week two weeks back, listed by the index and served from the second gist.
+const OLD = T - 14 * 86400, OLD_NAME = "block-2026-09-14-0123456789abcdef.json", ARCHIVE_GIST = "b".repeat(32);
+function sealedGist(old, over = {}) {
+  const files = seal(doc());
+  files["timeline.json"] = sealOne({ schema: 1, index: true, generated_at: doc().generated_at, from: T - 5 * 86400, complete: true, roots: [{ name: "windows", ok: true }], days: ["timeline-2026-10-01.json"],
+    archive: { owner: "example", gist: ARCHIVE_GIST, blocks: [{ from: Date.parse("2026-09-14T00:00:00Z") / 1000, name: OLD_NAME, resets: [] }], ...over } }, KEY);
+  files[OLD_NAME] = sealOne(old, KEY);
+  return files;
+}
+const oldWeek = () => doc({ meter: [], rows: [row(OLD, 3)] });
+
+test("a sealed week is fetched only when someone goes back to it, once, from the second gist", async () => {
+  const p = await boot({ file: sealedGist(oldWeek()) });
+  assert.equal(p.fetched.length, 1);
+  assert.ok(p.run("state.weeks.length") >= 3, "weeks reach back to the first sealed one");
+  const at = p.run("state.weeks.findIndex((w) => input >= w.start && input < w.end)", OLD);
+  await p.run("goTo(input)", at);
+  assert.equal(p.fetched.at(-1), `https://gist.githubusercontent.com/example/${ARCHIVE_GIST}/raw/${OLD_NAME}`);
+  assert.equal(p.run("state.week"), at);
+  assert.equal(p.run("state.model.used"), null);
+  assert.equal(p.run("state.model.scale"), 1);
+  assert.equal(p.run("state.model.climb.reduce((a, e) => a + e.points, 0)"), 3);
+  assert.match(p.app(), /No meter readings from this week/);
+  const count = p.fetched.length;
+  await p.run("goTo(state.weeks.length - 1)");
+  await p.run("goTo(input)", at);
+  assert.equal(p.fetched.length, count);
+});
+
+test("an archive that names anything but its own sealed files is refused", async () => {
+  for (const over of [{ owner: "../x" }, { gist: "not-a-gist" }, { blocks: [{ from: 0, name: "../usage.json", resets: [] }] }]) {
+    const p = await boot({ file: sealedGist(oldWeek(), over) });
+    assert.match(p.app(), /timeline\.json is malformed: archive/);
+    assert.equal(p.fetched.length, 1);
+  }
 });

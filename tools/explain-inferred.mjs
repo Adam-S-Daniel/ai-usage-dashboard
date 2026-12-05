@@ -66,7 +66,7 @@ const out = {
 // The same windows the page uses: a gap span within NEAR of the bucket, a cloud trace within NEAR.
 const gaps = (doc.gaps || []).filter((g) => !doc.duet_credit || g[8] == null);
 const nearGaps = (t) => new Set(gaps.filter((g) => g[0] - NEAR < t + BUCKET && g[1] + NEAR >= t).map((g) => g[2]));
-const traces = doc.cloud.map(([surface, times, , id, matched]) => ({ surface, times: new Set(times), id, matched }));
+const traces = doc.cloud.map(([surface, times, , id, , matched]) => ({ surface, times: new Set(times), id, matched }));
 const nearTraces = (t) => traces.filter((c) => { for (let a = t - NEAR; a <= t + NEAR; a += BUCKET) if (c.times.has(a)) return true; return false; });
 const keys = new Set(doc.sessions.map((s) => s.key).filter(Boolean));
 const classes = {};

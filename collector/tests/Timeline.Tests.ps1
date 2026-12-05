@@ -197,7 +197,7 @@ Describe 'Prompt-size bands' {
         $st = New-TimelineState
         $st.rows['100|s||m|e'] = @{ n = 1; k = @(1, 0, 0, 0, 1); tools = @{}; skills = @() }
         $st.rows['100|s||m|e|3'] = @{ n = 1; k = @(1, 0, 0, 0, 1); tools = @{}; skills = @() }
-        Remove-OldTimelineData $st $script:Now
+        Remove-OldTimelineData $st $script:Now -ArchiveDir (New-Dir)
         $st.rows.Count | Should -Be 0
     }
 }
@@ -293,7 +293,7 @@ Describe 'Rebuilding rows with prompt sizes' {
         $st.rows[$key] = @{ n = 1; k = @(1, 0, 0, 0, 1); tools = @{}; skills = @() }
         $st.rows["$($script:Now.ToUnixTimeSeconds() - 99 * 86400)|session-bbbb||claude-opus-5-5|high"] = @{ n = 1; k = @(1, 0, 0, 0, 1); tools = @{}; skills = @() }
         Start-ContextRebuild $st
-        Remove-OldTimelineData $st $script:Now
+        Remove-OldTimelineData $st $script:Now -ArchiveDir (New-Dir)
         $st.rows_prev.Count | Should -Be 1
         $st.sessions.Contains('session-aaaa') | Should -Be $true
     }
@@ -801,7 +801,7 @@ Describe 'Invoke-AiUsageTimeline' {
         Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $now.AddMinutes(20) -Roots $roots -Publish $publish
         $sent.Count | Should -Be 1
     }
-    It 'sends only the days that changed, deletes the ones that left, and resends all to a new gist' {
+    It 'sends only the days that changed, keeps a day it cannot archive, and resends all to a new gist' {
         $dir = New-Dir; $projects = Join-Path $dir 'projects'; $file = Join-Path $projects 'p/session-aaaa.jsonl'
         Write-Lines $file (New-Call -Time '2026-10-02T10:00:00Z' -Request 'a'), (New-Call -Time '2026-10-04T10:00:00Z' -Request 'b')
         $config = [pscustomobject]@{ timeline = [pscustomobject]@{ days = 7 }; key = 'A' * 43; gistId = 'abc' }
@@ -814,14 +814,13 @@ Describe 'Invoke-AiUsageTimeline' {
         Write-Lines $file (New-Call -Time '2026-10-04T11:00:00Z' -Request 'c')
         & $run $script:Now.AddHours(1)
         (@($sent[1].Keys) -join ',') | Should -Be 'timeline-2026-10-04.json,timeline.json'
-        # Eight days after the first call it is outside the window: its file is deleted.
-        & $run $script:Now.AddDays(6)
-        $sent[2].Contains('timeline-2026-10-02.json') | Should -Be $true
-        $sent[2]['timeline-2026-10-02.json'] | Should -Be $null
-        $sent[2].Contains('timeline-2026-10-04.json') | Should -Be $false
         $config.gistId = 'def'
-        & $run $script:Now.AddDays(6).AddHours(1)
-        $sent[3].Contains('timeline-2026-10-04.json') | Should -Be $true
+        & $run $script:Now.AddHours(2)
+        $sent[2].Contains('timeline-2026-10-04.json') | Should -Be $true
+        # Both days have left the window, and with no archive gist their files are not removed.
+        & $run $script:Now.AddDays(8)
+        (@($sent[3].Keys) -join ',') | Should -Be 'timeline.json'
+        (Read-TimelineState (Join-Path $dir 'timeline-state.json')).parts.Contains('timeline-2026-10-04.json') | Should -Be $true
     }
     It 'can be called the way the collector calls it, collecting its warnings' {
         $dir = New-Dir
@@ -976,8 +975,8 @@ Describe 'Use the service counted beyond a log' {
         # No totals on the list.
         Update-Gaps $st (New-Listed -Usage $null)
         $st.gaps.Count | Should -Be 0
-        # Started before the rows on record do (rows are kept 35 days).
-        Update-Gaps $st (New-Listed -Start '2026-08-30T09:00:00Z' -At '2026-08-30T10:00:00Z')
+        # Started before the rows in the working state do (they are held 42 days).
+        Update-Gaps $st (New-Listed -Start '2026-08-20T09:00:00Z' -At '2026-08-20T10:00:00Z')
         $st.gaps.Count | Should -Be 0
         # One of its requests was first counted from another log.
         $st.cloud['cse_g1'] = @{ id = '7'; at = 0; shared = $true }
@@ -1073,21 +1072,21 @@ Describe 'Use the service counted beyond a log' {
                 @{ id = Get-ShortHash 'cse_other'; times = $times; skills = [Collections.Generic.SortedSet[string]]::new(); surface = 'remote_projects' }); routines = @() }
         $doc = ConvertTo-TimelineDocument -State $st -Weights (Get-TimelineWeights) -Cloud $cloud -Roots @() -Complete $true -Now $script:Now
         $mine = $doc.cloud | Where-Object { $_[3] -eq (Get-ShortHash 'cse_g1') }
-        $mine[4] | Should -Be ($script:End + 1800)
-        ($doc.cloud | Where-Object { $_[3] -eq (Get-ShortHash 'cse_other') })[4] | Should -Be $null
+        $mine[5] | Should -Be ($script:End + 1800)
+        ($doc.cloud | Where-Object { $_[3] -eq (Get-ShortHash 'cse_other') })[5] | Should -Be $null
         $parts = Split-TimelineDocument $doc
-        ($parts['timeline-2026-10-03.json'].cloud | Where-Object { $_[3] -eq (Get-ShortHash 'cse_g1') })[4] | Should -Be ($script:Start - 86400)
-        ($parts['timeline-2026-10-04.json'].cloud | Where-Object { $_[3] -eq (Get-ShortHash 'cse_g1') })[4] | Should -Be ($script:End + 1800)
+        ($parts['timeline-2026-10-03.json'].cloud | Where-Object { $_[3] -eq (Get-ShortHash 'cse_g1') })[5] | Should -Be ($script:Start - 86400)
+        ($parts['timeline-2026-10-04.json'].cloud | Where-Object { $_[3] -eq (Get-ShortHash 'cse_g1') })[5] | Should -Be ($script:End + 1800)
     }
     It 'keeps a session only a segment names when old rows leave, and drops it with its segments by age' {
         $st = New-TimelineState
         $st.rows["$((ConvertTo-Epoch '2026-08-01T10:00:00Z'))|old||claude-opus-5-5|high|0"] = @{ n = 1; k = @(1, 1, 1, 1, 1); tools = @{}; skills = @() }
         $st.sessions['old'] = @{ title = 'Old'; prs = @() }
         Update-Gaps $st (New-Listed)
-        Remove-OldTimelineData $st $script:Now
+        Remove-OldTimelineData $st $script:Now -ArchiveDir (New-Dir)
         $st.sessions.Contains('old') | Should -Be $false
         $st.sessions.Contains('cse_g1') | Should -Be $true
-        Remove-OldTimelineData $st $script:Now.AddDays(40)
+        Remove-OldTimelineData $st $script:Now.AddDays(50) -ArchiveDir (New-Dir)
         $st.gaps.Count | Should -Be 0
     }
     It 'updates the differences on a run that ends early too' {
@@ -1248,9 +1247,9 @@ Describe 'Claude Duet credit' {
         $off.Contains('duet_credit') | Should -Be $false
     }
     It 'counts what has left the window toward its week, so a mark does not move as days drop off' {
-        $st = New-DuetState '2026-11-30T18:00:00Z', '2026-12-02T10:00:00Z' -Output 25000000
-        Get-Marks (Get-DuetDoc $st $script:Credit '2026-12-03T00:00:00Z') | Should -Be '500,-'
-        $late = ConvertTo-TimelineDocument -State $st -Weights (Get-TimelineWeights) -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now ([datetimeoffset]'2026-12-22T00:00:00Z') -Days 21 -DuetCredit $script:Credit
+        $st = New-DuetState '2026-12-04T18:00:00Z', '2026-12-07T10:00:00Z' -Output 25000000
+        Get-Marks (Get-DuetDoc $st $script:Credit '2026-12-08T00:00:00Z') | Should -Be '500,-'
+        $late = ConvertTo-TimelineDocument -State $st -Weights (Get-TimelineWeights) -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now ([datetimeoffset]'2026-12-28T00:00:00Z') -Days 21 -DuetCredit $script:Credit
         $late.rows.Count | Should -Be 1
         Get-Marks $late | Should -Be '-'
     }
@@ -1279,5 +1278,91 @@ Describe 'Claude Duet credit' {
         $sum.week_start | Should -Be '2026-11-30T17:00:00Z'
         $sum.week_end | Should -Be '2026-12-07T17:00:00Z'
         (Get-DuetCreditSummary $doc ([datetimeoffset]'2027-01-09T08:00:00Z')) | Should -Be $null
+    }
+}
+
+Describe 'History is never deleted' {
+    BeforeAll {
+        function Add-Row($State, [string]$Time, [string]$Session = 's', [int]$Calls = 1) {
+            $State.rows["$(ConvertTo-Epoch $Time)|$Session||claude-opus-5-5|high|0"] = @{ n = $Calls; k = @(1, 0, 0, 0, 1); tools = @{}; skills = @() }
+            if (-not $State.sessions.Contains($Session)) { $State.sessions[$Session] = @{ title = 'Old work'; title_rank = 4; entrypoint = 'cli'; thread = $false; repo = 'sample-repo'; branch = $null; root = 'windows'; remote = $false; prs = @(); project = $null; scheduled = $false } }
+        }
+        function Read-Json($Path) { Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json -AsHashtable -Depth 20 }
+    }
+    It 'starts every week on a Monday' {
+        Get-WeekStart (ConvertTo-Epoch '2026-10-04T23:59:59Z') | Should -Be (ConvertTo-Epoch '2026-09-28T00:00:00Z')
+        Get-WeekStart (ConvertTo-Epoch '2026-09-28T00:00:00Z') | Should -Be (ConvertTo-Epoch '2026-09-28T00:00:00Z')
+        Get-PublishFrom $script:Now 21 | Should -Be (ConvertTo-Epoch '2026-09-07T00:00:00Z')
+    }
+    It 'writes a row to the raw record before it leaves the state, and never overwrites what is there' {
+        $dir = New-Dir; $st = New-TimelineState
+        Add-Row $st '2026-08-05T10:00:00Z' 's' 7
+        Remove-OldTimelineData $st $script:Now -ArchiveDir $dir
+        $st.rows.Count | Should -Be 0
+        Add-Row $st '2026-08-05T10:00:00Z' 's' 1
+        Add-Row $st '2026-08-06T10:00:00Z' 's' 2
+        Remove-OldTimelineData $st $script:Now -ArchiveDir $dir
+        $raw = Read-Json (Join-Path $dir 'raw-2026-08-03.json')
+        (@($raw.rows.Keys | Sort-Object | ForEach-Object { $raw.rows[$_].n }) -join ',') | Should -Be '7,2'
+        $raw.sessions['s'].title | Should -Be 'Old work'
+    }
+    It 'removes nothing when the raw record cannot be read' {
+        $dir = New-Dir; $st = New-TimelineState
+        Add-Row $st '2026-08-05T10:00:00Z'
+        Set-Content (Join-Path $dir 'raw-2026-08-03.json') 'not json'
+        $failed = try { Remove-OldTimelineData $st $script:Now -ArchiveDir $dir; $false } catch { $true }
+        $failed | Should -Be $true
+        $st.rows.Count | Should -Be 1
+    }
+    It 'seals each week that has left the daily files once, with only its own rows' {
+        $dir = New-Dir; $st = New-TimelineState
+        Add-Row $st '2026-08-26T10:00:00Z' 'old'
+        Add-Row $st '2026-09-01T10:00:00Z' 'next'
+        Add-Row $st '2026-10-01T10:00:00Z' 'recent'
+        $st.meter["$(ConvertTo-Epoch '2026-08-26T11:00:00Z')"] = @(5.0, $null, (ConvertTo-Epoch '2026-08-31T17:00:00Z'))
+        Save-TimelineBlocks -State $st -ArchiveDir $dir -Weights (Get-TimelineWeights) -Clone '' -Now $script:Now
+        (@(Get-ChildItem $dir | Sort-Object Name | ForEach-Object Name) -join ',') | Should -Be 'block-2026-08-24.json,block-2026-08-31.json'
+        $block = Read-Json (Join-Path $dir 'block-2026-08-24.json')
+        $block.rows.Count | Should -Be 1
+        $block.sessions[0].title | Should -Be 'Old work'
+        $block.meter.Count | Should -Be 1
+        Add-Row $st '2026-08-27T10:00:00Z' 'old'
+        Save-TimelineBlocks -State $st -ArchiveDir $dir -Weights (Get-TimelineWeights) -Clone '' -Now $script:Now
+        (Read-Json (Join-Path $dir 'block-2026-08-24.json')).rows.Count | Should -Be 1
+    }
+    It 'removes a daily file only once the index lists the sealed week that holds it' {
+        $dir = New-Dir; $archive = Join-Path $dir 'archive'; $st = New-TimelineState
+        Add-Row $st '2026-09-01T10:00:00Z' 'old'
+        $weights = Get-TimelineWeights
+        $key = 'A' * 43
+        $sent = [Collections.Generic.List[object]]::new()
+        $publish = { param($Id, $Files) $sent.Add(@{ id = $Id; files = $Files }) }.GetNewClosure()
+        $send = {
+            param($at, $target)
+            $doc = ConvertTo-TimelineDocument -State $st -Weights $weights -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now $at
+            $null = Send-Timeline -State $st -Doc $doc -Key $key -GistId 'abc' -Publish $publish -ArchiveDir $archive -Archive $target
+        }
+        # While the week is still recent it is a daily file.
+        & $send ([datetimeoffset]'2026-09-10T12:00:00Z') @{ gist = 'def'; owner = 'example' }
+        $sent[-1].files.Contains('timeline-2026-09-01.json') | Should -Be $true
+        # Out of the daily files, but with nowhere to put the week: the file stays.
+        Save-TimelineBlocks -State $st -ArchiveDir $archive -Weights $weights -Clone '' -Now $script:Now
+        & $send $script:Now $null
+        $sent[-1].files.Contains('timeline-2026-09-01.json') | Should -Be $false
+        $st.parts.Contains('timeline-2026-09-01.json') | Should -Be $true
+        # With the archive gist: the week goes there first, then the daily file leaves the first gist.
+        $before = $sent.Count
+        & $send $script:Now.AddHours(2) @{ gist = 'def'; owner = 'example' }
+        ($sent.Count - $before) | Should -Be 2
+        $sent[$before].id | Should -Be 'def'
+        @($sent[$before].files.Keys)[0] -match '^block-2026-08-31-[0-9a-f]{16}\.json$' | Should -Be $true
+        $sent[-1].id | Should -Be 'abc'
+        $sent[-1].files['timeline-2026-09-01.json'] | Should -Be $null
+        $sent[-1].files.Contains('timeline-2026-09-01.json') | Should -Be $true
+        # Nothing new: neither gist is written again.
+        $st['last_publish'] = '2026-10-04T14:00:00Z'
+        $before = $sent.Count
+        & $send $script:Now.AddHours(2) @{ gist = 'def'; owner = 'example' }
+        $sent.Count | Should -Be $before
     }
 }
