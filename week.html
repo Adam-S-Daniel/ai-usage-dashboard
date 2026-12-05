@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-tamf16uIMCwxuZkHcwkWP7SrjMW5uDL+QNm2GZMuuLU=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-bIQNKNv+db6KnG6cjDBkgBjHf0qOF2j8DLQouESd2e8=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -280,7 +280,7 @@ const KINDS = { "Project thread": "thread", "Project coordinator": "coordinator"
 // What the week can be sliced by. "surface" counts subagents on their own; "parent" counts them with their session.
 // "session" is one piece of work: a session with its subagents (a Duet task, a project thread, a terminal session), or a
 // routine known only from the fire ledger, by its name.
-const DIMS = [["surface", "Surface"], ["parent", "Parent surface"], ["project", "Project"], ["session", "Session"], ["repo", "Repo"], ["skill", "Skill"], ["client", "Driven from"], ["trigger", "Started by"], ["app", "App"], ["where", "Ran on"], ["sched", "Scheduled"], ["routine", "Routine"], ["model", "Model"], ["effort", "Effort"], ["conf", "Confidence"], ["band", "Prompt size"], ["cost", "Cost per call"]];
+const DIMS = [["surface", "Surface"], ["parent", "Parent surface"], ["project", "Project"], ["session", "Session"], ["repo", "Repo"], ["skill", "Skill"], ["client", "Driven from"], ["trigger", "Started by"], ["app", "App"], ["where", "Ran on"], ["sched", "Scheduled"], ["routine", "Routine"], ["model", "Model"], ["effort", "Effort"], ["conf", "Confidence"], ["band", "Prompt size"], ["cost", "Cost per call"], ["guide", "Guidance"], ["gver", "Guidance version"], ["gpub", "Guidance published"]];
 // Use the meter shows that no log explains is grouped the same way however the rest is sliced.
 const GUESS = "~cloud", SEVERAL = "~several", NONE = "~none";
 
@@ -413,6 +413,15 @@ const bandName = (ctx) => { const n = Math.floor(ctx / BAND); return `${n * 100}
 const COSTS = [[0.01, "Under 1¢"], [0.05, "1¢ to 5¢"], [0.25, "5¢ to 25¢"], [1, "25¢ to $1"], [5, "$1 to $5"], [Infinity, "$5 or more"]];
 const NO_COST = "Not recorded";
 const costName = (usd) => (usd == null ? NO_COST : COSTS.find(([under]) => usd < under)[1]);
+// Whether the session loaded the fleet guidance, as the collector worked it out from its log (Get-GuidanceFacts), which
+// version, and when main first held that version. A session whose log says nothing, a run known only from the fire
+// ledger and anything sealed before these were collected are "Not recorded".
+const GUIDANCE = { current: "Current", installed: "Installed at start", loaded: "Loaded, no verdict", partial: "Partial", stub: "Repo stub only", missing: "Missing", skipped: "Skipped on purpose" };
+const NO_GUIDE = "Not recorded", NO_VERSION = "No version loaded", NO_PUBLISH = "Not published on main", PUB = "pub:";
+const guideName = (s) => (s?.guide ? named(GUIDANCE, s.guide) : NO_GUIDE);
+const LOADED = new Set(["current", "installed", "loaded"]);
+const guideVersion = (s) => (s?.guide_v ? s.guide_v : s?.guide && !LOADED.has(s.guide) ? NO_VERSION : NO_GUIDE);
+const guidePublished = (s) => (s?.guide_at != null ? PUB + s.guide_at : s?.guide_v ? NO_PUBLISH : guideVersion(s));
 // The routine (a named schedule) that started the work. A run known only from the fire ledger carries its name, and a
 // logged session the one the collector found for it. Scheduled work with no name on record is one group, and work no
 // schedule started is another. A session known only by its entrypoint label (a script's run) is neither: nothing on
@@ -470,7 +479,7 @@ function compareModels(a, b) {
 // own: its groups run by use over everything on record, ahead of the ones that say there is nothing to name.
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"], CONFIDENCE = ["low", "medium", "high"];
 const SCHEDULED = ["On demand", "Scheduled", "Script-run, unknown"];
-const NOTHING = ["No project", "No repo", "No skill", "No person", "Not recorded", UNNAMED, NO_ROUTINE, NO_ENTRY];
+const NOTHING = ["No project", "No repo", "No skill", "No person", NO_PUBLISH, NO_VERSION, "Not recorded", UNNAMED, NO_ROUTINE, NO_ENTRY];
 // Entrypoint labels follow the surfaces in the order of their text, and the missing label comes after them.
 const ORDERS = {
   surface: { known: SURFACES.map(([k]) => k), last: [ENTRY] },
@@ -482,6 +491,7 @@ const ORDERS = {
   where: { known: Object.values(PLACES), last: NOTHING },
   band: { rest: (a, b) => parseInt(a) - parseInt(b), last: [NO_BAND] },
   cost: { known: COSTS.map(([, k]) => k), last: [NO_COST] },
+  guide: { known: Object.values(GUIDANCE), last: [NO_GUIDE] },
 };
 
 // The group an entry falls in under one dimension.
@@ -508,6 +518,9 @@ function keyOf(e, dim) {
     case "effort": return effortName(e.effort);
     case "band": return e.ctx > 0 ? bandName(e.ctx) : NO_BAND;
     case "cost": return costName(e.cost);
+    case "guide": return guideName(s);
+    case "gver": return guideVersion(s);
+    case "gpub": return guidePublished(s);
     default: return e.confidence;
   }
 }
@@ -540,6 +553,13 @@ function makeGroups(dim, all) {
   else if (dim === "band") named = inOrder(total.keys(), order).map((k, i) => [k, k, k === NO_BAND ? "var(--other)" : nth(i)]);
   // A cost band keeps its color whichever others are on record.
   else if (dim === "cost") named = inOrder(total.keys(), order).map((k) => [k, k, k === NO_COST ? "var(--other)" : `var(--c${order.known.indexOf(k)})`]);
+  // Versions and publish times run oldest first; a version with no time on record follows the dated ones.
+  else if (dim === "gver" || dim === "gpub") {
+    const when = new Map();
+    for (const e of all) if (!e.inferred && e.session?.guide_at != null) when.set(keyOf(e, dim), e.session.guide_at);
+    const keys = inOrder(byUse, { rest: (a, b) => (when.get(a) ?? Infinity) - (when.get(b) ?? Infinity) || compareText(a, b), last: NOTHING });
+    named = keys.map((k) => [k, k.startsWith(PUB) ? fPublished(Number(k.slice(PUB.length))) : k, NOTHING.includes(k) ? "var(--other)" : nth(byUse.indexOf(k))]);
+  }
   // A session is named as everywhere else on the page; two that share a name are told apart by their short ids.
   else if (dim === "session") {
     const names = new Map(), uses = new Map();
@@ -578,6 +598,7 @@ const fDay = fmt({ weekday: "short", month: "short", day: "numeric" });
 const fTime = fmt({ hour: "numeric", minute: "2-digit" });
 const fStamp = fmt({ weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const fShort = fmt({ weekday: "short", hour: "numeric" });
+const fPublished = fmt({ month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
 // A span of the clock; over midnight both ends say their day, so a full day never reads "2:00 PM to 2:00 PM".
 const fRange = (a, b) => fDay(a) === fDay(b) ? `${fTime(a)} to ${fTime(b)}` : `${fStamp(a)} to ${fStamp(b)}`;
 const fHour = fmt({ hour: "numeric", hourCycle: "h23" });
@@ -606,7 +627,7 @@ function validate(doc) {
   list(doc.meter, "meter", MAX_LIST, (m) => Array.isArray(m) && num(m[0]) && num(m[1]) && onum(m[2]) && onum(m[3]));
   list(doc.models, "models", 200, str);
   list(doc.efforts, "efforts", 50, str);
-  list(doc.sessions, "sessions", MAX_LIST, (s) => obj(s) && ostr(s.project) && ostr(s.entry) && ostr(s.origin) && (s.scheduled == null || typeof s.scheduled === "boolean") && ostr(s.routine) && ostr(s.key) && str(s.id) && ostr(s.title) && str(s.surface) && ostr(s.repo) && ostr(s.branch) && ostr(s.kind) && ostr(s.root) && Array.isArray(s.prs) && s.prs.length <= 20 && s.prs.every(str));
+  list(doc.sessions, "sessions", MAX_LIST, (s) => obj(s) && ostr(s.project) && ostr(s.entry) && ostr(s.origin) && (s.scheduled == null || typeof s.scheduled === "boolean") && ostr(s.routine) && ostr(s.guide) && ostr(s.guide_v) && onum(s.guide_at) && ostr(s.key) && str(s.id) && ostr(s.title) && str(s.surface) && ostr(s.repo) && ostr(s.branch) && ostr(s.kind) && ostr(s.root) && Array.isArray(s.prs) && s.prs.length <= 20 && s.prs.every(str));
   list(doc.agents, "agents", MAX_LIST, (a) => obj(a) && ostr(a.key) && str(a.id) && ostr(a.type) && ostr(a.desc));
   const idx = (i, n) => Number.isInteger(i) && i >= 0 && i < n;
   list(doc.rows, "rows", MAX_ROWS, (r) => Array.isArray(r) && r.length >= 14 && num(r[0]) && idx(r[1], doc.sessions.length) && (r[2] === -1 || idx(r[2], doc.agents.length)) &&
@@ -1794,7 +1815,7 @@ function draw() {
       <p class="sub">Project: where a session’s log names none, it is filed by what else is known about it (Duet’s work, its routine, or its repository) when that is clear; what is left stands under its routine’s or repository’s name. Use inferred to be the cloud’s (“Cloud, inferred” or “Cloud, one of several sessions”) is placed by timing when every cloud trace around it points at one project, and stays in its inferred group otherwise. Use with no trace stays “Chats or other apps, inferred”. A card says how its project was found.</p>
       <p class="sub">Confidence is about the percent of week, not the token counts. <span class="conf high">high</span> under 25% of the estimate rests on assumed weights · <span class="conf medium">medium</span> 25% to under 75%, or priced from a routine’s cost · <span class="conf low">low</span> 75% or more, no weight, or inferred from the meter</p>
       <p class="sub">Cost per call is the estimate before that scaling, in dollars at $${doc.usd_per_point.toFixed(2)} for 1% of the week, averaged over the calls one piece of work made on one model, at one effort and prompt size, in five minutes.</p>
-      <p class="sub">“Inferred” is meter rise that no log within six hours can cover. “Traced” is such a rise put down to one cloud session: the service counted more tokens for that session than its log shows, and it was the only session with such a difference within fifteen minutes; its model and effort are not known. With two or more candidates the rise goes to all of them together as “Cloud, one of several sessions”, never split among them. “Cloud, inferred” is the rest that a cloud session was active within fifteen minutes of, not counting sessions whose log was known to hold everything the service counted for them by then. “Chats or other apps, inferred” is the rest: claude.ai and desktop chats, another device, or error in the weights. A session that is none of the named surfaces is shown by the entrypoint label its log carries, such as sdk-cli, or as “No entrypoint label”. Dashed line: even pace. Dotted line: Fable. “Driven from” is the client a person’s prompt came from; turns nothing human started read “No person”. “Skill” is the one the log puts on a call, counted for the five minutes of that session, agent, model, effort and prompt size it falls in, not the whole session; two or more together are a group of their own. “Routine” is the named schedule that started a session: a cloud run’s name is the one its session is titled with, a scheduled task on this machine names itself, and scheduled work with no name on record reads “Unnamed routine”. Codex and claude.ai chats leave no log, so they are not shown.</p></details>` + sheet(m);
+      <p class="sub">“Inferred” is meter rise that no log within six hours can cover. “Traced” is such a rise put down to one cloud session: the service counted more tokens for that session than its log shows, and it was the only session with such a difference within fifteen minutes; its model and effort are not known. With two or more candidates the rise goes to all of them together as “Cloud, one of several sessions”, never split among them. “Cloud, inferred” is the rest that a cloud session was active within fifteen minutes of, not counting sessions whose log was known to hold everything the service counted for them by then. “Chats or other apps, inferred” is the rest: claude.ai and desktop chats, another device, or error in the weights. A session that is none of the named surfaces is shown by the entrypoint label its log carries, such as sdk-cli, or as “No entrypoint label”. Dashed line: even pace. Dotted line: Fable. “Driven from” is the client a person’s prompt came from; turns nothing human started read “No person”. “Skill” is the one the log puts on a call, counted for the five minutes of that session, agent, model, effort and prompt size it falls in, not the whole session; two or more together are a group of their own. “Routine” is the named schedule that started a session: a cloud run’s name is the one its session is titled with, a scheduled task on this machine names itself, and scheduled work with no name on record reads “Unnamed routine”. “Guidance” is whether the session loaded the fleet guidance, read from its log: Current (already installed) or Installed at start (the session-start hook wrote it), Loaded with no hook verdict, Partial (a degraded or cut-short load), Repo stub only (the repository’s pointer, not the guidance), Missing, or Skipped on purpose. A subagent counts with its session. “Guidance version” is the id of the text loaded, and “Guidance published” when the guidance repository’s main branch first held it, in US Eastern. Work sealed before these were collected is “Not recorded”. Codex and claude.ai chats leave no log, so they are not shown.</p></details>` + sheet(m);
 }
 
 // ---------- the model ----------
@@ -2558,7 +2579,8 @@ function demo() {
     ["cloud", "Sample: morning digest", "sample-site"], ["cloud", "Sample: dependency watch", "sample-actions"]]
     .map(([surface, title, repo], i) => (surface === "cloud"
       ? { id: "sample" + i, title: "⚡ " + title, surface, kind: "Routine", repo, root: "cloud", prs: [], project: null, scheduled: true, routine: title }
-      : { id: "sample" + i, title, surface, repo, root: i % 2 ? "wsl" : "windows", prs: i ? [] : ["example/sample#1"], project: i < 2 ? ["Sample project A", "Sample project B"][i] : null, scheduled: surface === "entrypoint", entry: ["sdk-cli", "sdk-cli", "claude-desktop", "cli", "sdk-cli"][i] }));
+      : { id: "sample" + i, title, surface, repo, root: i % 2 ? "wsl" : "windows", prs: i ? [] : ["example/sample#1"], project: i < 2 ? ["Sample project A", "Sample project B"][i] : null, scheduled: surface === "entrypoint", entry: ["sdk-cli", "sdk-cli", "claude-desktop", "cli", "sdk-cli"][i] }))
+    .map((s, i) => (i % 5 === 4 ? s : { ...s, guide: ["current", "installed", "current", "stub"][i % 4], ...(i % 4 === 3 ? {} : { guide_v: i % 4 === 1 ? "00000000" : "11111111", guide_at: now - (i % 4 === 1 ? 20 : 12) * 86400 }) }));
   const rows = [], held = sessions.map((_, i) => 60000 + i * 90000);
   for (let t = now - 9 * 86400; t < now; t += BUCKET) {
     const block = Math.floor(t / (3 * HOUR)), s = block % sessions.length, busy = (block * 7) % 5 < 2;

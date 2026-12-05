@@ -231,7 +231,7 @@ Describe 'Rebuilding rows with prompt sizes' {
         $st.rows_prev.Count | Should -Be 1
         $st.files[$path].off | Should -Be 0
         $st.files[$path].first | Should -Be $false
-        $st.files[$path].facts | Should -Be 3
+        $st.files[$path].facts | Should -Be 4
         $st.cloud['cse_x'].cursor | Should -Be $null
         $st.cloud['cse_x'].at | Should -Be 0
         $st.ctx_rebuild | Should -Be 'done'
@@ -404,7 +404,7 @@ Describe 'Project and schedule' {
         $st.files[$file].Remove('facts')
         $null = Update-TimelineTranscripts -State $st -Roots @(@{ name = 'windows'; path = $dir; ok = $true }) -Now $script:Now -Days 7
         $st.sessions['session-aaaa'].project | Should -Be 'Sample project'
-        $st.files[$file].facts | Should -Be 3
+        $st.files[$file].facts | Should -Be 4
         (@($st.rows.Values | ForEach-Object { $_.n }) | Measure-Object -Sum).Sum | Should -Be 1
     }
 }
@@ -1319,7 +1319,7 @@ Describe 'A session that has compacted' {
     It 'reads the history of a session read before histories were, once, without reading its log again' {
         $asked = [Collections.Generic.List[string]]::new()
         $st = New-TimelineState
-        $st['cloud'] = @{ cse_long = @{ id = '1'; first = $true; cursor = 'new'; sub_cursor = $null; at = (ConvertTo-Epoch '2026-10-04T11:00:00Z'); facts = 3; named = $true } }
+        $st['cloud'] = @{ cse_long = @{ id = '1'; first = $true; cursor = 'new'; sub_cursor = $null; at = (ConvertTo-Epoch '2026-10-04T11:00:00Z'); facts = 3; named = $true; guided = $true } }
         $st.seen['req_after'] = @{ k = 'x' }
         $null = Update-TimelineCloud -State $st -Fetch (New-CompactedFetch $asked) -Now $script:Now -Days 7
         (@($st.seen.Keys | Sort-Object) -join ',') | Should -Be 'req_after,req_before,req_sub_before'
@@ -1662,5 +1662,111 @@ Describe 'History is never deleted' {
         $before = $sent.Count
         & $send $script:Now.AddHours(2) @{ gist = 'def'; owner = 'example' }
         $sent.Count | Should -Be $before
+    }
+}
+
+Describe 'Fleet guidance' {
+    BeforeAll {
+        $script:Full = "guidance-marker: fleet-full`n## Working in these repos`nSECRET-GUIDANCE`nfleet-guidance check value: 0000beef`n"
+        function New-Hook($Text, $Time = '2026-10-04T10:00:00Z', $Session = 'session-aaaa') {
+            ConvertTo-Line @{ type = 'attachment'; sessionId = $Session; timestamp = $Time; attachment = @{ type = 'hook_success'; hookEvent = 'SessionStart'; stdout = "$Text`n"; content = $Text } }
+        }
+        function New-Loaded($User, $Project, $Time = '2026-10-04T10:00:05Z', $Session = 'session-aaaa') {
+            $files = @(if ($User) { @{ type = 'User'; content = $User } }; if ($Project) { @{ type = 'Project'; content = $Project } })
+            ConvertTo-Line @{ type = 'attachment'; sessionId = $Session; timestamp = $Time; attachment = @{ type = 'instructions'; files = $files } }
+        }
+        function Get-FactsOf([string[]]$Lines) {
+            $dir = New-Dir; $file = Join-Path $dir 'session-aaaa.jsonl'
+            Write-Lines $file (@($Lines) + (New-Call))
+            $st = New-TimelineState
+            Update-FromTranscript -State $st -Path $file -Root 'windows'
+            ($st | ConvertTo-Json -Depth 10).Contains('SECRET') | Should -Be $false
+            $f = Get-GuidanceFacts $st.sessions['session-aaaa'] @{ 'aaaa1111' = @{ check = '0000beef'; at = 1790000000 } }
+            "$($f.state)|$($f.v)|$($f.at)"
+        }
+    }
+    It 'says whether the guidance was current or installed, which version was loaded and when it was published' {
+        Get-FactsOf (New-Hook 'fleet-guidance: current (vaaaa1111, 100 bytes)'), (New-Loaded $script:Full) | Should -Be 'current|aaaa1111|1790000000'
+        Get-FactsOf (New-Hook 'fleet-guidance: installed (vaaaa1111, 100 bytes) -> ~/.claude/CLAUDE.md'), (New-Loaded $script:Full) | Should -Be 'installed|aaaa1111|1790000000'
+        Get-FactsOf (New-Loaded $script:Full) | Should -Be 'loaded|aaaa1111|1790000000'
+        # The first start counts, not a later resume.
+        Get-FactsOf (New-Hook 'fleet-guidance: installed (vaaaa1111, 100 bytes)'), (New-Hook 'fleet-guidance: current (vaaaa1111, 100 bytes)' '2026-10-04T11:00:00Z') | Should -Be 'installed|aaaa1111|1790000000'
+        # A newer block another checkout delivered is the one in memory.
+        Get-FactsOf (New-Hook 'fleet-guidance: current (vbbbb2222, 100 bytes); kept newer vaaaa1111 at ~/.claude/CLAUDE.md') | Should -Be 'current|aaaa1111|1790000000'
+    }
+    It 'tells partial, stub only, missing and skipped apart, and records nothing where the log says nothing' {
+        Get-FactsOf (New-Hook 'fleet-guidance: DEGRADED — sample'), (New-Loaded $script:Full) | Should -Be 'partial||'
+        Get-FactsOf (New-Loaded "guidance-marker: fleet-full`n## Working in these repos`ncut") | Should -Be 'partial||'
+        Get-FactsOf (New-Loaded $null 'guidance-marker: fleet-stub') | Should -Be 'stub||'
+        Get-FactsOf (New-Hook 'fleet-guidance: current (vaaaa1111, 100 bytes)'), (New-Loaded 'my own notes') | Should -Be 'missing||'
+        Get-FactsOf (New-Hook 'fleet-guidance: skipped (FLEET_GUIDANCE_SKIP set)'), (New-Loaded $null 'guidance-marker: fleet-stub') | Should -Be 'skipped||'
+        Get-FactsOf @() | Should -Be '||'
+    }
+    It 'reads the check a first reply quotes, and takes nothing from a prompt that only mentions the words' {
+        $reply = { param($text) ConvertTo-Line @{ type = 'assistant'; sessionId = 'session-aaaa'; timestamp = '2026-10-04T10:00:30Z'; message = @{ content = @(@{ type = 'text'; text = $text }) } } }
+        Get-FactsOf (& $reply 'fleet-guidance check: 0000beef') | Should -Be 'loaded|aaaa1111|1790000000'
+        Get-FactsOf (& $reply 'fleet-guidance check: none') | Should -Be 'missing||'
+        Get-FactsOf (& $reply 'The line reads fleet-guidance check: 0000beef') | Should -Be '||'
+        $tool = ConvertTo-Line @{ type = 'assistant'; sessionId = 'session-aaaa'; timestamp = '2026-10-04T10:00:30Z'; message = @{ content = @(@{ type = 'tool_use'; name = 'mcp__sample__reply'; input = @{ text = 'fleet-guidance check: none. SECRET' } }) } }
+        Get-FactsOf $tool | Should -Be 'missing||'
+        $said = ConvertTo-Line @{ type = 'user'; sessionId = 'session-aaaa'; timestamp = '2026-10-04T10:00:00Z'; message = @{ content = 'fleet-guidance: current (vaaaa1111, 100 bytes)' } }
+        Get-FactsOf $said | Should -Be '||'
+    }
+    It 'puts the three facts on the session in the document, and reads them once from a file read before' {
+        $dir = New-Dir; $file = Join-Path $dir 'session-aaaa.jsonl'
+        Write-Lines $file (New-Hook 'fleet-guidance: current (vaaaa1111, 100 bytes)'), (New-Loaded $script:Full), (New-Call)
+        $st = New-TimelineState
+        Update-FromTranscript -State $st -Path $file -Root 'windows'
+        $st.sessions['session-aaaa'].Remove('guide')
+        $st.files[$file].facts = 3
+        $null = Update-TimelineTranscripts -State $st -Roots @(@{ name = 'windows'; path = $dir; ok = $true }) -Now $script:Now -Days 7
+        $doc = ConvertTo-TimelineDocument -State $st -Weights (Get-TimelineWeights) -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now $script:Now -Days 7 -GuidanceVersions @{ 'aaaa1111' = @{ check = '0000beef'; at = 1790000000 } }
+        $s = $doc.sessions[0]
+        "$($s.guide)|$($s.guide_v)|$($s.guide_at)" | Should -Be 'current|aaaa1111|1790000000'
+        $st.files[$file].facts | Should -Be 4
+    }
+    It 'asks a cloud session read before for the first page of its log once, and its history where that holds none' {
+        $asked = [Collections.Generic.List[string]]::new()
+        $fetch = {
+            param($Path)
+            $asked.Add($Path)
+            if ($Path -like '*cse_a/teleport*') { return @{ status = 200; body = @{ data = @(@{ created_at = '2026-10-04T10:00:00Z'; payload = @{ type = 'attachment'; attachment = @{ type = 'hook_success'; hookEvent = 'SessionStart'; stdout = 'fleet-guidance: current (vaaaa1111, 100 bytes)' } } }) } } }
+            if ($Path -like '*cse_b/events*') { return @{ status = 200; body = @{ data = @(@{ created_at = '2026-10-04T10:00:00Z'; payload = @{ type = 'env_manager_log'; data = @{ extra = @{ output = "setup`nfleet-guidance: installed (vaaaa1111, 100 bytes) -> x`n" } } } }) } } }
+            @{ status = 200; body = @{ data = @() } }
+        }.GetNewClosure()
+        $st = New-TimelineState
+        $st['cloud'] = @{ cse_a = @{ at = 2 }; cse_b = @{ at = 1 } }
+        $st.sessions['cse_a'] = @{}; $st.sessions['cse_b'] = @{}
+        Update-CloudGuidance -State $st -Fetch $fetch -Watch ([Diagnostics.Stopwatch]::StartNew()) -BudgetSeconds 60 -Batch 1
+        (Get-GuidanceFacts $st.sessions['cse_a'] @{}).state | Should -Be 'current'
+        (Get-GuidanceFacts $st.sessions['cse_b'] @{}).state | Should -Be 'installed'
+        $st.cloud_unguided | Should -Be 0
+        $before = $asked.Count
+        Update-CloudGuidance -State $st -Fetch $fetch -Watch ([Diagnostics.Stopwatch]::StartNew()) -BudgetSeconds 60
+        $asked.Count | Should -Be $before
+        # Out of time: still counted as unread.
+        $st.cloud['cse_a'].guided = $false
+        Update-CloudGuidance -State $st -Fetch $fetch -Watch ([Diagnostics.Stopwatch]::StartNew()) -BudgetSeconds 0
+        $st.cloud_unguided | Should -Be 1
+    }
+    It 'dates each version by when main first held it, for either line ending' {
+        $repo = New-Dir; $dir = New-Dir
+        $git = { git -C $repo -c user.name=sample -c user.email=sample@example.com -c core.autocrlf=false @args 2>&1 | Out-Null }
+        & $git init --quiet --initial-branch=main
+        $null = New-Item -ItemType Directory -Path (Join-Path $repo 'agents-md')
+        $base = Join-Path $repo 'agents-md/base.md'
+        [IO.File]::WriteAllText($base, "one`ntwo`n")
+        & $git add -A
+        $env:GIT_COMMITTER_DATE = '2026-10-01T00:00:00Z'
+        & $git commit --quiet -m first
+        $env:GIT_COMMITTER_DATE = $null
+        $id = { param($text) $h = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($text))).ToLowerInvariant(); @($h.Substring(0, 8), $h.Substring(56)) }
+        $lf = & $id "one`ntwo`n"; $crlf = & $id "one`r`ntwo`r`n"
+        $v = Update-GuidanceVersions -Dir $dir -Repo $repo -Wanted @($lf[0]) -Now $script:Now
+        $v[$lf[0]].check | Should -Be $lf[1]
+        $v[$crlf[0]].check | Should -Be $crlf[1]
+        $v[$lf[0]].at | Should -Be ([datetimeoffset]'2026-10-01T00:00:00Z').ToUnixTimeSeconds()
+        # Asked again with nothing unknown, or within the hour, it reads nothing more.
+        (Update-GuidanceVersions -Dir $dir -Repo 'no-such-repo' -Wanted @($lf[0], 'ffffffff') -Now $script:Now).Contains($lf[0]) | Should -Be $true
     }
 }
