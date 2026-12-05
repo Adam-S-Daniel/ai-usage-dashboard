@@ -2,6 +2,7 @@
 #Requires -Version 7
 # One-time setup on Windows: creates the secret gist + config, registers a
 # scheduled task that runs Collect.ps1 every N minutes, and prints the dashboard URL.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingConvertToSecureStringWithPlainText', '', Justification = 'Moves a plain-text admin key that an earlier version left in config.json into the DPAPI-encrypted file.')]
 param(
     [switch]$SetupWif,                      # keyless Claude platform access: TPM signing key + Workload Identity Federation
     [switch]$Rotate,                        # new secret gist + new key, then delete the old gist (and its history)
@@ -21,14 +22,29 @@ New-Item -ItemType Directory -Force $ConfigDir | Out-Null
 $configPath = Join-Path $ConfigDir 'config.json'
 $config = if (Test-Path $configPath) { Get-Content -Raw $configPath | ConvertFrom-Json -AsHashtable } else { @{} }
 
-$oldGist = $null; $gistExisted = [bool]$config.gistId
+$oldGist = $null; $oldArchive = $null; $gistExisted = [bool]$config.gistId
 if ($Rotate -and $config.gistId) { $oldGist = $config.gistId; $config.Remove('gistId'); $config.Remove('key'); $gistExisted = $false }
+if ($Rotate -and $config.archiveGistId) { $oldArchive = $config.archiveGistId; $config.Remove('archiveGistId') }
 if (-not $config.gistId) {
     $seed = Join-Path ([IO.Path]::GetTempPath()) 'usage.json'
     '{}' | Set-Content $seed
     $url = gh gist create $seed --desc 'AI usage dashboard data'   # secret by default
     if ($LASTEXITCODE -ne 0) { throw 'Could not create the gist. Try: gh auth refresh -s gist' }
     $config.gistId = ($url | Select-Object -Last 1).Trim().Split('/')[-1]
+}
+# A second secret gist for weeks that have left the daily files. The week view asks for its files one by one, so it
+# can grow for years without slowing the page. The collector re-sends every sealed week to a new one.
+if (-not $config.archiveGistId) {
+    $seed = Join-Path ([IO.Path]::GetTempPath()) 'archive.json'
+    '{}' | Set-Content $seed
+    $url = gh gist create $seed --desc 'AI usage dashboard history'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create the history gist. Try: gh auth refresh -s gist' }
+    $config.archiveGistId = ($url | Select-Object -Last 1).Trim().Split('/')[-1]
+    $config.Remove('archiveOwner')
+}
+if (-not $config.archiveOwner) {
+    $config.archiveOwner = gh api "gists/$($config.archiveGistId)" --jq .owner.login
+    if ($LASTEXITCODE -ne 0) { throw 'Could not read the history gist''s owner.' }
 }
 Import-Module (Join-Path $PSScriptRoot 'AiUsage.psm1') -Force
 if (-not $config.key) {
@@ -124,6 +140,11 @@ if ($oldGist) {
     gh gist delete $oldGist --yes
     if ($LASTEXITCODE -ne 0) { throw "Could not delete the old gist $oldGist; delete it by hand." }
     "Deleted the old gist $oldGist and its history."
+    if ($oldArchive) {
+        gh gist delete $oldArchive --yes
+        if ($LASTEXITCODE -ne 0) { throw "Could not delete the old history gist $oldArchive; delete it by hand." }
+        "Deleted the old history gist; sealed weeks are sent to the new one from $(Join-Path $ConfigDir 'archive')."
+    }
 }
 Get-Content -Raw (Join-Path $ConfigDir 'usage.json') | ConvertFrom-Json | ForEach-Object {
     foreach ($s in $_.sources.PSObject.Properties) {
