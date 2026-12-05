@@ -2272,3 +2272,76 @@ test("the kit exporter writes clean stretches of everyday use as segments the me
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ---------- Links to the work ----------
+const LINKED = "session_01AbcdefGhijKlmn", CHAN = "chan_01AbcdefGhijKlmn";
+test("links: a piece of work links only to an address the service itself gives, from an id of the right shape", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const link = (s) => plain(p.run("linkOf(input)", s));
+  const cloud = { id: "x", surface: "cloud", root: "cloud", prs: [] }, duet = { ...cloud, surface: "duet", kind: "Claude Duet" };
+  assert.deepEqual(link({ ...cloud, kind: "Claude Code", link: LINKED }), { href: "https://claude.ai/code/" + LINKED, where: "Claude Code" });
+  // A project thread, a routine's run, and a terminal session bridged by Remote Control open the same way.
+  assert.equal(link({ ...cloud, kind: "Project thread", link: LINKED }).href, "https://claude.ai/code/" + LINKED);
+  assert.equal(link({ ...cloud, kind: "Routine", link: LINKED }).href, "https://claude.ai/code/" + LINKED);
+  assert.equal(link({ id: "y", surface: "cli", root: "wsl", prs: [], link: LINKED }).href, "https://claude.ai/code/" + LINKED);
+  // Duet's work opens at its channel, never at a session address; its main chat at Duet's own page.
+  assert.deepEqual(link({ ...duet, project: "code", channel: CHAN, link: LINKED }), { href: "https://claude.ai/messages/" + CHAN, where: "Duet’s “code” channel" });
+  assert.equal(link({ ...duet, project: "Claude", channel: CHAN }).href, "https://claude.ai/messages");
+  for (const s of [{ ...duet, link: LINKED }, { ...cloud, kind: "Cowork", link: LINKED }, { id: "z", surface: "cowork", root: "cowork", prs: [], link: LINKED },
+    { id: "t", surface: "cli", root: "wsl", prs: [] }, { ...cloud, link: "session_01Abc/../x" }, { ...cloud, link: "javascript:alert(1)" },
+    { ...cloud, link: "cse_01AbcdefGhijKlmn" }, { ...duet, channel: "chan_01Abc?x=1" }, { ...duet, channel: 5 }])
+    assert.equal(link(s), null, JSON.stringify(s));
+  // The document may carry the ids or not, and nothing else in their place.
+  assert.ok(p.run("validate(input)", doc({ sessions: [{ ...doc().sessions[0], link: LINKED, channel: CHAN }] })));
+  assert.throws(() => p.run("validate(input)", doc({ sessions: [{ ...doc().sessions[0], link: 5 }] })), /malformed: sessions\[0\]/);
+});
+
+const linkedDoc = () => {
+  const t = T - 2 * H + 300, evil = '"><img src=x onerror=1>';
+  return doc({
+    sessions: [{ id: "c1", key: "kc1", title: "Cloud work " + evil, surface: "cloud", kind: "Claude Code", root: "cloud", prs: [], link: LINKED },
+      { id: "l1", key: "kl1", title: "Terminal work", surface: "cli", root: "wsl", prs: [] }],
+    rows: [row(t, 3), Object.assign(row(t + 300, 2), { 1: 1 }), row(t + 1200, 1)],
+  });
+};
+const hrefs = (html) => [...html.matchAll(/<a class="(go|open)" href="([^"]*)"/g)].map((m) => m[1] + " " + m[2]);
+
+test("links: Top work, Totals, the filters, the details and the idle list each lead to the session's own page", async () => {
+  const p = await boot({ file: seal(linkedDoc()) });
+  const go = "go https://claude.ai/code/" + LINKED, open = "open https://claude.ai/code/" + LINKED;
+  // Top work: the line opens the zoom as before; the icon at its end opens the session. The terminal session has none.
+  assert.ok(hrefs(p.run("topList(state.model)")).includes(go));
+  assert.equal(hrefs(p.run("topList(state.model)")).length, 1);
+  // Totals, by Session: the line that is the cloud session ends in its link, nested lines too.
+  p.run("setOrder(['session']); render()");
+  assert.match(p.app(), new RegExp(`data-only="session:kc1"[^]*?</button><a class="go" href="https://claude.ai/code/${LINKED}"`));
+  p.run("setOrder(['model', 'session']); state.opened.add(lineId('w', [['model', 'opus-5-5']])); render()");
+  assert.ok(hrefs(p.run("totals(state.model.list, 'w', 'week')")).includes(go));
+  assert.equal(hrefs(p.run("totals(state.model.list, 'w', 'week')")).length, 1, "a line of a model, which is many sessions, has none");
+  // The filters: when what is shown is one session, however it was picked, the bar opens it.
+  p.run("setOrder(['session']); render()");
+  click(p, { only: "session:kc1" });
+  assert.ok(hrefs(p.run("filterBar()")).includes(open));
+  click(p, { only: "session:kl1" });
+  assert.deepEqual(hrefs(p.run("filterBar()")), [], "the terminal session has no address");
+  p.run("state.filters = { model: 'opus-5-5' }");
+  assert.deepEqual(hrefs(p.run("filterBar()")), [], "two sessions are shown");
+  // The details card of a call, and the idle list.
+  assert.ok(hrefs(p.run("card(state.all.find((e) => e.session?.id === 'c1'))")).includes(open));
+  assert.deepEqual(hrefs(p.run("card(state.all.find((e) => e.session?.id === 'l1'))")), []);
+  // A session idle in a stretch, with calls before and after it, is listed with its link.
+  const idle = p.run("maybe(state.model, input + 600, input + 900)", T - 2 * H + 300);
+  assert.match(idle, /idle: calls before and after/);
+  assert.deepEqual(hrefs(idle), [open]);
+  // Names are escaped wherever a link carries them.
+  for (const html of [p.run("topList(state.model)"), p.run("card(state.all.find((e) => e.session?.id === 'c1'))")]) assert.doesNotMatch(html, /<img/);
+});
+
+test("links: the Duet credit list opens each piece of Duet work at its channel", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const week = weekFrom("2026-11-30T17:00:00Z"), d = duetDoc(week, 1);
+  Object.assign(d.sessions[1], { project: "code", channel: CHAN, link: LINKED });
+  const block = duetState(p, d, week, week.start + 2 * 86400).block;
+  assert.deepEqual(hrefs(block), ["go https://claude.ai/messages/" + CHAN]);
+  assert.match(block, /aria-label="Open “Sample Duet work” in Duet’s “code” channel"/);
+});

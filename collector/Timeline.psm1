@@ -1630,6 +1630,7 @@ function ConvertTo-TimelineDocument {
                     project = (Get-ProjectOf $State $s); scheduled = [bool](Get-Key $s 'scheduled'); routine = $routineNames.sessions[$sid]
                     entry = (Format-Entrypoint ([string](Get-Key $s 'entrypoint'))); origin = (Get-Key $s 'origin')
                     repo = $s.repo; branch = (Get-Key $s 'branch'); root = $s.root; remote = [bool]$s.remote; prs = @($s.prs)
+                    link = (Get-SessionLink $sid $s); channel = (Get-ChannelId $s)
                 })
         }
         $sessionIndex[$sid]
@@ -1815,6 +1816,19 @@ function Add-DesktopTitles($State) {
             if ($bridge.Count) { $State.sessions[$sid]['bridge'] = [string]$bridge[-1] }
         }
     }
+}
+
+# Where a piece of work can be opened again, as ids only, published inside the encrypted document alone. A cloud
+# session (the session list's cse_ id) and a local one with a Remote Control bridge share one id space, written here
+# in the session_ form the service's own links use; a transcript's id on this machine is never published. The page
+# decides which of these it links (AGENTS.md, "Links to the work").
+function Get-SessionLink([string]$Id, $Session) {
+    $cloud = if ($Session.root -eq 'cloud') { $Id } else { [string](Get-Key $Session 'bridge') }
+    if ($cloud -match '^(?:cse|session)_(?<id>[A-Za-z0-9_-]{8,80})$') { 'session_' + $Matches.id }
+}
+function Get-ChannelId($Session) {
+    $id = [string](Get-Key $Session 'channel')
+    if ($id -match '^chan_[A-Za-z0-9]{8,80}$') { $id }
 }
 
 # A name that stays the same for one session or subagent in every daily file, without publishing its whole id.

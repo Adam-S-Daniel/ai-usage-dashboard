@@ -425,6 +425,36 @@ Describe 'Cloud project names' {
     }
 }
 
+Describe 'Links to the work' {
+    It 'publishes the cloud id of a cloud or bridged session and its channel id, and never a local transcript id' {
+        $dir = New-Dir
+        $bridged = Join-Path $dir 'local-bridged.jsonl'; $plain = Join-Path $dir 'local-plain.jsonl'; $cloud = Join-Path $dir 'cse_01CloudSessionAbcdefgh.jsonl'
+        $project = ConvertTo-Line @{ type = 'user'; sessionId = 'local-bridged'; message = @{ content = "context`nProject: `"Sample project`" (id: ``chan_01SampleChannelAbcd``)`nSECRET" } }
+        $bridge = ConvertTo-Line @{ type = 'bridge-session'; sessionId = 'local-bridged'; bridgeSessionId = 'session_01BridgedSessionAbcd' }
+        Write-Lines $bridged $project, $bridge, (New-Call -Session 'local-bridged' -Request 'a')
+        Write-Lines $plain (New-Call -Session 'local-plain' -Request 'b')
+        Write-Lines $cloud (New-Call -Session 'cse_01CloudSessionAbcdefgh' -Request 'c')
+        $st = New-TimelineState
+        foreach ($f in $bridged, $plain, $cloud) { Update-FromTranscript -State $st -Path $f -Root 'wsl' }
+        $st.sessions['cse_01CloudSessionAbcdefgh'].root = 'cloud'
+        $doc = ConvertTo-TimelineDocument -State $st -Weights (Get-TimelineWeights) -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now $script:Now
+        $by = @{}; foreach ($s in $doc.sessions) { $by[$s.key] = $s }
+        $by[(Get-TestHash 'local-bridged')].link | Should -Be 'session_01BridgedSessionAbcd'
+        $by[(Get-TestHash 'local-bridged')].channel | Should -Be 'chan_01SampleChannelAbcd'
+        $by[(Get-TestHash 'cse_01CloudSessionAbcdefgh')].link | Should -Be 'session_01CloudSessionAbcdefgh'
+        $by[(Get-TestHash 'local-plain')].link | Should -Be $null
+        $by[(Get-TestHash 'local-plain')].channel | Should -Be $null
+        $json = $doc | ConvertTo-Json -Depth 10
+        $json.Contains('local-plain') | Should -Be $false
+        $json.Contains('SECRET') | Should -Be $false
+    }
+    It 'publishes no link from an id of another shape' {
+        & (Get-Module Timeline) { Get-SessionLink 'cse_x' @{ root = 'cloud' } } | Should -Be $null
+        & (Get-Module Timeline) { Get-SessionLink 'local' @{ root = 'wsl'; bridge = 'https://example.com/session_01Abcdefghij' } } | Should -Be $null
+        & (Get-Module Timeline) { Get-ChannelId @{ channel = 'chan_01Abc"defgh' } } | Should -Be $null
+    }
+}
+
 Describe 'Prompt marks' {
     It 'gives each call the client of the latest person prompt and the trigger of the latest turn' {
         $dir = New-Dir; $file = Join-Path $dir 'session-aaaa.jsonl'

@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-tamf16uIMCwxuZkHcwkWP7SrjMW5uDL+QNm2GZMuuLU=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-/wxi5BXhdyEb27cfgaMjY11zawpXRT3D2GDLU6ngRII=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -149,6 +149,16 @@ svg text.what{font:italic 12px var(--text);paint-order:stroke;stroke:var(--sheet
 .sw{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:6px;vertical-align:-1px}
 .sw.hatch{background-image:repeating-linear-gradient(45deg,transparent 0 2px,var(--sheet) 2px 4px)}
 .bars{list-style:none;margin:0;padding:0}
+/* A line that is one piece of work ends in a link that opens it; the line itself still filters. */
+.bars li.linked{display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:stretch;border-bottom:1px solid var(--rule2)}
+.bars li.linked > button{border-bottom:0}
+a.go{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;color:var(--zoom);border-radius:8px;text-decoration:none;transition:background .15s,color .15s}
+a.go:hover{background:var(--zoomwash)}
+a svg.icon{width:16px;height:16px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+li:not(.linked) > a.go{min-height:30px;min-width:36px;vertical-align:middle}
+a.open{display:inline-flex;align-items:center;gap:3px;min-height:32px;color:var(--zoom);font-weight:600;text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
+a.open:hover{text-decoration-thickness:2px}
+.filters a.open{min-height:44px;padding:0 12px;border:1px dashed var(--zoom);border-radius:18px;text-decoration:none;font:600 14px var(--text);white-space:nowrap}
 .bars button{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) 5.2ch;gap:10px;width:100%;border:0;border-bottom:1px solid var(--rule2);border-radius:0;text-transform:none;letter-spacing:0;font:15px/1.25 var(--text);text-align:left;padding:6px 0;align-items:center}
 .bars button[aria-pressed="true"]{background:var(--rule2);color:var(--ink)}
 .bars .what{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
@@ -161,6 +171,7 @@ svg text.what{font:italic 12px var(--text);paint-order:stroke;stroke:var(--sheet
 .headrow h2{margin:0 0 4px}
 .tree li{display:grid;grid-template-columns:30px minmax(0,1fr);align-items:stretch;min-height:44px;border-bottom:1px solid var(--rule2)}
 .tree li.end{border-bottom-color:var(--rule)}
+.tree li.linked{grid-template-columns:30px minmax(0,1fr) 44px}
 .tree li button,.tree li .line{border-bottom:0}
 /* A pressed line is marked across its whole width, chevron included. */
 .tree li:has(> button[aria-pressed="true"]){background:var(--rule2);border-bottom-color:var(--rule)}
@@ -606,7 +617,7 @@ function validate(doc) {
   list(doc.meter, "meter", MAX_LIST, (m) => Array.isArray(m) && num(m[0]) && num(m[1]) && onum(m[2]) && onum(m[3]));
   list(doc.models, "models", 200, str);
   list(doc.efforts, "efforts", 50, str);
-  list(doc.sessions, "sessions", MAX_LIST, (s) => obj(s) && ostr(s.project) && ostr(s.entry) && ostr(s.origin) && (s.scheduled == null || typeof s.scheduled === "boolean") && ostr(s.routine) && ostr(s.key) && str(s.id) && ostr(s.title) && str(s.surface) && ostr(s.repo) && ostr(s.branch) && ostr(s.kind) && ostr(s.root) && Array.isArray(s.prs) && s.prs.length <= 20 && s.prs.every(str));
+  list(doc.sessions, "sessions", MAX_LIST, (s) => obj(s) && ostr(s.project) && ostr(s.entry) && ostr(s.origin) && (s.scheduled == null || typeof s.scheduled === "boolean") && ostr(s.routine) && ostr(s.key) && str(s.id) && ostr(s.title) && str(s.surface) && ostr(s.repo) && ostr(s.branch) && ostr(s.kind) && ostr(s.root) && ostr(s.link) && ostr(s.channel) && Array.isArray(s.prs) && s.prs.length <= 20 && s.prs.every(str));
   list(doc.agents, "agents", MAX_LIST, (a) => obj(a) && ostr(a.key) && str(a.id) && ostr(a.type) && ostr(a.desc));
   const idx = (i, n) => Number.isInteger(i) && i >= 0 && i < n;
   list(doc.rows, "rows", MAX_ROWS, (r) => Array.isArray(r) && r.length >= 14 && num(r[0]) && idx(r[1], doc.sessions.length) && (r[2] === -1 || idx(r[2], doc.agents.length)) &&
@@ -886,7 +897,7 @@ function duetChart(d) {
 function duetBlock(d, open = false) {
   if (!d) return "";
   const usd = (n) => "$" + n.toFixed(2), pct = (n) => (n * 100).toFixed(1) + "%";
-  const item = (w) => `<li>${esc(sessionName(w.session))} <span class="sub">≈${usd(w.usd)}</span></li>`;
+  const item = (w) => { const go = openLink(w.session, "icon"); return `<li>${esc(sessionName(w.session))} <span class="sub">≈${usd(w.usd)}</span>${go ? " " + go : ""}</li>`; };
   const scaled = d.ratio !== 1;
   const said = d.official
     ? `<p>Duet said <b>${usd(d.official.used)}</b> used, ${fStamp(d.official.t)}.${scaled ? ` The logs at list prices came to ${pct(1 / d.ratio)} of Duet’s figure, so this week’s estimate is scaled ${d.ratio > 1 ? "up" : "down"} by ${pct(Math.abs(d.ratio - 1))}.` : ""}</p>`
@@ -1050,6 +1061,39 @@ function sessionName(s) {
   }
   return s.title || `${s.branch || s.repo || "session"} · ${s.id}`;
 }
+// Where a piece of work can be opened again: only at addresses the service itself gives (AGENTS.md, "Links to the
+// work"). A Claude Code session, in the cloud or bridged from this machine by Remote Control, opens at its session_
+// id; Duet's work opens at its channel, the deepest Duet address on record; Cowork and a terminal session with no
+// bridge have none. The ids come from the encrypted document and are checked here before they make an address.
+const CLOUD_ID = /^session_[A-Za-z0-9_-]{8,80}$/, CHANNEL_ID = /^chan_[A-Za-z0-9]{8,80}$/;
+function linkOf(s) {
+  if (!s) return null;
+  if (isDuets(s)) {
+    if (typeof s.channel !== "string" || !CHANNEL_ID.test(s.channel)) return null;
+    return s.project === "Claude" ? { href: "https://claude.ai/messages", where: "Claude Duet" }
+      : { href: "https://claude.ai/messages/" + s.channel, where: s.project ? `Duet’s “${s.project}” channel` : "its Duet channel" };
+  }
+  if (s.surface === "cowork" || s.kind === "Cowork") return null;
+  return typeof s.link === "string" && CLOUD_ID.test(s.link) ? { href: "https://claude.ai/code/" + s.link, where: "Claude Code" } : null;
+}
+const OUT = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 16L16 8M9.5 8H16v6.5"/></svg>';
+// A link that opens the work in a new tab: words in a card or list, or an icon at the end of a line ("icon").
+function openLink(s, how) {
+  const l = linkOf(s);
+  if (!l) return "";
+  const what = `Open “${sessionName(s)}” in ${l.where}`, attrs = `href="${esc(l.href)}" target="_blank" rel="noopener noreferrer" title="${esc(what)}"`;
+  return how === "icon" ? `<a class="go" ${attrs} aria-label="${esc(what)}">${OUT}</a>` : `<a class="open" ${attrs}>Open in ${esc(l.where)}${OUT}</a>`;
+}
+// The session a Session slice's key names, if it names one (a routine known only from the fire ledger does not).
+const BY_KEY = new WeakMap();
+function sessionByKey(key) {
+  const doc = state.doc;
+  if (!doc || typeof key !== "string" || !key.startsWith("session:")) return null;
+  if (!BY_KEY.has(doc)) BY_KEY.set(doc, new Map(doc.sessions.map((s) => ["session:" + (s.key || s.id), s])));
+  return BY_KEY.get(doc).get(key) || null;
+}
+// The line of a list that ends at one session, when it has an address: the session shown, else none.
+const lineSession = (path) => { const [dim, key] = path.at(-1); return dim === "session" ? sessionByKey(key) : null; };
 
 const groupOf = (key) => state.groups.find((g) => g.key === key) || { key, label: key, color: "var(--other)" };
 const sw = (g) => `<span class="sw${g.hatch ? " hatch" : ""}" style="background-color:${g.color}"></span>`;
@@ -1330,7 +1374,14 @@ function filterBar() {
   const back = steps() > 0;
   if (!filtered() && !back) return "";
   return `<div class="filters" role="group" aria-label="Filters">${back ? `<button data-undo="1" aria-label="Undo the last filter">${UNDO}Undo</button>` : ""}${filtered() ? '<button data-drop="">Show all</button>' : ""}${Object.entries(state.filters).map(([dim, key]) =>
-    `<button data-drop="${esc(dim)}">${esc(dimName(dim))}: ${esc(labelIn(dim, key, state.all))} ✕</button>`).join("")}</div>`;
+    `<button data-drop="${esc(dim)}">${esc(dimName(dim))}: ${esc(labelIn(dim, key, state.all))} ✕</button>`).join("")}${filteredTo()}</div>`;
+}
+// When the filters leave one session, however they were set (a line of Totals, a cell of the table, a block of the
+// model, a chip of the legend), the bar says where to open it.
+function filteredTo() {
+  if (!filtered()) return "";
+  const keys = new Set(shownOnly(state.all).filter((e) => e.session && !e.inferred).map((e) => keyOf(e, "session")));
+  return keys.size === 1 ? openLink(sessionByKey([...keys][0])) : "";
 }
 
 // The order row, under the strip: a chip for each level with a grip to move it by and a ✕ to take it out (the last
@@ -1497,15 +1548,16 @@ function totals(list, scope, sub) {
   const max = Math.max(...lines.filter((l) => l.level === 1).map((l) => l.value)), nested = state.order.length > 1;
   const bar = (l) => `<span class="share"><i style="width:${(l.value / max) * 100}%;background:${l.color}"></i></span><span class="num">${pts(l.value)}%</span>`;
   const item = (l, i) => {
-    if (l.level === 1 && !nested) return `<li><button data-only="${esc(l.key)}" aria-pressed="${picked_() === l.key}"><span class="what">${sw(l)}${esc(l.label)}</span>${bar(l)}</button></li>`;
-    const cls = `l${Math.min(l.level, 3)}${l.more ? " more" : ""}${l.level > 1 && (!lines[i + 1] || lines[i + 1].level === 1) ? " end" : ""}`;
+    const go = l.more ? "" : openLink(lineSession(l.path), "icon");
+    if (l.level === 1 && !nested) return `<li${go ? ' class="linked"' : ""}><button data-only="${esc(l.key)}" aria-pressed="${picked_() === l.key}"><span class="what">${sw(l)}${esc(l.label)}</span>${bar(l)}</button>${go}</li>`;
+    const cls = `l${Math.min(l.level, 3)}${l.more ? " more" : ""}${l.level > 1 && (!lines[i + 1] || lines[i + 1].level === 1) ? " end" : ""}${go ? " linked" : ""}`;
     const inset = l.level > 1 ? ` style="--in:${Math.min(l.level - 1, 5)}"` : "";
     if (l.more) return `<li class="${cls}"${inset}><span></span><span class="line"><span class="what">${l.more} more</span>${bar(l)}</span></li>`;
     const twist = l.kids ? `<button class="tw" data-tw="${esc(lineId(scope, l.path))}" aria-expanded="${l.open}" aria-label="${esc(l.label)} by ${esc(dimName(state.order[l.level]))}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${CHEVRON[l.open]}"/></svg></button>` : "<span></span>";
     const on = l.path.every(([dim, key]) => state.filters[dim] === key);
     return `<li class="${cls}"${inset}>${twist}${l.level === 1
       ? `<button data-only="${esc(l.key)}" aria-pressed="${picked_() === l.key}"><span class="what">${sw(l)}${esc(l.label)}</span>${bar(l)}</button>`
-      : `<button data-path="${esc(JSON.stringify(l.path))}" aria-pressed="${on}"><span class="what">${esc(l.label)}</span>${bar(l)}</button>`}</li>`;
+      : `<button data-path="${esc(JSON.stringify(l.path))}" aria-pressed="${on}"><span class="what">${esc(l.label)}</span>${bar(l)}</button>`}${go}</li>`;
   };
   const can = lines.some((l) => l.kids);
   return (can ? `<div class="headrow">${head}<button data-openall="${esc(scope)}">${lines.some((l) => l.kids && !l.open) ? "Open all" : "Close all"}</button></div>` : head) +
@@ -1520,7 +1572,8 @@ function topList(m) {
   return `<h2>Top work <span class="sub">week</span></h2><ul class="bars">${top.map((w, i) => {
     const by = new Map();
     for (const e of w.parts) { const k = keyOf(e, state.dim); by.set(k, (by.get(k) || 0) + e.points); }
-    return `<li><button data-top="${i}"><span class="what">${esc(w.name)}</span><span class="share">${sortKeys(state.dim, by.keys()).map((k) => [k, by.get(k)]).map(([k, v]) => `<i style="width:${(v / max) * 100}%;background:${groupOf(k).color}"></i>`).join("")}</span><span class="num">${pts(w.points)}%</span></button></li>`;
+    const go = openLink(w.e.session, "icon");
+    return `<li${go ? ' class="linked"' : ""}><button data-top="${i}"><span class="what">${esc(w.name)}</span><span class="share">${sortKeys(state.dim, by.keys()).map((k) => [k, by.get(k)]).map(([k, v]) => `<i style="width:${(v / max) * 100}%;background:${groupOf(k).color}"></i>`).join("")}</span><span class="num">${pts(w.points)}%</span></button>${go}</li>`;
   }).join("")}</ul>`;
 }
 
@@ -1663,11 +1716,11 @@ function maybe(m, from, to) {
   }
   for (const e of m.list) {
     if (!e.session || e.agent || e.t < to || e.t >= to + HOUR || !before.has(e.session) || inside.has(e.session)) continue;
-    items.push({ likely: "possible", what: sessionName(e.session), why: "idle: calls before and after", skills: [] });
+    items.push({ likely: "possible", what: sessionName(e.session), why: "idle: calls before and after", skills: [], go: openLink(e.session) });
     before.delete(e.session);
   }
   if (!items.length) return "";
-  return `<h2>May also have been running</h2>${items.map((i) => `<div class="card"><h3>${esc(i.what)}</h3><div class="nums"><span class="meta">${esc(i.why)}${i.skills.length ? " · " + esc(i.skills.join(", ")) : ""}</span><span class="conf ${i.likely === "likely" ? "medium" : "low"}">${i.likely}</span></div></div>`).join("")}`;
+  return `<h2>May also have been running</h2>${items.map((i) => `<div class="card"><h3>${esc(i.what)}</h3><div class="nums"><span class="meta">${esc(i.why)}${i.skills.length ? " · " + esc(i.skills.join(", ")) : ""}</span><span class="conf ${i.likely === "likely" ? "medium" : "low"}">${i.likely}</span></div>${i.go ? `<span class="meta">${i.go}</span>` : ""}</div>`).join("")}`;
 }
 
 // Rounded down, so a share under one of rowConfidence's limits never reads as having reached it.
@@ -1704,7 +1757,7 @@ function card(r) {
   const tools = Object.entries(r.tools).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([n, c]) => `${esc(n)}×${c}`).join(", ");
   // A subagent's pull requests are its session's, already shown on the session's own card.
   const links = s && !r.agent ? s.prs.map((p) => { const m = PR.exec(p); return m ? `<a href="https://github.com/${m[1]}/pull/${m[2]}" rel="noopener noreferrer" target="_blank">${esc(p.split("/")[1])}</a>` : ""; }).filter(Boolean) : [];
-  const prs = links.slice(0, 5).join(" ") + (links.length > 5 ? ` +${links.length - 5}` : "");
+  const prs = [r.inferred ? "" : openLink(s)].concat(links.slice(0, 5)).filter(Boolean).join(" ") + (links.length > 5 ? ` +${links.length - 5}` : "");
   return `<div class="card"><h3>${sw(g)}${esc(title(r))}</h3><span class="meta">${esc(facts.join(" · "))}</span>${meta.filter(Boolean).map((v) => `<span class="meta">${esc(v)}</span>`).join("")}
     ${logged ? `<span class="meta">${tok(r.input)} in · ${tok(r.write)} write · ${tok(r.read)} read · ${tok(r.output)} out</span>` : ""}${tools ? `<span class="meta">${tools}</span>` : ""}${prs ? `<span class="meta">${prs}</span>` : ""}
     <span class="meta">${esc(why(r))}</span>
@@ -2558,7 +2611,9 @@ function demo() {
     ["cloud", "Sample: morning digest", "sample-site"], ["cloud", "Sample: dependency watch", "sample-actions"]]
     .map(([surface, title, repo], i) => (surface === "cloud"
       ? { id: "sample" + i, title: "⚡ " + title, surface, kind: "Routine", repo, root: "cloud", prs: [], project: null, scheduled: true, routine: title }
-      : { id: "sample" + i, title, surface, repo, root: i % 2 ? "wsl" : "windows", prs: i ? [] : ["example/sample#1"], project: i < 2 ? ["Sample project A", "Sample project B"][i] : null, scheduled: surface === "entrypoint", entry: ["sdk-cli", "sdk-cli", "claude-desktop", "cli", "sdk-cli"][i] }));
+      : { id: "sample" + i, title, surface, repo, root: i % 2 ? "wsl" : "windows", prs: i ? [] : ["example/sample#1"], project: i < 2 ? ["Sample project A", "Sample project B"][i] : null, scheduled: surface === "entrypoint", entry: ["sdk-cli", "sdk-cli", "claude-desktop", "cli", "sdk-cli"][i],
+        // Sample addresses, to show where links go; they open nothing.
+        link: i < 2 ? "session_01SampleOnly" + i : null }));
   const rows = [], held = sessions.map((_, i) => 60000 + i * 90000);
   for (let t = now - 9 * 86400; t < now; t += BUCKET) {
     const block = Math.floor(t / (3 * HOUR)), s = block % sessions.length, busy = (block * 7) % 5 < 2;
