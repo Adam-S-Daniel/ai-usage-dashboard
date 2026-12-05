@@ -1085,7 +1085,7 @@ test("the legend, totals, two-way table, model and top work all list a dimension
   const all = (re) => [...p.app().matchAll(re)].map((m) => m[1]).filter((k) => !k.startsWith("~"));
   const legend = p.app().match(/<div class="legend" role="group" aria-label="Show only">([\s\S]*?)<\/div>/)[1];
   assert.deepEqual([...legend.matchAll(/data-only="([^"]*)"/g)].map((m) => m[1]).filter((k) => !k.startsWith("~")), wantModels);
-  assert.deepEqual(all(/<button data-only="([^"]*)" aria-pressed="false"><span class="what">/g).slice(0, 4), wantModels);
+  assert.deepEqual(all(/<button data-only="([^"]*)" aria-pressed="false"><span class="what">/g).slice(0, 4), [...wantModels].reverse());
   const crossedKeys = plain(p.run("(({ down, across }) => ({ down, across }))(crossed(meterParts(state.model), 'model', 'effort'))"));
   assert.deepEqual(crossedKeys.down.filter((k) => !k.startsWith("~")), wantModels);
   assert.deepEqual(crossedKeys.across.filter((k) => !k.startsWith("~")), wantEfforts);
@@ -1273,7 +1273,7 @@ test("totals nest in the order: a line opens to the next level's groups, which a
   const p = await boot({ file: seal(mixed()) });
   click(p, { dim: "project" });
   // Shut, the outline is level 1 as ever, each line with a chevron except use with no log, which is the same at every level.
-  assert.deepEqual(outlineOf(p, false).map((l) => [l.level, l.key, l.kids]), [[1, "Project A", true], [1, "Project B", true], [1, "Repo · gamma", true], [1, "~none", false]]);
+  assert.deepEqual(outlineOf(p, false).map((l) => [l.level, l.key, l.kids]), [[1, "Project A", true], [1, "~none", false], [1, "Project B", true], [1, "Repo · gamma", true]]);
   assert.match(weekTotals(p), /<div class="headrow"><h2>Totals <span class="sub">week, % of meter<\/span><\/h2><button data-openall="w">Open all<\/button><\/div><ul class="bars tree">/);
   assert.match(weekTotals(p), /<li class="l1"><button class="tw" data-tw="w\[\[&quot;project&quot;,&quot;Project A&quot;\]\]" aria-expanded="false" aria-label="Project A by Ran on">/);
   assert.match(weekTotals(p), /<li class="l1"><span><\/span><button data-only="~none"/);
@@ -1294,7 +1294,7 @@ test("totals nest in the order: a line opens to the next level's groups, which a
   click(p, { openall: "w" });
   assert.match(weekTotals(p), /<button data-openall="w">Close all<\/button>/);
   const lines = outlineOf(p);
-  assert.deepEqual(lines.map((l) => [l.level, l.key]), [[1, "Project A"], [2, "WSL"], [3, "thread"], [3, "subagent"], [1, "Project B"], [2, "Cloud"], [3, "thread"], [1, "Repo · gamma"], [2, "Windows"], [3, "entry:sdk-cli"], [1, "~none"]]);
+  assert.deepEqual(lines.map((l) => [l.level, l.key]), [[1, "Project A"], [2, "WSL"], [3, "thread"], [3, "subagent"], [1, "~none"], [1, "Project B"], [2, "Cloud"], [3, "thread"], [1, "Repo · gamma"], [2, "Windows"], [3, "entry:sdk-cli"]]);
   assert.equal((weekTotals(p).match(/<li /g) || []).length, lines.length);
   // Every line's children add up to it, and a child's bar is on level 1's scale in its top line's color.
   const top = Math.max(...lines.filter((l) => l.level === 1).map((l) => l.value));
@@ -1314,7 +1314,7 @@ test("totals nest in the order: a line opens to the next level's groups, which a
   assert.deepEqual(plain(p.run("[...state.opened]")), []);
 });
 
-test("a nested line's groups stand in their dimension's one order, whatever was used most", async () => {
+test("a nested line's groups run largest first, and groups with the same use stand in their dimension's one order", async () => {
   const t = Math.floor((T - 2 * H) / 300) * 300;
   const models = ["claude-fable-5-2", "claude-opus-5-5"], efforts = ["max", "high", "low", "medium"];
   // Fable's efforts by use are max, high, low; Opus's are low, medium.
@@ -1322,12 +1322,12 @@ test("a nested line's groups stand in their dimension's one order, whatever was 
   const p = await boot({ file: seal(doc({ rows, models, efforts, meter: [[T - 3 * H, 0, 0, RESET], [T - H, 15, 1, RESET]] })) });
   p.run("setOrder(['model', 'effort']); render()");
   const lines = outlineOf(p).filter((l) => !l.key.startsWith("~"));
-  assert.deepEqual(lines.map((l) => [l.level, l.key]), [[1, "opus-5-5"], [2, "low"], [2, "medium"], [1, "fable-5-2"], [2, "low"], [2, "high"], [2, "max"]]);
-  assert.deepEqual(lines.map((l) => +l.value.toFixed(9)), [1.1, 0.9, 0.2, 3.4, 0.4, 1, 2]);
-  // The other way round, each effort's models run from the smallest model to the largest.
+  assert.deepEqual(lines.map((l) => [l.level, l.key]), [[1, "fable-5-2"], [2, "max"], [2, "high"], [2, "low"], [1, "opus-5-5"], [2, "low"], [2, "medium"]]);
+  assert.deepEqual(lines.map((l) => +l.value.toFixed(9)), [3.4, 2, 1, 0.4, 1.1, 0.9, 0.2]);
+  // The other way round, each effort's models run by use too.
   p.run("setOrder(['effort', 'model']); render()");
   assert.deepEqual(outlineOf(p).filter((l) => !l.key.startsWith("~")).map((l) => [l.level, l.key]),
-    [[1, "low"], [2, "opus-5-5"], [2, "fable-5-2"], [1, "medium"], [2, "opus-5-5"], [1, "high"], [2, "fable-5-2"], [1, "max"], [2, "fable-5-2"]]);
+    [[1, "max"], [2, "fable-5-2"], [1, "low"], [2, "opus-5-5"], [2, "fable-5-2"], [1, "high"], [2, "fable-5-2"], [1, "medium"], [2, "opus-5-5"]]);
 });
 
 test("past eight groups under a line the rest are one last line, so the lines still add up to their parent", async () => {
@@ -1339,7 +1339,7 @@ test("past eight groups under a line the rest are one last line, so the lines st
   const p = await boot({ file: seal(d) });
   p.run("setOrder(['project', 'model']); render()");
   const lines = outlineOf(p), at = lines.findIndex((l) => l.key === "Project 8"), under = lines.slice(at + 1, at + 10);
-  assert.deepEqual(under.slice(0, 8).map((l) => l.key), ["d", "e", "f", "g", "h", "i", "j", "k"].map((c) => "model-" + c));
+  assert.deepEqual(under.slice(0, 8).map((l) => l.key), ["k", "j", "i", "h", "g", "f", "e", "d"].map((c) => "model-" + c));
   assert.deepEqual([under[8].more, under[8].level, under[8].key], [3, 2, undefined]);
   assert.ok(Math.abs(under.reduce((a, l) => a + l.value, 0) - lines[at].value) < 1e-9);
   assert.ok(Math.abs(under[8].value - lines[at].value * (6 / 66)) < 1e-9);
@@ -1665,7 +1665,8 @@ test("routines stand by use over everything on record, then entrypoint labels, t
   const legend = p.app().match(/<div class="legend" role="group" aria-label="Show only">([\s\S]*?)<\/div>/)[1];
   const want = ["Morning digest", "Dependency watch", "Ledger named", "sdk-cli", "Unnamed routine", "Not a routine", "~none"];
   assert.deepEqual([...legend.matchAll(/data-only="([^"]*)"/g)].map((m) => m[1]), want);
-  assert.deepEqual(outlineOf(p, false).map((l) => l.key), want);
+  // Totals read by use, largest first, so the unnamed routines stand where their use puts them.
+  assert.deepEqual(outlineOf(p, false).map((l) => l.key), ["Morning digest", "Not a routine", "~none", "Dependency watch", "Unnamed routine", "Ledger named", "sdk-cli"]);
   assert.deepEqual(plain(p.run("crossed(meterParts(state.model), 'routine', 'where').down")), want);
 });
 
@@ -1679,10 +1680,10 @@ test("routine nests with other categories, crosses, stacks, filters and is undon
     for (let j = i + 1; j < lines.length && lines[j].level > l.level; j++) if (lines[j].level === l.level + 1) kids.push(lines[j]);
     if (kids.length) assert.ok(Math.abs(kids.reduce((a, k) => a + k.value, 0) - l.value) < 1e-9, l.key);
   });
-  // Under another category the routines keep their one order, whichever was used most there.
+  // Under another category the routines run largest first there too.
   p.run("setOrder(['model', 'routine']); render()");
   assert.deepEqual(outlineOf(p).filter((l) => !l.key.startsWith("~")).map((l) => [l.level, l.key]),
-    [[1, "sonnet-5-5"], [2, "Morning digest"], [2, "Dependency watch"], [2, "Unnamed routine"], [1, "opus-5-5"], [2, "Morning digest"], [2, "Ledger named"], [2, "sdk-cli"], [2, "Unnamed routine"], [2, "Not a routine"]]);
+    [[1, "opus-5-5"], [2, "Not a routine"], [2, "Morning digest"], [2, "Ledger named"], [2, "sdk-cli"], [2, "Unnamed routine"], [1, "sonnet-5-5"], [2, "Morning digest"], [2, "Dependency watch"], [2, "Unnamed routine"]]);
   // The table reads it against a second category, and a third makes it the model's layers.
   const table = () => p.app().slice(p.app().indexOf('class="cross"'), p.app().indexOf("</table>"));
   assert.match(table(), /data-cell="sonnet-5-5" data-col="Dependency watch"/);

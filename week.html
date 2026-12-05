@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-46YqNTBPKKLKh+k4IgIwjPIBJ8YJ3L2nc1+2LhZec8s=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wvGXffd0opdzBPzXpVrT6ihAx4os0+sNIJQtNzDqs8U=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -1522,7 +1522,8 @@ function outline(list, order, isOpen) {
     const used = [...sum].sort((a, b) => b[1] - a[1]).filter(([, v]) => v > 0);
     const keep = level === 1 ? TOP_LINES : used.length > KID_LINES + 1 ? KID_LINES : used.length, kept = new Map(used.slice(0, keep));
     const known = groups(dim, state.all);
-    for (const k of sortKeys(dim, kept.keys())) {
+    // Largest first, as the bars read; groups with the same use keep the dimension's one order.
+    for (const k of sortKeys(dim, kept.keys()).sort((x, y) => kept.get(y) - kept.get(x))) {
       const g = named_(known, k), here = path.concat([[dim, k]]), shade = level === 1 ? g.color : color;
       const kids = level < order.length && k !== GUESS && k !== SEVERAL && k !== NONE, open = kids && isOpen(here);
       out.push({ level, path: here, key: k, label: g.label, color: shade, hatch: level === 1 && !!g.hatch, value: kept.get(k), kids, open });
