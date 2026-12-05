@@ -1316,23 +1316,112 @@ function Get-ListCost {
     $total
 }
 
+# Readings of what Duet itself says a credit week has used: [[epoch, used dollars], ...], sorted, one per time,
+# inside the credit period. Two kinds: those typed into config.json ("readings": [{"at": "<time with offset>",
+# "leftUsd": 177.09} or "usedUsd"]) from the figure in Duet's settings, and those the collector saved from the usage
+# endpoint (Save-DuetReading). A reading is what calibrates the estimate (Set-DuetCovered).
+function Get-DuetReadings($Credit, $Given, [string]$Path) {
+    $seen = @{}
+    foreach ($r in @(Get-Key $Given 'readings')) {
+        if ($null -eq $r) { continue }
+        $at = Get-Key $r 'at'
+        $ok = if ($at -is [datetime]) { $at.Kind -ne 'Unspecified' } else { "$at" -match '(Z|[+-]\d{2}:\d{2})$' }
+        $t = if ($ok) { ConvertTo-Epoch $at }
+        $left = Get-Key $r 'leftUsd'; $used = Get-Key $r 'usedUsd'
+        $usd = if ($null -ne $used) { [double]$used } elseif ($null -ne $left) { $Credit.weekly_usd - [double]$left }
+        if ($null -eq $t -or $null -eq $usd -or $usd -lt 0 -or $usd -gt $Credit.weekly_usd) {
+            Write-Warning 'timeline: a duetCredit reading in config.json is invalid; see the README'
+            continue
+        }
+        $seen[[long]$t] = $usd
+    }
+    if ($Path -and (Test-Path -LiteralPath $Path)) {
+        try { foreach ($r in @(Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json)) { if ($r.Count -ge 2 -and -not $seen.Contains([long]$r[0])) { $seen[[long]$r[0]] = [double]$r[1] } } }
+        catch { Write-Warning "timeline: $Path is unreadable and was ignored" }
+    }
+    @($seen.Keys | Where-Object { $_ -ge $Credit.start -and $_ -lt $Credit.until } | Sort-Object | ForEach-Object { , @([long]$_, [double]$seen[$_]) })
+}
+
+# Saves the usage endpoint's own figure for the credit, when it reports one, to $Path: the window the config names
+# ("usageKey"), or else the one whose limit is the weekly amount and whose reset falls on a credit week's end. A
+# reading is kept when it changed, and at least every half hour; 60 days are kept.
+function Save-DuetReading($Credit, $ClaudeSource, [string]$Key, [string]$Path) {
+    if (-not (Get-Key $ClaudeSource 'ok')) { return }
+    $at = ConvertTo-Epoch (Get-Key $ClaudeSource 'fetched_at')
+    if ($null -eq $at) { return }
+    $hit = foreach ($o in @(Get-Key $ClaudeSource 'other')) {
+        if ($null -eq $o) { continue }
+        if ($Key) { if ((Get-Key $o 'id') -eq $Key) { $o }; continue }
+        $limit = Get-Key $o 'limit_usd'; $reset = ConvertTo-Epoch (Get-Key $o 'resets_at')
+        if ($null -eq $limit -or [Math]::Abs([double]$limit - $Credit.weekly_usd) -gt 0.005 -or $null -eq $reset) { continue }
+        $off = (($reset - $Credit.reset) % $script:DuetWeek + $script:DuetWeek) % $script:DuetWeek
+        if ([Math]::Min($off, $script:DuetWeek - $off) -le 3600) { $o }
+    }
+    $o = if ($hit) { @($hit)[0] }
+    if ($null -eq $o) { return }
+    $used = Get-Key $o 'used_usd'
+    if ($null -eq $used -and $null -ne (Get-Key $o 'remaining_usd')) { $used = [double](Get-Key $o 'limit_usd') - [double](Get-Key $o 'remaining_usd') }
+    if ($null -eq $used) { return }
+    $list = [Collections.Generic.List[object]]::new()
+    if (Test-Path -LiteralPath $Path) {
+        try { foreach ($r in @(Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json)) { if ($r.Count -ge 2 -and $r[0] -ge $at - 60 * 86400) { $list.Add(@([long]$r[0], [double]$r[1])) } } } catch { }
+    }
+    $last = if ($list.Count) { $list[$list.Count - 1] }
+    if ($last -and ($at -le $last[0] -or ([Math]::Abs($last[1] - $used) -lt 0.005 -and $at - $last[0] -lt 1800))) { return }
+    $list.Add(@([long]$at, [double]$used))
+    Set-Content -LiteralPath $Path -Value (ConvertTo-Json -InputObject $list.ToArray() -Compress -Depth 3) -Encoding utf8
+}
+
 # Marks what the credit paid for by appending its dollars to the row (place 19) or the span (place 8). Each credit
 # week is filled in time order; whatever starts after the week's amount is used up is left unmarked, so it counts
 # against the plan like any other work. The one that crosses the line is covered whole. $Items: @{t; usd; list; i}; list and i say where it is published.
-function Set-DuetCovered($Credit, [object[]]$Items) {
+# The estimate misses what the logs do not show (Duet's own calls, tool fees), so a reading of Duet's own figure
+# calibrates it: ratio = Duet's figure / the estimate up to the reading's time, from the week's latest reading that is
+# at least an hour old (later logs can still arrive for a newer one), else its latest; a week with none takes the
+# latest ratio before it, and one with no earlier reading 1. A week is then filled up to its amount / ratio. A ratio
+# outside 0.5 to 3 is taken as a bad reading and ignored.
+# Returns the readings with the estimate at their time ([t, used, estimate]) and the ratio of each week that has one
+# ([week start, ratio, time of the reading it came from]).
+function Set-DuetCovered($Credit, [object[]]$Items, [Nullable[long]]$Now) {
+    $in = @($Items | Where-Object { $_.t -ge $Credit.start -and $_.t -lt $Credit.until -and $null -ne $_.usd } | Sort-Object { $_.t }, { $_.i })
+    $weekOf = { param([long]$t) [long][Math]::Floor(($t - $Credit.reset) / $script:DuetWeek) }
+    $readings = @(Get-Key $Credit 'readings')
+    $out = [Collections.Generic.List[object]]::new()
+    $byWeek = [ordered]@{}
+    foreach ($r in $readings) {
+        if ($null -eq $r) { continue }
+        $w = & $weekOf $r[0]
+        $est = 0.0
+        foreach ($x in $in) { if ($x.t -ge $r[0]) { break }; if ((& $weekOf $x.t) -eq $w) { $est += $x.usd } }
+        $out.Add(@([long]$r[0], [double]$r[1], $est))
+        if ($est -le 0 -or $r[1] -le 0) { continue }
+        $ratio = $r[1] / $est
+        if ($ratio -lt 0.5 -or $ratio -gt 3) { continue }
+        $settled = $null -eq $Now -or $Now - $r[0] -ge 3600
+        $had = $byWeek[[string]$w]
+        if (-not $had -or $settled -or -not $had.settled) { $byWeek[[string]$w] = @{ week = $w; ratio = $ratio; at = [long]$r[0]; settled = $settled } }
+    }
+    $ratios = @($byWeek.Values | Sort-Object { $_.week })
+    $ratioOf = { param([long]$w) $f = 1.0; foreach ($q in $ratios) { if ($q.week -gt $w) { break }; $f = $q.ratio }; $f }
     $spent = @{}
-    foreach ($x in @($Items | Sort-Object { $_.t }, { $_.i })) {
-        if ($x.t -lt $Credit.start -or $x.t -ge $Credit.until -or $null -eq $x.usd) { continue }
-        $week = [long][Math]::Floor(($x.t - $Credit.reset) / $script:DuetWeek)
+    foreach ($x in $in) {
+        $week = & $weekOf $x.t
         $before = [double]$spent[$week]
-        if ($before -ge $Credit.weekly_usd) { continue }
+        if ($before -ge $Credit.weekly_usd / (& $ratioOf $week)) { continue }
         $spent[$week] = $before + $x.usd
         # No list: older than the document, so only counted.
         if ($null -ne $x.list) { $x.list[$x.i] = @($x.list[$x.i]) + $x.usd }
     }
+    @{
+        readings = @($out)
+        ratios   = @($ratios | ForEach-Object { , @(($Credit.reset + $_.week * $script:DuetWeek), $_.ratio, $_.at) })
+    }
 }
 
-# What the current credit week has used, for the main page's card; $null outside the credit period.
+# What the current credit week has used, for the main page's card; $null outside the credit period. spent_usd is the
+# estimate at list prices; calibrated_usd is that times the week's ratio (Set-DuetCovered), so Duet's own figure when
+# a reading exists. From six hours into the week, the week's pace so far gives where it would end at the reset and, when
+# that is past the amount, when it would run out.
 function Get-DuetCreditSummary($Doc, [datetimeoffset]$Now) {
     $credit = Get-Key $Doc 'duet_credit'
     if ($null -eq $credit) { return $null }
@@ -1344,9 +1433,23 @@ function Get-DuetCreditSummary($Doc, [datetimeoffset]$Now) {
     foreach ($r in $Doc.rows) { if ($r.Count -gt 19 -and $r[0] -ge $from -and $r[0] -lt $to) { $spent += $r[19] } }
     foreach ($g in $Doc.gaps) { if ($g.Count -gt 8 -and $g[0] -ge $from -and $g[0] -lt $to) { $spent += $g[8] } }
     $iso = { param([long]$t) [datetimeoffset]::FromUnixTimeSeconds($t).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ') }
+    $ratio = 1.0; $ratioAt = $null
+    foreach ($q in @(Get-Key $credit 'ratios')) { if ($null -ne $q -and $q[0] -le $from) { $ratio = [double]$q[1]; $ratioAt = [long]$q[2] } }
+    $official = $null
+    foreach ($r in @(Get-Key $credit 'readings')) { if ($null -ne $r -and $r[0] -ge $from -and $r[0] -lt $to -and $r[0] -le $at) { $official = $r } }
+    $calibrated = [Math]::Min($credit.weekly_usd, $spent * $ratio)
+    $begun = [Math]::Max($from, $credit.start)
+    $projected = $null; $runsOut = $null
+    if ($at - $begun -ge 6 * 3600) {
+        $projected = $calibrated * ($to - $begun) / ($at - $begun)
+        if ($calibrated -gt 0 -and $projected -gt $credit.weekly_usd) { $runsOut = & $iso ([long]($begun + ($at - $begun) * $credit.weekly_usd / $calibrated)) }
+    }
     [ordered]@{
         as_of = $Doc.generated_at; week_start = & $iso $from; week_end = & $iso $to; hide_after = & $iso $credit.hide_after
         spent_usd = $spent; weekly_usd = $credit.weekly_usd; complete = [bool]$Doc.complete
+        ratio = $ratio; ratio_at = $(if ($null -ne $ratioAt) { & $iso $ratioAt }); calibrated_usd = $calibrated
+        official_usd = $(if ($official) { [double]$official[1] }); official_at = $(if ($official) { & $iso $official[0] })
+        projected_usd = $projected; runs_out_at = $runsOut
     }
 }
 
@@ -1472,7 +1575,7 @@ function ConvertTo-TimelineDocument {
             $gaps.Add(@([long]$seg[0], [long]$seg[1], $at, $points, [long]$seg[2], [long]$seg[3], [long]$seg[4], [long]$seg[5]))
         }
     }
-    if ($DuetCredit) { Set-DuetCovered $DuetCredit @($duet) }
+    $calibration = if ($DuetCredit) { Set-DuetCovered $DuetCredit @($duet) -Now $Now.ToUnixTimeSeconds() }
     # Meter: a reading is kept when it differs from a neighbor, and at least every half hour, so gaps stay visible.
     $times = @($State.meter.Keys | ForEach-Object { [long]$_ } | Where-Object { $_ -ge $from -and $_ -lt $until } | Sort-Object)
     $meter = [Collections.Generic.List[object]]::new()
@@ -1500,7 +1603,15 @@ function ConvertTo-TimelineDocument {
                 ForEach-Object { , @($_.surface, @($_.times | Where-Object { $_ -ge $from -and $_ -lt $until }), @($_.skills | Select-Object -First 5), $_.id, @(@(Get-Key $_ 'repos') | Where-Object { $_ } | Select-Object -First 8), $checkedAt[$_.id]) })
         routines = @($Cloud.routines | Where-Object { $_.end -ge $from -and $_.start -lt $until -and -not ($_.id -and $sessionIndex.Contains($_.id)) } | ForEach-Object { , @($_.start, $_.end, ($routineNames.triggers[[string](Get-Key $_ 'trigger')] ?? $(if ($RoutineAliases -and $RoutineAliases.ContainsKey([string]$_.name)) { $RoutineAliases[[string]$_.name] } else { $_.name })), $_.model, $_.usd) })
     }
-    if ($DuetCredit) { $doc['duet_credit'] = $DuetCredit }
+    if ($DuetCredit) {
+        # The credit's dates and amount, Duet's own readings with the estimate at their time (the newest 400), and each
+        # week's ratio.
+        $c = [ordered]@{}
+        foreach ($k in 'start', 'reset', 'until', 'hide_after', 'weekly_usd') { $c[$k] = $DuetCredit[$k] }
+        $c['readings'] = @($calibration.readings | Select-Object -Last 400)
+        $c['ratios'] = @($calibration.ratios)
+        $doc['duet_credit'] = $c
+    }
     $doc
 }
 
@@ -1816,15 +1927,23 @@ function Invoke-AiUsageTimeline {
     if ($complete -and (Get-Key $state 'rows_prev')) { $state.Remove('rows_prev') }
     $weights = Get-TimelineWeights
     $archiveDir = Join-Path $ConfigDir 'archive'
+    # The credit, with Duet's own readings: the usage endpoint's figure is saved first, when it reports one.
+    $credit = Get-DuetCredit $settings
+    if ($credit) {
+        $given = Get-Key $settings 'duetCredit'
+        $readPath = Join-Path $ConfigDir 'duet-readings.json'
+        Save-DuetReading $credit $ClaudeSource ([string](Get-Key $given 'usageKey')) $readPath
+        $credit['readings'] = @(Get-DuetReadings $credit $given $readPath)
+    }
     # Weeks are sealed while the working state still holds them, and only then may rows leave it. Not while a rebuild
     # is partway: the old rows it shows are not the ones kept.
     if (-not (Get-Key $state 'rows_prev')) {
-        Save-TimelineBlocks -State $state -ArchiveDir $archiveDir -Weights $weights -Clone $clone -Now $Now -Days $days -ContextWindows (Get-ContextWindows $settings) -RoutineAliases (Get-RoutineAliases $settings) -DuetCredit (Get-DuetCredit $settings)
+        Save-TimelineBlocks -State $state -ArchiveDir $archiveDir -Weights $weights -Clone $clone -Now $Now -Days $days -ContextWindows (Get-ContextWindows $settings) -RoutineAliases (Get-RoutineAliases $settings) -DuetCredit $credit
         Remove-OldTimelineData $state $Now -ArchiveDir $archiveDir
     }
     # Saved before publishing, so a failed publish never loses what was read.
     Save-TimelineState $state $statePath
-    $doc = ConvertTo-TimelineDocument -State (Get-TimelineView $state) -Weights $weights -Cloud $cloud -Roots $Roots -Complete $complete -Now $Now -Days $days -ContextWindows (Get-ContextWindows $settings) -RoutineAliases (Get-RoutineAliases $settings) -DuetCredit (Get-DuetCredit $settings)
+    $doc = ConvertTo-TimelineDocument -State (Get-TimelineView $state) -Weights $weights -Cloud $cloud -Roots $Roots -Complete $complete -Now $Now -Days $days -ContextWindows (Get-ContextWindows $settings) -RoutineAliases (Get-RoutineAliases $settings) -DuetCredit $credit
     # For the main page's card, which the next collector run publishes.
     $duetPath = Join-Path $ConfigDir 'duet-credit.json'
     $summary = Get-DuetCreditSummary $doc $Now
@@ -1848,4 +1967,4 @@ function Invoke-AiUsageTimeline {
 
 Export-ModuleMember -Function Invoke-AiUsageTimeline, New-TimelineState, Read-TimelineState, Save-TimelineState, Update-FromTranscript,
     Update-TimelineTranscripts, Remove-OldTimelineData, Update-ServiceGaps, Get-ServiceUsage, Send-Timeline, Update-TimelineMeter, Get-CloudActivity, Get-CloudAliases, Get-CallPoints, Get-TimelineWeights,
-    ConvertTo-TimelineDocument, Get-RoutinePromptRules, Get-RoutineAliases, Update-RoutinePrompts, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Format-TaskLine, Update-TaskLines, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows, Save-TimelineBlocks, Get-WeekStart, Get-PublishFrom, Send-TimelineArchive, Start-ContextRebuild, Get-TimelineView, Get-DuetCredit, Get-ListCost, Get-DuetCreditSummary
+    ConvertTo-TimelineDocument, Get-RoutinePromptRules, Get-RoutineAliases, Update-RoutinePrompts, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Format-TaskLine, Update-TaskLines, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows, Save-TimelineBlocks, Get-WeekStart, Get-PublishFrom, Send-TimelineArchive, Start-ContextRebuild, Get-TimelineView, Get-DuetCredit, Get-ListCost, Get-DuetCreditSummary, Get-DuetReadings, Save-DuetReading

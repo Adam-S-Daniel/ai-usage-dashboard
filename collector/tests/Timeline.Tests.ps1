@@ -1321,6 +1321,75 @@ Describe 'Claude Duet credit' {
         $sum.week_end | Should -Be '2026-12-07T17:00:00Z'
         (Get-DuetCreditSummary $doc ([datetimeoffset]'2027-01-09T08:00:00Z')) | Should -Be $null
     }
+    It 'reads Duet''s own figure from the config and the saved file, inside the credit period only' {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N')); $null = New-Item -ItemType Directory $dir
+        $path = Join-Path $dir 'duet-readings.json'
+        '[[1796486400,10.5],[1700000000,1]]' | Set-Content $path
+        $given = '{"readings":[{"at":"2026-12-05T11:00:00-05:00","leftUsd":177.09},{"at":"2026-12-05T10:00:00-05:00","usedUsd":300},{"at":"2026-12-05T12:00:00","usedUsd":1},{"at":"2026-12-05T12:00:00Z","usedUsd":600}]}' | ConvertFrom-Json
+        $r = @(Get-DuetReadings $script:Credit $given $path 3>$null)
+        (@($r | ForEach-Object { "$($_[0])=$([Math]::Round($_[1], 2))" }) -join ',') | Should -Be '1796482800=300,1796486400=322.91'
+        @(Get-DuetReadings $script:Credit $null (Join-Path $dir 'none.json')).Count | Should -Be 0
+    }
+    It 'calibrates each week by Duet''s own figure and fills it up to its amount over the ratio' {
+        # $100 each; at 11:30 Duet says $250 used where the estimate has $200, so a ratio of 1.25 and $400 at list prices.
+        $st = New-DuetState '2026-12-01T10:00:00Z', '2026-12-01T11:00:00Z', '2026-12-01T12:00:00Z', '2026-12-01T13:00:00Z', '2026-12-01T14:00:00Z'
+        foreach ($time in '2026-12-08T10:00:00Z', '2026-12-08T11:00:00Z', '2026-12-08T12:00:00Z') { $st.rows["$(([datetimeoffset]$time).ToUnixTimeSeconds())|cse_d||claude-opus-5-5|high"] = @{ n = 1; k = @(0, 0, 0, 0, 10000000); tools = @{}; skills = @() } }
+        $c = [ordered]@{} + $script:Credit
+        $at = ([datetimeoffset]'2026-12-01T11:30:00Z').ToUnixTimeSeconds()
+        $c['readings'] = @(, @($at, 250.0))
+        $doc = Get-DuetDoc $st $c '2026-12-09T00:00:00Z'
+        # The next week has no reading of its own and takes the same ratio.
+        Get-Marks $doc | Should -Be '100,100,100,100,-,200,200,-'
+        $doc.duet_credit.readings[0][2] | Should -Be 200
+        $doc.duet_credit.ratios[0][1] | Should -Be 1.25
+        $doc.duet_credit.ratios[0][2] | Should -Be $at
+        Get-Marks (Get-DuetDoc $st $script:Credit '2026-12-09T00:00:00Z') | Should -Be '100,100,100,100,100,200,200,200'
+    }
+    It 'prefers a reading at least an hour old, and ignores one that is far off' {
+        $st = New-DuetState '2026-12-01T10:00:00Z', '2026-12-01T11:00:00Z', '2026-12-01T12:00:00Z', '2026-12-01T13:00:00Z'
+        $c = [ordered]@{} + $script:Credit
+        $c['readings'] = @(@(([datetimeoffset]'2026-12-01T11:30:00Z').ToUnixTimeSeconds(), 250.0), @(([datetimeoffset]'2026-12-01T13:30:00Z').ToUnixTimeSeconds(), 480.0))
+        (Get-DuetDoc $st $c '2026-12-01T14:00:00Z').duet_credit.ratios[0][1] | Should -Be 1.25
+        (Get-DuetDoc $st $c '2026-12-01T15:00:00Z').duet_credit.ratios[0][1] | Should -Be 1.2
+        $c['readings'] = @(, @(([datetimeoffset]'2026-12-01T11:30:00Z').ToUnixTimeSeconds(), 4.0))
+        $far = Get-DuetDoc $st $c '2026-12-02T00:00:00Z'
+        @($far.duet_credit.ratios).Count | Should -Be 0
+        $far.duet_credit.readings[0][2] | Should -Be 200
+    }
+    It 'gives the main page the calibrated figure, Duet''s latest reading, and when the week runs out at its pace' {
+        $st = New-DuetState '2026-12-01T10:00:00Z', '2026-12-01T11:00:00Z'
+        $c = [ordered]@{} + $script:Credit
+        $c['readings'] = @(, @(([datetimeoffset]'2026-12-01T11:30:00Z').ToUnixTimeSeconds(), 250.0))
+        $sum = Get-DuetCreditSummary (Get-DuetDoc $st $c '2026-12-01T17:00:00Z') ([datetimeoffset]'2026-12-01T17:00:00Z')
+        $sum.spent_usd | Should -Be 200
+        $sum.ratio | Should -Be 1.25
+        $sum.calibrated_usd | Should -Be 250
+        $sum.official_usd | Should -Be 250
+        $sum.official_at | Should -Be '2026-12-01T11:30:00Z'
+        $sum.projected_usd | Should -Be 1750
+        $sum.runs_out_at | Should -Be '2026-12-02T17:00:00Z'
+        # Too early in the week for a pace, and no reading: the estimate as it is.
+        $early = Get-DuetCreditSummary (Get-DuetDoc $st $script:Credit '2026-11-30T20:00:00Z') ([datetimeoffset]'2026-11-30T20:00:00Z')
+        $early.ratio | Should -Be 1
+        $early.projected_usd | Should -Be $null
+        $early.official_usd | Should -Be $null
+    }
+    It 'saves the usage endpoint''s figure for the credit when it reports one, when it changes and half-hourly' {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N')); $null = New-Item -ItemType Directory $dir
+        $path = Join-Path $dir 'duet-readings.json'
+        $src = { param([string]$at, $used, $limit = 500, [string]$reset = '2026-12-07T17:00:00Z', [string]$id = 'sample_name')
+            [ordered]@{ ok = $true; fetched_at = $at; other = @([ordered]@{ id = $id; limit_usd = $limit; used_usd = $used; remaining_usd = $null; resets_at = $reset }) } }
+        Save-DuetReading $script:Credit (& $src '2026-12-01T10:00:00Z' 100) '' $path
+        Save-DuetReading $script:Credit (& $src '2026-12-01T10:05:00Z' 100) '' $path
+        Save-DuetReading $script:Credit (& $src '2026-12-01T10:10:00Z' 101.5) '' $path
+        Save-DuetReading $script:Credit (& $src '2026-12-01T10:40:00Z' 101.5) '' $path
+        Save-DuetReading $script:Credit (& $src '2026-12-01T10:45:00Z' 200 250) '' $path
+        Save-DuetReading $script:Credit (& $src '2026-12-01T10:50:00Z' 200 500 '2026-12-04T17:00:00Z') '' $path
+        Save-DuetReading $script:Credit ([ordered]@{ ok = $false; fetched_at = '2026-12-01T10:55:00Z'; other = @() }) '' $path
+        Save-DuetReading $script:Credit (& $src '2026-12-01T11:00:00Z' 120 250 '2026-12-04T17:00:00Z' 'named') 'named' $path
+        $saved = Get-Content $path -Raw | ConvertFrom-Json
+        (@($saved | ForEach-Object { "$([datetimeoffset]::FromUnixTimeSeconds($_[0]).ToString('HH:mm'))=$($_[1])" }) -join ',') | Should -Be '10:00=100,10:10=101.5,10:40=101.5,11:00=120'
+    }
 }
 
 Describe 'History is never deleted' {
