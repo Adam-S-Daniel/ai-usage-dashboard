@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-1hrj24Ysn2uNfOHCs+ew8ZkMyWKLvnrqEpr4XfGgyzA='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-kt6oONk++sogseuu32oYILQBpVPvw4nqFmA/xDxJhjo='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="AI Usage">
@@ -390,11 +390,13 @@ function basisChoice(f) {
 }
 function basisNote(f, wins, key, shown) {
   if (shown.basis_window_days == null) return "";
-  const days = shown.basis_window_days, meter = shown.basis_meter_days;
+  const days = shown.basis_window_days, meter = shown.basis_meter_days, fade = shown.basis_fade_days;
   const short = meter != null && meter < days - 0.5 ? ` (the meter history covers ${f1(meter)} of them)` : "";
+  // A faded edge (skills-evals evals/forecast.yml basis_fade_share, sent as basis_fade_days) weighs data in full up to days - fade/2 back, then less to none at days + fade/2.
+  const faded = fade > 0 ? `, older data fading out between ${esc(+(days - fade / 2).toFixed(1))} and ${esc(+(days + fade / 2).toFixed(1))} days back` : "";
   const buttons = wins.length > 1 ? wins.map((w) => `<button data-basis="${esc(w)}" aria-pressed="${w === key}">${esc(w)} days${String(f.basis_window_days) === w ? " (default)" : ""}</button>`).join("") : "";
   return (buttons ? `<div class="seg" role="group" aria-label="Basis window">Basis ${buttons}</div>` : "") +
-    `<div class="sub">Rates average the last ${esc(days)} days of data${short}.</div>`;
+    `<div class="sub">Rates average the last ${esc(days)} days of data${faded}${short}.</div>`;
 }
 
 // How the forecast's weekly averages relate to the loop spend above (this week so far) and what "non-eval use" holds.
@@ -670,6 +672,7 @@ function validateUsage(doc) {
       need(obj(f) && when(f.as_of), q + ".forecast");
       opt(f.basis_window_days, (v) => num(v) && v >= 1, q + ".forecast.basis_window_days");
       opt(f.basis_meter_days, num, q + ".forecast.basis_meter_days");
+      opt(f.basis_fade_days, (v) => num(v) && v >= 0, q + ".forecast.basis_fade_days");
       for (const k of ["keep_up_points_per_week", "capacity_points_per_week", "non_eval_points_per_week"]) n(f[k], "forecast." + k);
       for (const k of ["loop_jobs_points_per_week", "improve_points_per_week"]) opt(f[k], num, `${q}.forecast.${k}`);
       need(num(f.open_subjects) && f.open_subjects >= 0, q + ".forecast.open_subjects");
