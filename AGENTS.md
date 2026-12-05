@@ -72,7 +72,7 @@ Workflows name actions by release tag; [`.github/workflows/actions.lock`](.githu
 
 ### One order for every dimension
 
-A list of a dimension's values (axis, table, legend, totals and every level nested under them, stack, readout) takes its order from `groups()` or `sortKeys()` in `week.html`, never from its own sort; sorting by use only chooses which values to keep. Fixed orders are in `ORDERS`. The lines between the `the one order` markers are the same in `index.html` and `week.html` (a test compares them): each page is one inline script under a CSP hash, so change both and update both hashes.
+A list of a dimension's values (axis, table, legend, stack, readout) takes its order from `groups()` or `sortKeys()` in `week.html`, never from its own sort; sorting by use only chooses which values to keep. The one exception is Totals and every level nested under them (`outline()`): each level runs largest share first, as its bars read, and lines with the same share keep the `sortKeys()` order. Fixed orders are in `ORDERS`. The lines between the `the one order` markers are the same in `index.html` and `week.html` (a test compares them): each page is one inline script under a CSP hash, so change both and update both hashes.
 
 ### One order of categories on the Week page
 
