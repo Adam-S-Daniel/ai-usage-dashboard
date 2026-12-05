@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-XBFD1fiOHO/Ukj9UkK5jJ5qrk3O85aJa75g1TiRvW+8=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-xIiRqVxja+gKKOyi/8/OHQeMIu3wNcAD0qQo6RhPsF4=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -307,7 +307,7 @@ function projectOf(s) {
 // sessions say, or its repository does (the project of the same name, unless another holds more of that repository's
 // sessions; else the one its sessions name). Sessions "name" a project with at least FILE_LEAST of them and FILE_SHARE
 // of those that name any. Only a log's own project is evidence, so one filing never leads to another. Routine and
-// repository that disagree, or anything short of this, stay "No project".
+// repository that disagree, or anything short of this, are left to placeProjects().
 const FILE_SHARE = 0.9, FILE_LEAST = 2;
 function agreed(counts) {
   let total = 0, best = null, most = 0;
@@ -335,7 +335,7 @@ function projectFiler(sessions) {
     return agreed(seen);
   };
   const ofRoutine = (name) => (name ? agreed(routines.get(name)) : null);
-  return (s, routine) => {
+  const file = (s, routine) => {
     if (!s) { const p = ofRoutine(routine); return p ? { name: p, why: "by its routine" } : null; }
     if (s.project) return null;
     if (isDuets(s)) return { name: "Claude Duet", why: "as Duet’s work" };
@@ -346,6 +346,50 @@ function projectFiler(sessions) {
     const others = s.prs.map((p) => p.slice(p.indexOf("/") + 1, p.indexOf("#"))).filter(Boolean).map(ofRepo);
     return others.some((p) => p && p !== name) ? null : { name, why: run ? "by its routine" : "by its repository" };
   };
+  file.ofRepo = ofRepo;
+  return file;
+}
+// What no rule above files is still placed as far as other facts go, in the Project slice only: it stands under its
+// routine's name, else its repository's. Returns null when it has neither.
+function standsAs(e) {
+  const s = e.session;
+  if (s?.project) return null;
+  const routine = e.routine?.name || s?.routine;
+  if (routine && routine !== UNNAMED) return "Routine · " + routine;
+  const repo = s ? repoOf(s) : "No repo";
+  return repo === "No repo" ? null : "Repo · " + repo;
+}
+// The project all the cloud traces near five inferred minutes point at, or null when there is none, two of them differ,
+// or any one points nowhere. The traces counted are those that made the use "the cloud's" (see infer()). A trace points
+// where its session's log or filing says, else where each of its repositories is filed.
+function guessedProject(t, doc, file, sessions) {
+  const found = new Set();
+  for (const [, times, , key, repos] of doc.cloud) {
+    if (!times.some((at) => floorTo(at - CLOUD_NEAR, BUCKET) <= t && t <= at + CLOUD_NEAR)) continue;
+    const s = key ? sessions.get(key) : null;
+    const known = s && (isDuets(s) ? "Claude Duet" : s.project || file(s)?.name);
+    if (known) found.add(known);
+    else if (repos?.length) for (const r of repos) found.add(file.ofRepo(r));
+    else found.add(null);
+    if (found.size > 1 || found.has(null)) return null;
+  }
+  return found.size === 1 ? [...found][0] : null;
+}
+// Marks each entry with where the Project slice puts it: `filed` (a project, from the entry's own facts), `stands` (a
+// routine or repository by name) or `timed` (inferred cloud use, from the traces around it). Nothing is stored.
+function placeProjects(doc, all) {
+  const file = projectFiler(doc.sessions), sessions = new Map(doc.sessions.filter((s) => s.key).map((s) => [s.key, s]));
+  for (const e of all) {
+    if (e.inferred) {
+      const to = e.surface === "guess" ? guessedProject(e.t, doc, file, sessions) : null;
+      // A lane of its own for each project, so one lane never mixes two.
+      if (to) { e.timed = to; e.lane = "inferred/cloud/" + to; }
+      continue;
+    }
+    const filed = file(e.session, e.routine?.name);
+    if (filed) e.filed = filed;
+    else { const as = standsAs(e); if (as) e.stands = as; }
+  }
 }
 const effortName = (e) => e || "None";
 // The skills the log put on a row's calls, without their plugin names. A row with several is one group of its own,
@@ -434,12 +478,13 @@ const ORDERS = {
 
 // The group an entry falls in under one dimension.
 function keyOf(e, dim) {
+  if (dim === "project" && e.timed) return e.timed;
   if (e.inferred) return e.surface === "guess" ? GUESS : NONE;
   const s = e.session;
   switch (dim) {
     case "surface": return e.surface;
     case "parent": return e.parent;
-    case "project": return e.filed ? e.filed.name : s ? projectOf(s) : "No project";
+    case "project": return e.filed ? e.filed.name : e.stands ? e.stands : s ? projectOf(s) : "No project";
     case "repo": return s ? repoOf(s) : "No repo";
     case "skill": return skillsOf(e);
     case "sched": return isScheduled(e) ? "Scheduled" : isEntry(e.parent) ? "Script-run, unknown" : "On demand";
@@ -471,7 +516,7 @@ function groups(dim, all) {
 function makeGroups(dim, all) {
   const order = Object.hasOwn(ORDERS, dim) ? ORDERS[dim] : null;
   const total = new Map();
-  for (const e of all) if (!e.inferred) { const k = keyOf(e, dim); total.set(k, (total.get(k) || 0) + e.points); }
+  for (const e of all) if (!e.inferred || (dim === "project" && e.timed)) { const k = keyOf(e, dim); total.set(k, (total.get(k) || 0) + e.points); }
   const byUse = [...total].sort((a, b) => b[1] - a[1] || compareText(a[0], b[0])).map(([k]) => k);
   const nth = (i) => (i >= 0 && i < 8 ? `var(--c${i})` : "var(--other)");
   let named;
@@ -549,7 +594,7 @@ function validate(doc) {
   need(duet == null || (obj(duet) && ["start", "reset", "until", "hide_after", "weekly_usd"].every((k) => num(duet[k]))), "duet_credit");
   // Window sizes the collector was told about (config.json timeline.contextWindows): model name to tokens.
   need(doc.context_windows == null || (obj(doc.context_windows) && Object.keys(doc.context_windows).length <= 20 && Object.entries(doc.context_windows).every(([k, v]) => k.length <= 80 && num(v) && v >= 1000)), "context_windows");
-  list(doc.cloud, "cloud", MAX_LIST, (c) => Array.isArray(c) && ostr(c[3]) && str(c[0]) && Array.isArray(c[1]) && c[1].length <= 6000 && c[1].every(num) && Array.isArray(c[2]) && c[2].length <= 8 && c[2].every(str));
+  list(doc.cloud, "cloud", MAX_LIST, (c) => Array.isArray(c) && ostr(c[3]) && str(c[0]) && Array.isArray(c[1]) && c[1].length <= 6000 && c[1].every(num) && Array.isArray(c[2]) && c[2].length <= 8 && c[2].every(str) && (c[4] == null || (Array.isArray(c[4]) && c[4].length <= 8 && c[4].every(str))));
   list(doc.routines, "routines", MAX_LIST, (c) => Array.isArray(c) && num(c[0]) && num(c[1]) && ostr(c[2]) && ostr(c[3]) && onum(c[4]));
   return doc;
 }
@@ -1581,6 +1626,8 @@ function card(r) {
   if (r.agent) meta.push(`${r.agent.type || "subagent"} of “${sessionName(s)}”`);
   if (s && !r.agent) meta.push([s.project ? projectOf(s) : null, s.repo, s.branch, s.root === "cloud" ? "cloud" : s.root, s.scheduled ? "scheduled" : null].filter(Boolean).join(" · "));
   if (r.filed && !r.agent) meta.push(`Project “${r.filed.name}”, filled in ${r.filed.why}: ${r.routine ? "no session log names one" : "its log names no project"}`);
+  if (r.stands && !r.agent) meta.push(`No project on record: shown under its ${r.stands.startsWith("Routine") ? "routine" : "repository"}`);
+  if (r.timed) meta.push(`Project “${r.timed}”, placed by timing: every cloud trace around it points there`);
   if (r.skills.length) meta.push("skills: " + r.skills.join(", "));
   if (logged && (r.client || r.trigger)) meta.push([appOf(r), r.client ? (r.trigger && r.trigger !== "human" ? "last prompt from " : "driven from ") + named(CLIENTS, r.client) : "", r.session.remote ? "Remote Control" : "", r.trigger ? "started by " + named(TRIGGERS, r.trigger).toLowerCase() : ""].filter(Boolean).join(" · "));
   if (s && s.from_task && !r.agent) meta.push(`task: “${s.title}”`);
@@ -1658,12 +1705,12 @@ function draw() {
     (state.err ? `<p class="warn">▲ Refresh failed: ${esc(state.err)}</p>` : "") +
     (missing.length ? `<p class="warn">▲ Not read last run: ${esc(missing.join(", "))}</p>` : "") +
     (m.unmetered ? '<p class="sub">No meter readings from this week: the figures are estimates from the logs, not held to the meter.</p>' : "") +
-    `<div class="sums"><span>Logged <b>≈${share((e) => !e.inferred && !e.traced)}%</b></span>${m.traced > 0 ? `<span>Traced <b>≈${share((e) => e.traced)}%</b></span>` : ""}<span>Inferred <b>≈${share((e) => e.inferred)}%</b></span>${state.order.includes("project") ? `<span>Project filled in <b>≈${share((e) => e.filed)}%</b></span>` : ""}${m.scale < 0.995 ? `<span>Scaled <b>×${m.scale.toFixed(2)}</b></span>` : ""}</div>` +
+    `<div class="sums"><span>Logged <b>≈${share((e) => !e.inferred && !e.traced)}%</b></span>${m.traced > 0 ? `<span>Traced <b>≈${share((e) => e.traced)}%</b></span>` : ""}<span>Inferred <b>≈${share((e) => e.inferred)}%</b></span>${state.order.includes("project") ? `<span>Project filled in <b>≈${share((e) => e.filed)}%</b></span><span>Placed by timing <b>≈${share((e) => e.timed)}%</b></span>` : ""}${m.scale < 0.995 ? `<span>Scaled <b>×${m.scale.toFixed(2)}</b></span>` : ""}</div>` +
     duetBlock(duetWeek(doc, m.week, Date.now() / 1000)) +
     weekCharts(m) + totals(meterParts(m), "w", "week, % of meter") + crossTab(m) + topList(m) + zoom(m) +
     `<details${state.about ? " open" : ""}><summary data-about="1">About these numbers</summary>
       <p class="sub">The red line is the account meter. Tokens, models, effort and titles come from session logs. Percent of week is estimated with weights measured on one account (${esc(doc.weights || "?")}), then scaled to fit the meter: ×${m.scale.toFixed(2)} this week, applied to every logged figure.</p>
-      <p class="sub">Project: where a session’s log names none, it is filed by what else is known about it (Duet’s work, its routine, or its repository) when that is clear, and its card says so. Use with no log stays “Cloud, inferred” or “Not logged”.</p>
+      <p class="sub">Project: where a session’s log names none, it is filed by what else is known about it (Duet’s work, its routine, or its repository) when that is clear; what is left stands under its routine’s or repository’s name. Use inferred to be the cloud’s is placed by timing when every cloud trace around it points at one project, and stays “Cloud, inferred” otherwise. Use with no trace stays “Not logged”. A card says how its project was found.</p>
       <p class="sub">Confidence is about the percent of week, not the token counts. <span class="conf high">high</span> under 25% of the estimate rests on assumed weights · <span class="conf medium">medium</span> 25% to under 75%, or priced from a routine’s cost · <span class="conf low">low</span> 75% or more, no weight, or inferred from the meter</p>
       <p class="sub">Cost per call is the estimate before that scaling, in dollars at $${doc.usd_per_point.toFixed(2)} for 1% of the week, averaged over the calls one piece of work made on one model, at one effort and prompt size, in five minutes.</p>
       <p class="sub">“Inferred” is meter rise that no log within six hours can cover. “Traced” is such a rise put down to one cloud session: the service counted more tokens for that session than its log shows, and it was the only session with such a difference within fifteen minutes; its model and effort are not known. With two or more candidates, or none, the rise stays inferred. A session that is none of the named surfaces is shown by the entrypoint label its log carries, such as sdk-cli, or as “No entrypoint label”. Dashed line: even pace. Dotted line: Fable. “Driven from” is the client a person’s prompt came from; turns nothing human started read “No person”. “Skill” is the one the log puts on a call, counted for the five minutes of that session, agent, model, effort and prompt size it falls in, not the whole session; two or more together are a group of their own. “Routine” is the named schedule that started a session: a cloud run’s name is the one its session is titled with, a scheduled task on this machine names itself, and scheduled work with no name on record reads “Unnamed routine”. Codex and claude.ai chats leave no log, so they are not shown.</p></details>` + sheet(m);
@@ -2359,11 +2406,7 @@ function adopt(doc) {
   state.split = infer(doc, list);
   state.all = list.concat(state.split.extra, state.split.traced).sort((a, b) => a.t - b.t);
   // Marked on the entries themselves, which the climb's parts point back to. The sessions keep what their logs said.
-  const file = projectFiler(doc.sessions);
-  for (const e of state.all) {
-    const filed = e.inferred ? null : file(e.session, e.routine?.name);
-    if (filed) e.filed = filed;
-  }
+  placeProjects(doc, state.all);
 }
 
 async function fetchDoc(ref) {
