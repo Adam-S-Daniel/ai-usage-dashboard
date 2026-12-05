@@ -361,6 +361,14 @@ Describe 'Get-CloudActivity' {
         $c.sessions[0].id | Should -Be (Get-TestHash 'cse_01abc')
         $c.sessions[0].times.Count | Should -Be 2
     }
+    It 'knows a cloud session by the hash its own events name it by' {
+        $dir = New-Dir
+        $hex = (Get-TestHash 'log-id').ToLowerInvariant()
+        Write-Lines (Join-Path $dir "events/2026-10/cloud-skills/$hex.jsonl") ('{"ts":"2026-10-03T10:00:00Z","session":"' + $hex + '","surface":"cloud"}')
+        $c = Get-CloudActivity -Clone $dir -Since ([datetimeoffset]'2026-09-30T00:00:00Z') -Aliases @{ $hex = 'cse_01abc' }
+        $c.sessions.Count | Should -Be 1
+        $c.sessions[0].id | Should -Be (Get-TestHash 'cse_01abc')
+    }
 }
 
 Describe 'Project and schedule' {
@@ -465,6 +473,28 @@ Describe 'Update-TimelineCloud' {
         # Nothing new: the list is read, no log is asked for again.
         $before = $asked.Count
         $null = Update-TimelineCloud -State $st -Fetch (New-CloudFetch $asked) -Now $script:Now -Days 7
+        @($asked | Select-Object -Skip $before | Where-Object { $_ -like '*teleport*' }).Count | Should -Be 0
+    }
+    It 'learns from a cloud session''s log the name its events give it, and asks an older session''s first page once' {
+        $asked = [Collections.Generic.List[string]]::new()
+        $fetch = {
+            param($Path)
+            $asked.Add($Path)
+            if ($Path -like 'v1/code/sessions[?]*') { return @{ status = 200; body = @{ data = @(@{ id = 'cse_new'; last_event_at = '2026-10-04T11:00:00Z' }, @{ id = 'cse_old'; last_event_at = '2026-10-04T11:00:00Z' }) } } }
+            if ($Path -like '*subagents=true*') { return @{ status = 200; body = @{ data = @() } } }
+            $sid = if ($Path -like '*cse_new/*') { 'log-new' } else { 'log-old' }
+            @{ status = 200; body = @{ data = @(@{ created_at = '2026-10-04T10:30:00Z'; payload = @{ type = 'system'; sessionId = $sid } }) } }
+        }.GetNewClosure()
+        $st = New-TimelineState
+        # Read before names were kept: up to date, so its log is not read again in full.
+        $st['cloud'] = @{ cse_old = @{ id = '1'; first = $false; cursor = $null; sub_cursor = $null; at = (ConvertTo-Epoch '2026-10-04T11:00:00Z'); facts = 3 } }
+        $null = Update-TimelineCloud -State $st -Fetch $fetch -Now $script:Now -Days 7
+        $map = Get-CloudAliases $st
+        $map[(Get-TestHash 'log-new').ToLowerInvariant()] | Should -Be 'cse_new'
+        $map[(Get-TestHash 'log-old').ToLowerInvariant()] | Should -Be 'cse_old'
+        @($asked | Where-Object { $_ -like '*cse_old/*limit=20*' }).Count | Should -Be 1
+        $before = $asked.Count
+        $null = Update-TimelineCloud -State $st -Fetch $fetch -Now $script:Now -Days 7
         @($asked | Select-Object -Skip $before | Where-Object { $_ -like '*teleport*' }).Count | Should -Be 0
     }
     It 'shows a session labeled as Claude Duet as its own surface' {

@@ -649,6 +649,7 @@ function Update-FromCloudSession {
                 if (-not (Get-Key $e 'timestamp')) { $e['timestamp'] = Get-Key $row 'created_at' }
                 $agent = if ($side) { [string]((Get-Key $e 'agentId') ?? (Get-Key $row 'session_agent_id')) } else { '' }
                 $agent = $agent -replace '[^A-Za-z0-9_-]', ''
+                if (-not $side) { Add-CloudAlias $Record $e }
                 Add-TranscriptEntry -State $State -Entry $e -Source $Record -SessionId $id -AgentId $agent -Root 'cloud'
             }
             $next = [string](Get-Key $r.body 'next_cursor')
@@ -861,6 +862,18 @@ function Update-TimelineCloud {
         if ((Update-FromCloudFacts $State $session.id $record $Fetch) -in 401, 429) { break }
         $asked++
     }
+    # Sessions read before their events' names were kept get them from their log's first page, a few dozen a run.
+    $named = 0
+    foreach ($session in $listed) {
+        $record = $State.cloud[$session.id]
+        if (-not $record -or -not $record.at -or (Get-Key $record 'named')) { continue }
+        if ($named -ge 60 -or $watch.Elapsed.TotalSeconds -ge $BudgetSeconds / 2) { break }
+        $r = & $Fetch ((Get-CloudLogPath $session.id $false $null) -replace 'limit=1000', 'limit=20')
+        if ($r.status -in 401, 429) { break }
+        if ($r.status -eq 200) { foreach ($row in @(Get-Key $r.body 'data')) { $e = Get-Key $row 'payload'; if ($null -ne $e) { Add-CloudAlias $record $e } } }
+        if ($r.status -in 200, 403, 404) { $record['named'] = $true }
+        $named++
+    }
     $done = 0
     $queue = @($todo)
     $State['cloud_pending'] = $queue.Count
@@ -893,7 +906,7 @@ function Update-TimelineCloud {
         if ($status -in 401, 429) { throw "timeline: cloud session log failed (HTTP $status)" }
         # Read to the end, or refused for good (a session bound to another device, say): not asked for again until it
         # moves. A server error or a log with pages left is taken up again next run.
-        if ($status -in 200, 403, 404) { $record.at = $session.at; $record['facts'] = 3 }
+        if ($status -in 200, 403, 404) { $record.at = $session.at; $record['facts'] = 3; $record['named'] = $true }
         $done++
         if ($State.sessions.Contains($session.id)) { Set-CloudSessionFacts $State.sessions[$session.id] $session }
         if ($status -in 200, 403, 404) { $State['cloud_pending']-- }
@@ -1121,8 +1134,32 @@ function Read-JsonLines([string]$Path) {
 
 # Cloud sessions leave no transcript here. The usage-events clone holds two traces of them: guidance and skill events
 # (a session was running at that time; no tokens) and the routine fire ledger (start, finish and dollar cost).
+# A cloud session's events (written by its own hooks) name it by the first 16 hex of the sha256 of its log's sessionId,
+# never by its cse_ id. Its log's entries carry that sessionId, so reading the log is what ties the two together.
+function Get-SessionIdHash([string]$Text) {
+    [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Text))).Substring(0, 16).ToLowerInvariant()
+}
+
+function Add-CloudAlias($Record, $Entry) {
+    $sid = [string](Get-Key $Entry 'sessionId')
+    if (-not $sid) { return }
+    $hash = Get-SessionIdHash $sid
+    $list = @(@(Get-Key $Record 'aliases') | Where-Object { $_ })
+    # A resumed or compacted log can start a new sessionId; a few are kept.
+    if ($list -contains $hash -or $list.Count -ge 16) { return }
+    $Record['aliases'] = @($list + $hash)
+}
+
+# Event name -> session id: cloud sessions by what their logs showed, and sessions read here by their own id.
+function Get-CloudAliases($State) {
+    $map = @{}
+    if (Get-Key $State 'cloud') { foreach ($id in @($State.cloud.Keys)) { foreach ($h in @(Get-Key $State.cloud[$id] 'aliases')) { if ($h) { $map[[string]$h] = [string]$id } } } }
+    if (Get-Key $State 'sessions') { foreach ($id in @($State.sessions.Keys)) { if ($id -match '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') { $map[(Get-SessionIdHash $id)] = [string]$id } } }
+    $map
+}
+
 function Get-CloudActivity {
-    param([string]$Clone, [datetimeoffset]$Since)
+    param([string]$Clone, [datetimeoffset]$Since, [hashtable]$Aliases = @{})
     $sessions = @{}
     $routines = @{}
     $from = $Since.ToUnixTimeSeconds()
@@ -1137,9 +1174,11 @@ function Get-CloudActivity {
                 foreach ($e in Read-JsonLines $file.FullName) {
                     $id = [string](Get-Key $e 'session'); $t = ConvertTo-Epoch (Get-Key $e 'ts')
                     if (-not $id -or $null -eq $t -or $t -lt $from) { continue }
-                    # The session list names a cloud session cse_..., where an event may carry the same id as session_...:
-                    # one form, so that a trace is known by the same key as the session's record.
-                    if ($id.StartsWith('session_')) { $id = 'cse_' + $id.Substring(8) }
+                    # An event names its session by a hash of the log's sessionId (see Get-CloudAliases), or by an id of the
+                    # form session_... where the session list says cse_...: one form, so that a trace is known by the same
+                    # key as the session's record.
+                    if ($Aliases.Contains($id)) { $id = $Aliases[$id] }
+                    elseif ($id.StartsWith('session_')) { $id = 'cse_' + $id.Substring(8) }
                     # Only the moments a session left a trace: a session can sit idle for days between them.
                     if (-not $sessions.Contains($id)) {
                         $sessions[$id] = @{ id = Get-ShortHash $id; times = [Collections.Generic.SortedSet[long]]::new(); skills = [Collections.Generic.SortedSet[string]]::new(); surface = 'cloud' }
@@ -1318,7 +1357,7 @@ function Save-TimelineBlocks {
         $path = Join-Path $ArchiveDir ('block-' + [datetimeoffset]::FromUnixTimeSeconds($week).UtcDateTime.ToString('yyyy-MM-dd') + '.json')
         if (Test-Path -LiteralPath $path) { continue }
         $null = New-Item -ItemType Directory -Force -Path $ArchiveDir
-        $cloud = Get-CloudActivity -Clone $Clone -Since ([datetimeoffset]::FromUnixTimeSeconds($week))
+        $cloud = Get-CloudActivity -Clone $Clone -Since ([datetimeoffset]::FromUnixTimeSeconds($week)) -Aliases (Get-CloudAliases $State)
         $doc = ConvertTo-TimelineDocument -State $State -Weights $Weights -Cloud $cloud -Roots @() -Complete $true -Now $Now -Days $Days -ContextWindows $ContextWindows -RoutineAliases $RoutineAliases -DuetCredit $DuetCredit -From $week -To ($week + $script:WeekSeconds)
         Write-JsonFile $doc $path
     }
@@ -1740,7 +1779,7 @@ function Invoke-AiUsageTimeline {
     Update-RoutinePrompts $state @(Get-RoutinePromptRules $settings)
     Add-LiveBridges $state $Roots
     $clone = [string](Get-Key (Get-Key $Config 'meterHistory') 'clone')
-    $cloud = Get-CloudActivity -Clone $clone -Since ([datetimeoffset]::FromUnixTimeSeconds((Get-PublishFrom $Now $days)))
+    $cloud = Get-CloudActivity -Clone $clone -Since ([datetimeoffset]::FromUnixTimeSeconds((Get-PublishFrom $Now $days))) -Aliases (Get-CloudAliases $state)
     # Cloud sessions: on unless config.json "timeline" has "cloud": false, and only when the caller can sign requests.
     if ($CloudFetch -and (Get-Key $settings 'cloud') -ne $false) {
         $cloudRoot = @{ name = 'cloud sessions'; ok = $true }
@@ -1803,5 +1842,5 @@ function Invoke-AiUsageTimeline {
 }
 
 Export-ModuleMember -Function Invoke-AiUsageTimeline, New-TimelineState, Read-TimelineState, Save-TimelineState, Update-FromTranscript,
-    Update-TimelineTranscripts, Remove-OldTimelineData, Update-ServiceGaps, Get-ServiceUsage, Send-Timeline, Update-TimelineMeter, Get-CloudActivity, Get-CallPoints, Get-TimelineWeights,
+    Update-TimelineTranscripts, Remove-OldTimelineData, Update-ServiceGaps, Get-ServiceUsage, Send-Timeline, Update-TimelineMeter, Get-CloudActivity, Get-CloudAliases, Get-CallPoints, Get-TimelineWeights,
     ConvertTo-TimelineDocument, Get-RoutinePromptRules, Get-RoutineAliases, Update-RoutinePrompts, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Format-TaskLine, Update-TaskLines, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows, Save-TimelineBlocks, Get-WeekStart, Get-PublishFrom, Send-TimelineArchive, Start-ContextRebuild, Get-TimelineView, Get-DuetCredit, Get-ListCost, Get-DuetCreditSummary
