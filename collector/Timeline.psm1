@@ -641,52 +641,88 @@ function ConvertFrom-CloudHistoryRow($Row) {
     $e = Get-Key $Row 'payload'
     if ($e -isnot [Collections.IDictionary]) { return $null }
     if (-not (Get-Key $e 'timestamp')) { $e['timestamp'] = Get-Key $Row 'created_at' }
-    $names = @{ request_id = 'requestId'; agent_id = 'agentId'; subagent_type = 'attributionAgent'; tool_use_result = 'toolUseResult' }
+    $names = @{ request_id = 'requestId'; agent_id = 'agentId'; subagent_type = 'attributionAgent'; tool_use_result = 'toolUseResult'; session_id = 'sessionId' }
     foreach ($k in $names.Keys) { if ($null -ne (Get-Key $e $k) -and $null -eq (Get-Key $e $names[$k])) { $e[$names[$k]] = $e[$k] } }
     $e
 }
 
 # Counts what a session's whole history holds that its teleport-events read did not: the requests from before its last
 # compaction, in the main loop and its subagents, and the project named in its first prompt. A request already counted
-# is skipped whole, so its tools are not counted twice. Prompt marks are left to teleport-events: a person's prompt in
-# events carries no origin to tell it by. With -FactsOnly it reads only the project. A long history is read over
-# several runs from the cursor kept in hist_cursor. Returns 200 when read to the end, 206 with pages left, else the status.
+# is skipped whole, so its tools are not counted twice; one older than $Cut is skipped too, since its rows may already
+# have been pruned (see Remove-OldTimelineData). Prompt marks are left to teleport-events: a person's prompt in events
+# carries no origin to tell it by. The main loop's rows also name the log's sessionId, which a compaction can change, so
+# traces from before it are joined too (see Add-CloudAlias). With -FactsOnly it reads only the first page, which holds
+# the first prompt. A long history is read over several runs from the cursor kept in hist_cursor; the requests counted on
+# the last page read are kept in hist_tail, so a request whose rows a page break splits is still counted once. A saved
+# cursor the server no longer takes (400) is dropped and the history read again from its start, once. Returns 200 when
+# read to the end, 206 with pages left, else the status (400 with no saved cursor: there is no history to read).
 function Update-FromCloudHistory {
-    param($State, [string]$Id, $Record, [scriptblock]$Fetch, [int]$MaxPages = 20, $Ready = @{}, [switch]$FactsOnly)
+    param($State, [string]$Id, $Record, [scriptblock]$Fetch, [int]$MaxPages = 20, $Ready = @{}, [switch]$FactsOnly, [long]$Cut = 0)
+    if ($FactsOnly) { $MaxPages = 1 }
     $cursor = if ($FactsOnly) { $null } else { [string](Get-Key $Record 'hist_cursor') }
     $mine = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    if ($cursor) { foreach ($rid in @(Get-Key $Record 'hist_tail')) { if ($rid) { $null = $mine.Add([string]$rid) } } }
+    $restarted = $false
     for ($page = 0; $page -lt $MaxPages; $page++) {
         $path = Get-CloudHistoryPath $Id $cursor
         $r = if ($Ready.Contains($path)) { $Ready[$path] } else { & $Fetch $path }
         $Ready.Remove($path)
+        if ($r.status -eq 400 -and $cursor -and -not $restarted) {
+            # From the start again: what this read counted so far is in seen, and is skipped like the rest.
+            $restarted = $true; $cursor = $null; $mine.Clear(); $page--
+            $Record['hist_cursor'] = $null; $Record['hist_tail'] = $null
+            continue
+        }
         if ($r.status -ne 200) { return $r.status }
+        $tail = [Collections.Generic.List[string]]::new()
         foreach ($row in @(Get-Key $r.body 'data')) {
             $e = ConvertFrom-CloudHistoryRow $row
             if ($null -eq $e) { continue }
             $agent = ([string](Get-Key $e 'agentId')) -replace '[^A-Za-z0-9_-]', ''
+            if (-not $agent) { Add-CloudAlias $Record $e }
             $type = [string](Get-Key $e 'type')
             if ($type -eq 'user' -and -not $agent) {
                 if ($State.sessions.Contains($Id)) { Add-ProjectRef $State $State.sessions[$Id] $e }
             }
             elseif ($type -eq 'assistant' -and -not $FactsOnly) {
+                $at = ConvertTo-Epoch (Get-Key $e 'timestamp')
+                if ($Cut -and $null -ne $at -and $at -lt $Cut) { continue }
                 $msg = Get-Key $e 'message'
                 $rid = [string]((Get-Key $e 'requestId') ?? (Get-Key $msg 'id') ?? (Get-Key $e 'uuid'))
                 if (-not $rid -or ($State.seen.Contains($rid) -and -not $mine.Contains($rid))) { continue }
                 $null = $mine.Add($rid)
+                if (-not $tail.Contains($rid)) { $tail.Add($rid) }
                 Add-TranscriptEntry -State $State -Entry $e -Source $Record -SessionId $Id -AgentId $agent -Root 'cloud'
             }
         }
         $next = [string](Get-Key $r.body 'next_cursor')
-        if (-not $next) { if (-not $FactsOnly) { $Record['hist_cursor'] = $null }; return 200 }
+        if (-not $next) {
+            if (-not $FactsOnly) { $Record['hist_cursor'] = $null; $Record['hist_tail'] = $null }
+            return 200
+        }
         $cursor = $next
-        if (-not $FactsOnly) { $Record['hist_cursor'] = $next }
+        if (-not $FactsOnly) { $Record['hist_cursor'] = $next; $Record['hist_tail'] = @($tail) }
     }
-    206
+    if ($FactsOnly) { 200 } else { 206 }
+}
+
+# The history is read until it is had, refused for good, or has failed $script:HistoryTries runs in a row; a server that
+# keeps failing must not leave the session waiting on it forever. Returns the status to report for the session's read:
+# 200 when the history is settled, 206 with pages left, 401 or 429 to stop the run, else the failure.
+$script:HistoryTries = 3
+function Resolve-CloudHistory($Record, [int]$Status) {
+    if ($Status -in 200, 400, 403, 404) { $Record['history'] = $false; $Record['hist_fail'] = $null; return 200 }
+    if ($Status -eq 206) { $Record['hist_fail'] = $null; return 206 }
+    if ($Status -in 401, 429) { return $Status }
+    $tries = [int](Get-Key $Record 'hist_fail') + 1
+    if ($tries -ge $script:HistoryTries) { $Record['history'] = $false; $Record['hist_fail'] = $null; $Record['hist_cursor'] = $null; $Record['hist_tail'] = $null; return 200 }
+    $Record['hist_fail'] = $tries
+    $Status
 }
 
 # $Ready holds pages fetched ahead of time, by their request path (see Update-TimelineCloud); each is used once.
 function Update-FromCloudSession {
-    param($State, $Session, $Record, [scriptblock]$Fetch, [int]$MaxPages = 20, $Ready = @{})
+    param($State, $Session, $Record, [scriptblock]$Fetch, [int]$MaxPages = 20, $Ready = @{}, [long]$Cut = 0)
     $id = $Session.id
     $more = $false
     # No saved cursor: teleport-events will start at the last compaction, so the history is owed (it stays owed until read).
@@ -719,11 +755,12 @@ function Update-FromCloudSession {
     }
     # Only once teleport-events is read to its end: a page of it read after the history would count its tools again.
     if ((Get-Key $Record 'history') -and -not $more) {
-        $h = Update-FromCloudHistory -State $State -Id $id -Record $Record -Fetch $Fetch -MaxPages $MaxPages -Ready $Ready
-        # No history to be had (refused or gone) is the same as none left; any other failure is asked again next run.
-        if ($h -in 200, 403, 404) { $Record['history'] = $false }
-        elseif ($h -eq 206) { $more = $true }
-        else { return $h }
+        $h = Update-FromCloudHistory -State $State -Id $id -Record $Record -Fetch $Fetch -MaxPages $MaxPages -Ready $Ready -Cut $Cut
+        # No history to be had (refused or gone) is the same as none left; any other failure is asked again next run,
+        # up to $script:HistoryTries runs (see Resolve-CloudHistory).
+        $h = Resolve-CloudHistory $Record $h
+        if ($h -eq 206) { $more = $true }
+        elseif ($h -ne 200) { return $h }
     }
     if ($more) { 206 } else { 200 }
 }
@@ -946,6 +983,22 @@ function Update-TimelineCloud {
         if ($r.status -in 200, 403, 404) { $record['named'] = $true }
         $named++
     }
+    # Sessions read before their whole history was read get it now, a few a run: up-to-date sessions only, since one
+    # still to be read gets its history when teleport-events is read to its end (see Update-FromCloudSession).
+    $keepCut = $Now.ToUnixTimeSeconds() - $script:KeepDays * 86400
+    $waiting = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($session in @($todo)) { $null = $waiting.Add($session.id) }
+    $back = 0
+    foreach ($session in $listed) {
+        $record = $State.cloud[$session.id]
+        if (-not $record -or -not $record.at -or $waiting.Contains($session.id)) { continue }
+        if ($record.Contains('history') -and -not $record.history) { continue }
+        if ($back -ge 20 -or $watch.Elapsed.TotalSeconds -ge $BudgetSeconds / 2) { break }
+        $record['history'] = $true
+        $h = Resolve-CloudHistory $record (Update-FromCloudHistory -State $State -Id $session.id -Record $record -Fetch $Fetch -MaxPages 5 -Cut $keepCut)
+        if ($h -in 401, 429) { break }
+        $back++
+    }
     $done = 0
     $queue = @($todo)
     $State['cloud_pending'] = $queue.Count
@@ -975,7 +1028,7 @@ function Update-TimelineCloud {
             $got = @(& $FetchMany $paths)
             if ($got.Count -eq $paths.Count) { for ($j = 0; $j -lt $paths.Count; $j++) { if ($null -ne $got[$j]) { $ready[$paths[$j]] = $got[$j] } } }
         }
-        $status = Update-FromCloudSession -State $State -Session $session -Record $record -Fetch $Fetch -Ready $ready
+        $status = Update-FromCloudSession -State $State -Session $session -Record $record -Fetch $Fetch -Ready $ready -Cut $keepCut
         # Signed out or told to slow down: nothing else will work this run.
         if ($status -in 401, 429) { throw "timeline: cloud session log failed (HTTP $status)" }
         # Read to the end, or refused for good (a session bound to another device, say): not asked for again until it
