@@ -616,12 +616,26 @@ test("a routine and a repository that disagree file nothing, and a project's nam
   assert.match(p.app(), /Project filled in <b>≈/);
 });
 
+test("either Duet mark files as Duet's, a routine's filing heeds the pull requests, and a tie goes to the project of the repository's name", async () => {
+  const d = filing([
+    ["a1", "Alpha", "tools", { routine: "nightly" }], ["a2", "Alpha", "tools", { routine: "nightly" }],
+    ["b1", "Beta", "lab"], ["b2", "Beta", "lab"], ["g1", "Gamma", "gamma"], ["o1", "Other", "gamma"],
+    ["oldDuet", null, "tools", { surface: "cloud", kind: "Claude Duet", root: "cloud" }],
+    ["routinePrs", null, "repos", { routine: "nightly", prs: ["example/never-seen#1", "example/never-seen#2", "example/lab#3"] }],
+    ["tie", null, "gamma"],
+  ]);
+  const p = await boot({ file: seal(d) });
+  const got = filedAs(p);
+  assert.deepEqual([got.oldDuet, got.routinePrs, got.tie], ["Claude Duet", "No project", "Gamma"]);
+});
+
 test("a routine known only from the fire ledger is filed with its other runs, and use with no log is not filed", async () => {
   const d = filing([["a1", "Alpha", "tools", { routine: "nightly" }], ["a2", "Alpha", "tools", { routine: "nightly" }]]);
   d.routines = [[T - 2 * H, T - 2 * H + 300, "nightly", "claude-opus-5-5", 5]];
   d.meter = [[T - 2 * H, 10, 1, RESET], [T - H, 30, 1, RESET]];
   const p = await boot({ file: seal(d) });
   assert.equal(p.run("keyOf(state.all.find((e) => e.routine), 'project')"), "Alpha");
+  assert.match(p.run("card(state.all.find((e) => e.routine))"), /filled in by its routine: no session log names one/);
   assert.deepEqual(plain(p.run("[...new Set(state.all.filter((e) => e.inferred).map((e) => keyOf(e, 'project')))]")), ["~none"]);
 });
 
