@@ -1964,6 +1964,18 @@ Describe 'Experiments: runs known only from their saved stream' {
         $s.rows.Count | Should -Be 2
         Get-Totals $s | Should -Be '9,0,50,100,11'
     }
+    It 'does not count an advisor call again from the result' {
+        $s = New-TimelineState
+        $call = (New-StreamCall) | ConvertFrom-Json -AsHashtable
+        $call.message.usage.iterations = @(@{ type = 'advisor_message'; model = 'claude-fable-5-2'; input_tokens = 5; output_tokens = 6 })
+        Read-Stream $s (New-Init), (ConvertTo-Line $call), (New-Result -Models @{ 'claude-fable-5-2' = @{ inputTokens = 5; outputTokens = 6 } })
+        Get-Totals $s | Should -Be '7,0,50,100,14'
+    }
+    It 'counts a call line that is stamped only with written_at' {
+        $s = New-TimelineState
+        Read-Stream $s (New-Init), (New-StreamCall).Replace('"timestamp"', '"written_at"')
+        (Get-OnlyRow $s).n | Should -Be 1
+    }
     It 'adds the rest when the result arrives in a later read' {
         $s = New-TimelineState; $path = Join-Path (New-Dir) 'a.jsonl'
         Read-Stream $s @((New-Init), (New-StreamCall)) $path

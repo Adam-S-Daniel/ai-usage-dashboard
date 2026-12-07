@@ -660,7 +660,8 @@ function Update-FromStream {
             if ($seen -and $seen.f -ne $f.id) { $run.other = $true; continue }
             $first = -not $seen
             $before = if ($seen) { [long]$seen.o } else { 0 }
-            Add-AssistantEntry $State @{ message = $msg; timestamp = (Get-Key $e 'timestamp'); requestId = $id } $f.id $key '' $null
+            $when = (Get-Key $e 'timestamp') ?? (Get-Key $e 'written_at')
+            Add-AssistantEntry $State @{ message = $msg; timestamp = $when; requestId = $id } $f.id $key '' $null
             $seen = $State.seen[$id]
             if (-not $seen) { continue }
             & $keep
@@ -669,6 +670,15 @@ function Update-FromStream {
             $add = if ($first) { Get-UsageTokens (Get-Key $msg 'usage') } else { [long[]]@(0, 0, 0, 0, ([long]$seen.o - $before)) }
             $run.used[$model] = @(0..4 | ForEach-Object { [long]$run.used[$model][$_] + $add[$_] })
             $run.rows[$model] = $seen.k
+            # An advisor call has a row of its own (see Add-AssistantEntry), so the result must not add it again.
+            foreach ($it in @(if ($first) { Get-Key (Get-Key $msg 'usage') 'iterations' })) {
+                if ($null -eq $it -or (Get-Key $it 'type') -ne 'advisor_message' -or -not (Get-Key $it 'model')) { continue }
+                $am = [string](Get-Key $it 'model'); $name = Get-ModelName $am; $used = Get-UsageTokens $it
+                if (-not $run.used.Contains($name)) { $run.used[$name] = @(0, 0, 0, 0, 0) }
+                $run.used[$name] = @(0..4 | ForEach-Object { [long]$run.used[$name][$_] + $used[$_] })
+                $at = ConvertTo-Epoch $when
+                $run.rows[$name] = "$($at - ($at % $script:BucketSeconds))|$key||$am|advisor"
+            }
         }
         elseif ($type -eq 'result') {
             $uuid = [string](Get-Key $e 'uuid')
