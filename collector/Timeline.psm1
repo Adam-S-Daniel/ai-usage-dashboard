@@ -455,15 +455,19 @@ function Add-AssistantEntry($State, $Entry, [string]$FileId, [string]$SessionId,
     }
 }
 
-# Reads what was appended to one transcript since last time (whole lines only) into the state.
-function Update-FromTranscript {
-    param($State, [string]$Path, [string]$Root)
+# The record of one file being read: how far it has been read, and when it was last written.
+function Get-FileRecord($State, [string]$Path) {
     $f = $State.files[$Path]
     if (-not $f) {
         $State.next_file++
         $f = @{ id = "$($State.next_file)"; off = 0; first = $false; at = 0; facts = 4 }
         $State.files[$Path] = $f
     }
+    $f
+}
+
+# What was appended to a file since last time, whole lines only: @{ text; start } ($start is where it began), or $null.
+function Read-NewText($f, [string]$Path) {
     $f.at = [datetimeoffset]::new([IO.File]::GetLastWriteTimeUtc($Path)).ToUnixTimeSeconds()
     $stream = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite,Delete')
     try {
@@ -482,7 +486,18 @@ function Update-FromTranscript {
     $end = if ($read) { [Array]::LastIndexOf($bytes, [byte]10, $read - 1) } else { -1 }
     if ($end -lt 0) { return }
     $text = [Text.Encoding]::UTF8.GetString($bytes, 0, $end + 1)
+    $start = $f.off
     $f.off += $end + 1
+    @{ text = $text; start = $start }
+}
+
+# Reads what was appended to one transcript since last time (whole lines only) into the state.
+function Update-FromTranscript {
+    param($State, [string]$Path, [string]$Root)
+    $f = Get-FileRecord $State $Path
+    $new = Read-NewText $f $Path
+    if (-not $new) { return }
+    $text = $new.text
 
     $agentId = ''
     $name = [IO.Path]::GetFileNameWithoutExtension($Path)
@@ -562,6 +577,143 @@ function Add-TranscriptEntry {
                 }
             }
             Add-AssistantEntry $State $e $Source.id $SessionId $AgentId $Source
+        }
+    }
+}
+
+# ---------- experiments ----------
+# A script run that keeps no transcript (`claude -p --no-session-persistence`, or one resumed from a scratch copy) leaves
+# nothing under projects/, but one that saves its `--output-format stream-json --verbose` output says what it used. The
+# folders holding such files are named in config.json "timeline" "experiments", and each name is one piece of work.
+
+# A folder inside WSL as @{ running; found = @(its path there, its Windows path) }. Never boots WSL.
+function Resolve-WslFolder([string]$Dir) {
+    if (-not $IsWindows -or -not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) { return @{ running = $true; found = @() } }
+    $running = ((wsl.exe --list --running --quiet 2>$null) -join '') -replace "`0", ''
+    if (-not $running.Trim()) { return @{ running = $false; found = @() } }
+    # The folder is an argument of the script, never part of its text. It is read from the home folder, so `~/` is dropped
+    # here: PowerShell would otherwise turn it into the Windows home.
+    $from = $Dir -replace '^~/', ''
+    @{ running = $true; found = @(wsl.exe -e sh -c 'cd && cd -- "$1" 2>/dev/null && pwd && wslpath -w .' sh $from 2>$null) }
+}
+
+# config.json "timeline" "experiments": [{"name": "...", "path": "<folder>"} or {"name": "...", "wsl": "<folder in WSL>"}],
+# as roots to read. A folder that is gone is left out; a stopped WSL distro leaves its folder for a later run.
+function Get-ExperimentRoots {
+    param($Settings, [scriptblock]$ResolveWsl = { param($Dir) Resolve-WslFolder $Dir })
+    foreach ($entry in @(Get-Key $Settings 'experiments')) {
+        if ($null -eq $entry) { continue }
+        $name = ([string](Get-Key $entry 'name') -replace '\s+', ' ').Trim()
+        if ($name.Length -gt 80) { $name = $name.Substring(0, 80) }
+        $path = [string](Get-Key $entry 'path'); $wsl = [string](Get-Key $entry 'wsl')
+        if (-not $name -or [bool]$path -eq [bool]$wsl) { Write-Warning 'timeline: an "experiments" entry needs a name and either "path" or "wsl"'; continue }
+        if ($path) {
+            if (Test-Path -LiteralPath $path -PathType Container) {
+                @{ name = 'experiments'; experiment = $name; place = $(if ($IsWindows) { 'windows' } else { 'linux' }); path = (Resolve-Path -LiteralPath $path).ProviderPath; ok = $true }
+            }
+            continue
+        }
+        $at = & $ResolveWsl $wsl
+        if (-not $at.running) { @{ name = 'experiments'; experiment = $name; place = 'wsl'; path = $null; ok = $false } }
+        elseif (@($at.found).Count -eq 2) { @{ name = 'experiments'; experiment = $name; place = 'wsl'; distro_path = [string]$at.found[0]; path = [string]$at.found[1]; ok = $true } }
+    }
+}
+
+function Get-ModelName([string]$Model) { $Model -replace '\[.*\]$', '' -replace '-\d{8}$', '' }
+
+# Reads what was appended to one saved stream since last time. Each call is counted as it appears; the result line that
+# closes a run then adds what the calls' own figures leave out (output tokens are a placeholder there, and a helper
+# model's calls are not listed), from its `model_usage_since_last_result`. `modelUsage` is never used: on a resumed
+# session it can hold the whole original session again. Only a run on the plan's login counts (apiKeySource "none"), and
+# a call a transcript already holds is not counted twice.
+function Update-FromStream {
+    param($State, [string]$Path, [string]$Name, [string]$Place)
+    $f = Get-FileRecord $State $Path
+    $new = Read-NewText $f $Path
+    if (-not $new) { return }
+    # Read from the start (new, or rewritten): nothing known about an earlier read applies.
+    if ($new.start -eq 0) { $f.Remove('plan'); $f.Remove('run') }
+    $key = 'experiment-' + (Get-ShortHash $Name).ToLowerInvariant()
+    $keep = {
+        $s = Get-SessionRecord $State $key
+        $s.title = $Name; $s.title_rank = 4; $s.entrypoint = 'sdk-cli'; $s.root = $Place; $s['experiment'] = $true
+    }
+    foreach ($line in $new.text.Split("`n", [StringSplitOptions]::RemoveEmptyEntries)) {
+        if (-not ($line.Contains('"type":"assistant"') -or $line.Contains('"type":"result"') -or $line.Contains('"subtype":"init"'))) { continue }
+        try { $e = $line | ConvertFrom-Json -AsHashtable -Depth 100 }
+        catch { Write-Verbose 'skipped an unreadable stream line'; continue }
+        # A transcript line names its session `sessionId`; only a stream says `session_id`.
+        if ($e -isnot [System.Collections.IDictionary] -or -not (Get-Key $e 'session_id')) { continue }
+        $type = [string](Get-Key $e 'type')
+        if ($type -eq 'system' -and (Get-Key $e 'subtype') -eq 'init') {
+            $f['plan'] = (Get-Key $e 'apiKeySource') -eq 'none' -and (Get-Key $e 'served_by_anthropic') -ne $false
+            continue
+        }
+        if (-not (Get-Key $f 'plan')) { continue }
+        if (-not (Get-Key $f 'run')) { $f['run'] = @{ used = @{}; rows = @{}; other = $false } }
+        $run = $f['run']
+        if ($type -eq 'assistant') {
+            $msg = Get-Key $e 'message'
+            $id = [string]((Get-Key $e 'request_id') ?? (Get-Key $msg 'id'))
+            if (-not $id) { continue }
+            $seen = $State.seen[$id]
+            if ($seen -and $seen.f -ne $f.id) { $run.other = $true; continue }
+            $first = -not $seen
+            $before = if ($seen) { [long]$seen.o } else { 0 }
+            $when = (Get-Key $e 'timestamp') ?? (Get-Key $e 'written_at')
+            Add-AssistantEntry $State @{ message = $msg; timestamp = $when; requestId = $id } $f.id $key '' $null
+            $seen = $State.seen[$id]
+            if (-not $seen) { continue }
+            & $keep
+            $model = Get-ModelName ([string](Get-Key $msg 'model'))
+            if (-not $run.used.Contains($model)) { $run.used[$model] = @(0, 0, 0, 0, 0) }
+            $add = if ($first) { Get-UsageTokens (Get-Key $msg 'usage') } else { [long[]]@(0, 0, 0, 0, ([long]$seen.o - $before)) }
+            $run.used[$model] = @(0..4 | ForEach-Object { [long]$run.used[$model][$_] + $add[$_] })
+            $run.rows[$model] = $seen.k
+            # An advisor call has a row of its own (see Add-AssistantEntry), so the result must not add it again.
+            foreach ($it in @(if ($first) { Get-Key (Get-Key $msg 'usage') 'iterations' })) {
+                if ($null -eq $it -or (Get-Key $it 'type') -ne 'advisor_message' -or -not (Get-Key $it 'model')) { continue }
+                $am = [string](Get-Key $it 'model'); $advisor = Get-ModelName $am; $used = Get-UsageTokens $it
+                if (-not $run.used.Contains($advisor)) { $run.used[$advisor] = @(0, 0, 0, 0, 0) }
+                $run.used[$advisor] = @(0..4 | ForEach-Object { [long]$run.used[$advisor][$_] + $used[$_] })
+                $at = ConvertTo-Epoch $when
+                $run.rows[$advisor] = "$($at - ($at % $script:BucketSeconds))|$key||$am|advisor"
+            }
+        }
+        elseif ($type -eq 'result') {
+            $uuid = [string](Get-Key $e 'uuid')
+            $at = ConvertTo-Epoch ((Get-Key $e 'written_at') ?? (Get-Key $e 'timestamp'))
+            # A result read before (a copied or rewritten file) adds nothing, nor does a run a transcript already holds.
+            if ($uuid -and -not $State.seen[$uuid] -and -not $run.other) {
+                $totals = @{}
+                $since = Get-Key $e 'model_usage_since_last_result'
+                foreach ($m in @(if ($since) { $since.Keys })) {
+                    $u = $since[$m]; $model = Get-ModelName $m
+                    if (-not $totals.Contains($model)) { $totals[$model] = [long[]]::new(6) }
+                    $kinds = 'inputTokens', 'cacheCreationEphemeral5mInputTokens', 'cacheCreationEphemeral1hInputTokens', 'cacheReadInputTokens', 'outputTokens', 'cacheCreationInputTokens'
+                    for ($i = 0; $i -lt 6; $i++) { $totals[$model][$i] += [long](Get-Key $u $kinds[$i]) }
+                }
+                $filed = $null
+                foreach ($model in $totals.Keys) {
+                    $t = $totals[$model]
+                    $have = if ($run.used.Contains($model)) { [long[]]@($run.used[$model]) } else { [long[]]::new(5) }
+                    $rest = [long[]]@(0..4 | ForEach-Object { [Math]::Max([long]0, $t[$_] - $have[$_]) })
+                    # With only the sum of the cache writes, what the calls do not show of it is taken as 5-minute writes.
+                    if (-not ($t[1] + $t[2])) { $rest[1] = [Math]::Max([long]0, $t[5] - $have[1] - $have[2]); $rest[2] = 0 }
+                    if (-not ($rest | Measure-Object -Sum).Sum) { continue }
+                    if ($run.rows.Contains($model) -and $State.rows.Contains($run.rows[$model])) {
+                        $filed = $run.rows[$model]
+                        Add-RowTokens $State $filed $rest 0
+                    }
+                    elseif ($null -ne $at) {
+                        $filed = "$($at - ($at % $script:BucketSeconds))|$key||$model||0"
+                        Add-RowTokens $State $filed $rest 1
+                        & $keep
+                    }
+                }
+                if ($filed) { $State.seen[$uuid] = @{ f = $f.id; k = $filed; o = 0 } }
+            }
+            $f.Remove('run')
         }
     }
 }
@@ -1591,7 +1743,7 @@ function Update-TimelineTranscripts {
             foreach ($file in Get-TranscriptFiles $root $cut) {
                 $f = $State.files[$file.path]
                 if ($f -and $f.off -ge $file.length) { continue }
-                [pscustomobject]@{ path = $file.path; root = $root.name; written = $file.written }
+                [pscustomobject]@{ path = $file.path; root = $root.name; written = $file.written; experiment = (Get-Key $root 'experiment'); place = (Get-Key $root 'place') }
             }
         }
         catch { $root.ok = $false; $complete = $false }
@@ -1599,11 +1751,16 @@ function Update-TimelineTranscripts {
     $saved = 0.0
     # How many transcripts have lines not read yet, for the page to say so.
     $State['files_pending'] = @($todo).Count
-    foreach ($t in @($todo | Sort-Object written -Descending)) {
+    # Transcripts first, so a run that kept one is counted from it and its saved stream adds nothing.
+    foreach ($t in @($todo | Sort-Object @{ e = { [bool]$_.experiment } }, @{ e = { $_.written }; Descending = $true })) {
         if ($watch.Elapsed.TotalSeconds -ge $BudgetSeconds) { return $false }
         # The scheduled task is killed at its time limit: what has been read is saved along the way.
         if ($Checkpoint -and $watch.Elapsed.TotalSeconds - $saved -ge $CheckpointSeconds) { & $Checkpoint; $saved = $watch.Elapsed.TotalSeconds }
-        try { Update-FromTranscript -State $State -Path $t.path -Root $t.root; $State['files_pending']-- }
+        try {
+            if ($t.experiment) { Update-FromStream -State $State -Path $t.path -Name $t.experiment -Place $t.place }
+            else { Update-FromTranscript -State $State -Path $t.path -Root $t.root }
+            $State['files_pending']--
+        }
         catch { $complete = $false; Write-Warning "timeline: one transcript could not be read ($($_.Exception.GetType().Name))" }
     }
     $behind = @($State.files.Keys | Where-Object { [int](Get-Key $State.files[$_] 'facts') -lt 4 -and $_ -notmatch '[\\/]subagents[\\/]' })
@@ -1860,6 +2017,7 @@ function Get-CallPoints {
 }
 
 function Get-SessionSurface($Session) {
+    if (Get-Key $Session 'experiment') { return 'experiment' }
     if ($Session.root -eq 'cloud') { if ((Get-Key $Session 'kind') -eq 'Claude Duet') { return 'duet' } else { return 'cloud' } }
     if ($Session.root -eq 'cowork') { return 'cowork' }
     if ($Session.thread) { return 'thread' }
@@ -2529,7 +2687,7 @@ function Invoke-AiUsageTimeline {
     Start-ContextRebuild $state
     # A caller that names its own roots (a test) gets nothing else from this machine.
     $own = $PSBoundParameters.ContainsKey('Roots')
-    if (-not $own) { $Roots = Get-TimelineRoots }
+    if (-not $own) { $Roots = @(Get-TimelineRoots) + @(Get-ExperimentRoots $settings) }
     $complete = Update-TimelineTranscripts -State $state -Roots $Roots -Now $Now -Days $days -BudgetSeconds $budget -Checkpoint { Save-TimelineState $state $statePath }
     Update-RoutinePrompts $state @(Get-RoutinePromptRules $settings)
     Add-LiveBridges $state $Roots
@@ -2612,6 +2770,6 @@ function Invoke-AiUsageTimeline {
     Save-TimelineState $state $statePath
 }
 
-Export-ModuleMember -Function Invoke-AiUsageTimeline, New-TimelineState, Read-TimelineState, Save-TimelineState, Update-FromTranscript,
+Export-ModuleMember -Function Invoke-AiUsageTimeline, Update-FromStream, Get-ExperimentRoots, New-TimelineState, Read-TimelineState, Save-TimelineState, Update-FromTranscript,
     Update-TimelineTranscripts, Remove-OldTimelineData, Update-ServiceGaps, Get-ServiceUsage, Send-Timeline, Update-TimelineMeter, Get-CloudActivity, Get-CloudAliases, Get-CallPoints, Get-TimelineWeights,
     ConvertTo-TimelineDocument, Get-RoutinePromptRules, Get-RoutineAliases, Update-RoutinePrompts, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Format-TaskLine, Update-TaskLines, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows, Save-TimelineBlocks, Get-WeekStart, Get-PublishFrom, Send-TimelineArchive, Start-ContextRebuild, Get-TimelineView, Get-DuetCredit, Get-ListCost, Get-DuetCreditSummary, Get-DuetReadings, Save-DuetReading, Get-GuidanceFacts, Add-GuidanceEntry, Update-GuidanceVersions, Update-CloudGuidance, Update-SealedGuidance

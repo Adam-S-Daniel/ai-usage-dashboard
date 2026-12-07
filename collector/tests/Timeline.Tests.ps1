@@ -1924,3 +1924,111 @@ Describe 'Guidance in sealed weeks' {
         @($second.blocks).Count | Should -Be @($first.blocks).Count
     }
 }
+
+Describe 'Experiments: runs known only from their saved stream' {
+    BeforeAll {
+        function New-Init($Source = 'none') { ConvertTo-Line ([ordered]@{ type = 'system'; subtype = 'init'; session_id = 'run-1'; apiKeySource = $Source }) }
+        function New-StreamCall {
+            param($Request = 'req_s1', $Model = 'claude-opus-5-5', $Tool)
+            $content = if ($Tool) { @(@{ type = 'tool_use'; name = $Tool; input = @{ command = 'SECRET-COMMAND' } }) } else { @(@{ type = 'text'; text = 'SECRET-REPLY' }) }
+            ConvertTo-Line ([ordered]@{ type = 'assistant'; session_id = 'run-1'; request_id = $Request; timestamp = '2026-10-04T10:01:00Z'
+                    message = [ordered]@{ id = "msg_$Request"; model = $Model; content = $content; usage = [ordered]@{ input_tokens = 2; output_tokens = 8
+                            cache_read_input_tokens = 100; cache_creation_input_tokens = 50; cache_creation = @{ ephemeral_5m_input_tokens = 0; ephemeral_1h_input_tokens = 50 } } } })
+        }
+        function New-Result {
+            param($Uuid = 'result-1', $Models = @{ 'claude-opus-5-5[1m]' = @{ inputTokens = 2; outputTokens = 400; cacheReadInputTokens = 100; cacheCreationInputTokens = 50; cacheCreationEphemeral1hInputTokens = 50 } })
+            ConvertTo-Line ([ordered]@{ type = 'result'; subtype = 'success'; session_id = 'run-1'; uuid = $Uuid; written_at = '2026-10-04T10:02:00Z'
+                    model_usage_since_last_result = $Models; modelUsage = @{ 'claude-opus-5-5' = @{ outputTokens = 999999 } } })
+        }
+        function Read-Stream($State, [string[]]$Lines, $Path = (Join-Path (New-Dir) 'a.jsonl')) {
+            Write-Lines $Path $Lines
+            Update-FromStream -State $State -Path $Path -Name 'Sample experiment' -Place 'wsl'
+        }
+        function Get-Totals($State) { (@(0..4 | ForEach-Object { $i = $_; (@($State.rows.Values | ForEach-Object { $_.k[$i] }) | Measure-Object -Sum).Sum }) -join ',') }
+    }
+    It 'counts a call once and adds the output tokens from the result' {
+        $s = New-TimelineState
+        Read-Stream $s (New-Init), (New-StreamCall), (New-StreamCall -Tool 'Bash'), (New-Result)
+        Get-Totals $s | Should -Be '2,0,50,100,400'
+        $s.rows.Count | Should -Be 1
+        (Get-OnlyRow $s).n | Should -Be 1
+        (Get-OnlyRow $s).tools['Bash'] | Should -Be 1
+        $session = @($s.sessions.Values)[0]
+        Get-SessionSurface $session | Should -Be 'experiment'
+        $session.title | Should -Be 'Sample experiment'
+        $session.root | Should -Be 'wsl'
+    }
+    It 'gives a model with no listed call its own row' {
+        $s = New-TimelineState
+        Read-Stream $s (New-Init), (New-StreamCall), (New-Result -Models @{ 'claude-haiku-4-5-20251001' = @{ inputTokens = 7; outputTokens = 3 } })
+        $s.rows.Count | Should -Be 2
+        Get-Totals $s | Should -Be '9,0,50,100,11'
+    }
+    It 'does not count an advisor call again from the result' {
+        $s = New-TimelineState
+        $call = (New-StreamCall) | ConvertFrom-Json -AsHashtable
+        $call.message.usage.iterations = @(@{ type = 'advisor_message'; model = 'claude-fable-5-2'; input_tokens = 5; output_tokens = 6 })
+        # A later call must still be filed under the experiment's own name.
+        Read-Stream $s (New-Init), (ConvertTo-Line $call), (New-StreamCall -Request 'req_s2'), (New-Result -Models @{ 'claude-fable-5-2' = @{ inputTokens = 5; outputTokens = 6 } })
+        Get-Totals $s | Should -Be '9,0,100,200,22'
+        @($s.sessions.Values)[0].title | Should -Be 'Sample experiment'
+    }
+    It 'counts a call line that is stamped only with written_at' {
+        $s = New-TimelineState
+        Read-Stream $s (New-Init), (New-StreamCall).Replace('"timestamp"', '"written_at"')
+        (Get-OnlyRow $s).n | Should -Be 1
+    }
+    It 'adds the rest when the result arrives in a later read' {
+        $s = New-TimelineState; $path = Join-Path (New-Dir) 'a.jsonl'
+        Read-Stream $s @((New-Init), (New-StreamCall)) $path
+        Get-Totals $s | Should -Be '2,0,50,100,8'
+        Read-Stream $s @(New-Result) $path
+        Get-Totals $s | Should -Be '2,0,50,100,400'
+    }
+    It 'does not count a copied file twice' {
+        $s = New-TimelineState
+        $lines = (New-Init), (New-StreamCall), (New-Result)
+        Read-Stream $s $lines
+        Read-Stream $s $lines
+        Get-Totals $s | Should -Be '2,0,50,100,400'
+    }
+    It 'leaves a run a transcript already holds to the transcript' {
+        $s = New-TimelineState; $path = Join-Path (New-Dir) 'p/session-aaaa.jsonl'
+        Write-Lines $path (New-Call -Request 'req_s1')
+        Update-FromTranscript -State $s -Path $path -Root 'wsl'
+        $before = Get-Totals $s
+        Read-Stream $s (New-Init), (New-StreamCall), (New-Result)
+        Get-Totals $s | Should -Be $before
+        $s.sessions.Count | Should -Be 1
+    }
+    It 'ignores a run on an API key, and a file that never says how it signed in' {
+        $s = New-TimelineState
+        Read-Stream $s (New-Init 'ANTHROPIC_API_KEY'), (New-StreamCall), (New-Result)
+        Read-Stream $s (New-StreamCall), (New-Result)
+        $s.rows.Count | Should -Be 0
+        $s.sessions.Count | Should -Be 0
+    }
+    It 'publishes the runs as their own surface, with no prompt or reply text' {
+        $dir = New-Dir; $folder = Join-Path $dir 'streams'
+        Write-Lines (Join-Path $folder 'deep/a.jsonl') (New-Init), (New-StreamCall), (New-Result)
+        $roots = @(Get-ExperimentRoots ([pscustomobject]@{ experiments = @([pscustomobject]@{ name = 'Sample experiment'; path = $folder }) }))
+        Invoke-AiUsageTimeline -ConfigDir $dir -Config ([pscustomobject]@{ timeline = [pscustomobject]@{} }) -Now $script:Now -Roots $roots -NoPublish
+        $json = Get-Content -Raw (Join-Path $dir 'timeline.json')
+        $json.Contains('SECRET') | Should -Be $false
+        (Get-Content -Raw (Join-Path $dir 'timeline-state.json')).Contains('SECRET') | Should -Be $false
+        $doc = $json | ConvertFrom-Json
+        $doc.sessions[0].surface | Should -Be 'experiment'
+        $doc.rows[0][10] | Should -Be 400
+    }
+    It 'reads only entries with a name and one folder, and waits for a stopped WSL' {
+        $folder = New-Dir
+        $settings = [pscustomobject]@{ experiments = @(
+                [pscustomobject]@{ path = $folder }, [pscustomobject]@{ name = 'both'; path = $folder; wsl = '/x' },
+                [pscustomobject]@{ name = 'gone'; path = (Join-Path $folder 'none') }, [pscustomobject]@{ name = 'stopped'; wsl = '~/x' }) }
+        $roots = @(Get-ExperimentRoots $settings -ResolveWsl { param($Dir) @{ running = $false; found = @() } } -WarningAction SilentlyContinue)
+        $roots.Count | Should -Be 1
+        $roots[0].experiment | Should -Be 'stopped'
+        $roots[0].ok | Should -Be $false
+        @(Get-ExperimentRoots ([pscustomobject]@{})).Count | Should -Be 0
+    }
+}

@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wvGXffd0opdzBPzXpVrT6ihAx4os0+sNIJQtNzDqs8U=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-30DUcY+W/j4nHAV+sNrjEqFORq+p2pCrbOM5Ij1zd0Q=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -285,7 +285,7 @@ const MAX_TEXT = 4e6, MAX_API = 1e7, MAX_PLAIN = 2e7, MAX_ROWS = 60000, MAX_LIST
 // Surfaces in a fixed order with fixed colors: color follows the surface, whatever is on screen.
 const SURFACES = [
   ["thread", "Project threads", 0], ["subagent", "Subagents", 1], ["desktop", "Desktop", 2], ["cli", "CLI", 3],
-  ["coordinator", "Coordinators", 8], ["routine", "Routines", 5], ["mobile", "Phone & web", 6], ["cowork", "Cowork", 6], ["duet", "Claude Duet", 7], ["cloud", "Other cloud", 5]];
+  ["coordinator", "Coordinators", 8], ["routine", "Routines", 5], ["mobile", "Phone & web", 6], ["cowork", "Cowork", 6], ["duet", "Claude Duet", 7], ["cloud", "Other cloud", 5], ["experiment", "Experiments", 4]];
 const SURFACE = new Map(SURFACES.map(([k, label, c]) => [k, { label, color: `var(--c${c})` }]));
 const KINDS = { "Project thread": "thread", "Project coordinator": "coordinator", "Claude Duet": "duet", Routine: "routine", iPhone: "mobile", Android: "mobile", Web: "mobile", Desktop: "desktop", "Claude Code": "cli" };
 // What the week can be sliced by. "surface" counts subagents on their own; "parent" counts them with their session.
