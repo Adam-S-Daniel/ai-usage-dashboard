@@ -1968,8 +1968,10 @@ Describe 'Experiments: runs known only from their saved stream' {
         $s = New-TimelineState
         $call = (New-StreamCall) | ConvertFrom-Json -AsHashtable
         $call.message.usage.iterations = @(@{ type = 'advisor_message'; model = 'claude-fable-5-2'; input_tokens = 5; output_tokens = 6 })
-        Read-Stream $s (New-Init), (ConvertTo-Line $call), (New-Result -Models @{ 'claude-fable-5-2' = @{ inputTokens = 5; outputTokens = 6 } })
-        Get-Totals $s | Should -Be '7,0,50,100,14'
+        # A later call must still be filed under the experiment's own name.
+        Read-Stream $s (New-Init), (ConvertTo-Line $call), (New-StreamCall -Request 'req_s2'), (New-Result -Models @{ 'claude-fable-5-2' = @{ inputTokens = 5; outputTokens = 6 } })
+        Get-Totals $s | Should -Be '9,0,100,200,22'
+        @($s.sessions.Values)[0].title | Should -Be 'Sample experiment'
     }
     It 'counts a call line that is stamped only with written_at' {
         $s = New-TimelineState

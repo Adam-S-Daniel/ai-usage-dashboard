@@ -673,11 +673,11 @@ function Update-FromStream {
             # An advisor call has a row of its own (see Add-AssistantEntry), so the result must not add it again.
             foreach ($it in @(if ($first) { Get-Key (Get-Key $msg 'usage') 'iterations' })) {
                 if ($null -eq $it -or (Get-Key $it 'type') -ne 'advisor_message' -or -not (Get-Key $it 'model')) { continue }
-                $am = [string](Get-Key $it 'model'); $name = Get-ModelName $am; $used = Get-UsageTokens $it
-                if (-not $run.used.Contains($name)) { $run.used[$name] = @(0, 0, 0, 0, 0) }
-                $run.used[$name] = @(0..4 | ForEach-Object { [long]$run.used[$name][$_] + $used[$_] })
+                $am = [string](Get-Key $it 'model'); $advisor = Get-ModelName $am; $used = Get-UsageTokens $it
+                if (-not $run.used.Contains($advisor)) { $run.used[$advisor] = @(0, 0, 0, 0, 0) }
+                $run.used[$advisor] = @(0..4 | ForEach-Object { [long]$run.used[$advisor][$_] + $used[$_] })
                 $at = ConvertTo-Epoch $when
-                $run.rows[$name] = "$($at - ($at % $script:BucketSeconds))|$key||$am|advisor"
+                $run.rows[$advisor] = "$($at - ($at % $script:BucketSeconds))|$key||$am|advisor"
             }
         }
         elseif ($type -eq 'result') {
