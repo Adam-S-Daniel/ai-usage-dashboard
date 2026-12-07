@@ -2380,3 +2380,10 @@ test("the re-fit script checks what it needs before it builds or reads anything"
   assert.equal(r.status, 2);
   assert.match(r.stderr, /no claude-plan-usage-estimator clone/);
 });
+
+test("a run known from its saved stream is the surface Experiments, not an inferred group", async () => {
+  const d = doc();
+  d.sessions[0] = { id: "exp", title: "Sample experiment", surface: "experiment", entry: "sdk-cli", repo: null, root: "wsl", remote: false, prs: [] };
+  const p = await boot({ file: seal(d) });
+  assert.deepEqual(plain(p.run("[...new Set(state.all.filter((e) => !e.inferred).map((e) => surfaceLabel(keyOf(e, 'surface'))))]")), ["Experiments"]);
+});
