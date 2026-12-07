@@ -6,6 +6,7 @@
 #
 #   AI_USAGE_KEY=<key part of the dashboard link> tools/refit-weights.sh --gist-id <id> [--estimator <clone>]
 #   AI_USAGE_KEY=... tools/refit-weights.sh --gist <gist.json saved with gh api gists/<id>> [--estimator <clone>]
+#   ... [--evals <skills-evals results folder>]   (default $EVALS_DIR; leaves eval runs' spans out of the fit)
 #
 # --estimator defaults to $ESTIMATOR_DIR, else ../claude-plan-usage-estimator beside this clone. The script never
 # changes that clone's files or branch; only its .venv. Read the fitted ranges, not the point (see AGENTS.md,
@@ -13,12 +14,13 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-gist_id='' gist_file='' estimator="${ESTIMATOR_DIR:-$here/../claude-plan-usage-estimator}"
+gist_id='' gist_file='' estimator="${ESTIMATOR_DIR:-$here/../claude-plan-usage-estimator}" evals="${EVALS_DIR:-}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --gist-id) gist_id=${2:?--gist-id needs a value}; shift 2 ;;
     --gist) gist_file=${2:?--gist needs a file}; shift 2 ;;
     --estimator) estimator=${2:?--estimator needs a path}; shift 2 ;;
+    --evals) evals=${2:?--evals needs a folder}; shift 2 ;;
     *) echo "refit-weights: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -45,7 +47,8 @@ trap 'rm -rf "$work"' EXIT
 if [ -n "$gist_id" ]; then gh api "gists/$gist_id" > "$work/gist.json"; gist_file="$work/gist.json"; fi
 
 echo '== export'
-node "$here/tools/export-kit-run.mjs" --gist "$gist_file" --out "$work/run"
+if [ -n "$evals" ] && [ ! -d "$evals" ]; then echo "refit-weights: no folder at --evals $evals" >&2; exit 2; fi
+node "$here/tools/export-kit-run.mjs" --gist "$gist_file" --out "$work/run" ${evals:+--evals "$evals"}
 echo '== fit'
 "$venv/bin/python" "$estimator/kit/fit.py" "$work/run"
 echo '== against the dashboard'

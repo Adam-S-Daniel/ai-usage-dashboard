@@ -2274,6 +2274,54 @@ test("the kit exporter writes clean stretches of everyday use as segments the me
   }
 });
 
+test("the kit exporter leaves out the span of a skills-evals run billed to the plan, but not one billed to an API key", () => {
+  const dir = fs.mkdtempSync(fileURLToPath(new URL("../.tmp-kit-", import.meta.url)));
+  try {
+    const weights = JSON.parse(fs.readFileSync(new URL("../collector/timeline-weights.json", import.meta.url), "utf8"));
+    const w = weights.models["claude-opus-5-5"];
+    const start = RESET - 3 * 86400, B = 300;
+    const rows = [], meter = [];
+    let used = 20;
+    for (let k = 0; k < 48; k++) {
+      const t = start + k * B, tokens = [1000, 20000, 0, 400000, 3000];
+      const points = (tokens[0] * w.input.point + tokens[1] * w.cache_write_5m.point + tokens[3] * w.cache_read.point + tokens[4] * w.output.point) / 1e6;
+      rows.push([t, 0, -1, 0, 0, 2, ...tokens, points, 0.1, []]);
+      used += points;
+      if (k % 3 === 2) meter.push([t + B, Math.floor(used * 100) / 100, null, RESET]);
+    }
+    const plainDoc = dir + "/doc.json", evals = dir + "/evals";
+    fs.writeFileSync(plainDoc, JSON.stringify(doc({ meter, rows, cloud: [] })));
+    const put = (name, run, from, to) => {
+      fs.mkdirSync(`${evals}/${name}/arm`, { recursive: true });
+      fs.writeFileSync(`${evals}/${name}/arm/summary.json`, JSON.stringify({ run, usage: { started_at: new Date(from * 1000).toISOString(), ended_at: new Date(to * 1000).toISOString() } }));
+    };
+    // Two hours in, a run on the plan; an hour in, one billed to an API key; and a file that is not JSON.
+    put("plan", { billing: "subscription", location: "cloud" }, start + 2 * H, start + 2 * H + 600);
+    put("api", { billing: "api", location: "local" }, start + H, start + H + 600);
+    fs.mkdirSync(`${evals}/broken`, { recursive: true });
+    fs.writeFileSync(`${evals}/broken/summary.json`, "{");
+    const tool = fileURLToPath(new URL("../tools/export-kit-run.mjs", import.meta.url));
+    const run = (...extra) => {
+      const out = `${dir}/run${extra.length}`;
+      const r = spawnSync(process.execPath, [tool, "--doc", plainDoc, "--out", out, ...extra], { encoding: "utf8" });
+      assert.equal(r.status, 0, r.stderr);
+      const readings = fs.readFileSync(`${out}/readings.jsonl`, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      return { summary: JSON.parse(r.stdout), readings };
+    };
+    const without = run();
+    assert.equal(without.summary.segments, 1);
+    assert.equal(without.summary.eval_runs_left_out, undefined);
+    const withEvals = run("--evals", evals);
+    assert.equal(withEvals.summary.segments, 2);
+    assert.equal(withEvals.summary.eval_runs_left_out, 1);
+    const inside = (iso, a, b) => { const t = Date.parse(iso) / 1000; return t > a - 900 && t < b + 900; };
+    assert.ok(withEvals.readings.every((x) => !inside(x.at, start + 2 * H, start + 2 * H + 600)));
+    assert.ok(withEvals.readings.some((x) => inside(x.at, start + H, start + H + 600)));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("the week can be sliced by whether the guidance loaded, its version and when it was published", async () => {
   const base = doc().sessions[0];
   const d = doc({ sessions: [{ ...base, guide: "current", guide_v: "bbbb2222", guide_at: T - 3 * 86400 }, { ...base, id: "def", guide: "installed", guide_v: "aaaa1111", guide_at: T - 9 * 86400 },
