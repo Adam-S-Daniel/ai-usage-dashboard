@@ -100,6 +100,14 @@ function Set-SessionTitle($Session, [string]$Title, [int]$Rank) {
 
 # The repository folder, never the whole path: the last folder of the working directory, with a worktree folded
 # into the repository it belongs to.
+# A session run in a temporary folder is a harness's or a script's throwaway run, never a person's work: /tmp on Linux and
+# WSL, a Temp folder on Windows, and macOS's per-user temporary folders. The Week page leaves such runs out of skill use.
+function Test-TempCwd([string]$Cwd) {
+    if (-not $Cwd) { return $false }
+    $c = $Cwd -replace '\\', '/'
+    [bool]($c -match '^/tmp(/|$)' -or $c -match '^/private/var/folders/' -or $c -match '^/var/folders/' -or $c -match '/AppData/Local/Temp(/|$)' -or $c -match '^[A-Za-z]:/(Windows/)?Temp(/|$)')
+}
+
 function Get-RepoName([string]$Cwd) {
     if (-not $Cwd) { return $null }
     $c = $Cwd -replace '[\\/]\.claude[\\/]worktrees[\\/].*$', ''
@@ -555,6 +563,7 @@ function Add-TranscriptEntry {
         'assistant' {
             if (-not $s.entrypoint) { $s.entrypoint = [string](Get-Key $e 'entrypoint') }
             if (-not $s.repo) { $s.repo = Get-RepoName (Get-Key $e 'cwd') }
+            if ($null -eq (Get-Key $s 'temp') -and (Get-Key $e 'cwd')) { $s['temp'] = Test-TempCwd ([string](Get-Key $e 'cwd')) }
             $branch = [string](Get-Key $e 'gitBranch')
             if ($branch -and $branch -ne 'HEAD') { $s.branch = $branch }
             $s.root = $Root
@@ -2280,6 +2289,8 @@ function ConvertTo-TimelineDocument {
                     repo = $s.repo; branch = (Get-Key $s 'branch'); root = $s.root; remote = [bool]$s.remote; prs = @($s.prs)
                     link = (Get-SessionLink $sid $s); channel = (Get-ChannelId $s)
                 })
+            # Only a run in a temporary folder says so; every other session, like every older document, leaves `temp` out.
+            if (Get-Key $s 'temp') { $sessions[$sessions.Count - 1]['temp'] = $true }
             # Left out where there is nothing to say, like every older document.
             $g = Get-GuidanceFacts $s $GuidanceVersions
             $last = $sessions[$sessions.Count - 1]

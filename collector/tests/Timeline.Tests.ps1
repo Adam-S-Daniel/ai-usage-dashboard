@@ -2032,3 +2032,25 @@ Describe 'Experiments: runs known only from their saved stream' {
         @(Get-ExperimentRoots ([pscustomobject]@{})).Count | Should -Be 0
     }
 }
+
+Describe 'Harness runs' {
+    It 'tells a temporary folder from a working one' {
+        $t = { param($c) & (Get-Module Timeline) { param($x) Test-TempCwd $x } $c }
+        foreach ($c in '/tmp', '/tmp/tmp.AbCdEf', 'C:\Users\sample\AppData\Local\Temp\run1', 'C:\Temp\x', '/private/var/folders/ab/cd/T/x') { & $t $c | Should -Be $true -Because $c }
+        foreach ($c in '', '/home/sample/repos/sample-repo', 'C:\src\example\sample-repo', '/home/sample/tmp-notes', '/srv/tmp') { & $t $c | Should -Be $false -Because $c }
+    }
+    It 'marks a session run in a temporary folder, and publishes the mark only there' {
+        $dir = New-Dir; $a = Join-Path $dir 'harness.jsonl'; $b = Join-Path $dir 'work.jsonl'
+        Write-Lines $a ((New-Call -Session 's-harness' -Request 'a') -replace 'C:\\\\src\\\\example\\\\sample-repo\\\\.claude\\\\worktrees\\\\one', '/tmp/tmp.Sample01')
+        Write-Lines $b (New-Call -Session 's-work' -Request 'b')
+        $st = New-TimelineState
+        foreach ($f in $a, $b) { Update-FromTranscript -State $st -Path $f -Root 'wsl' }
+        $st.sessions['s-harness'].temp | Should -Be $true
+        $st.sessions['s-work'].temp | Should -Be $false
+        $doc = ConvertTo-TimelineDocument -State $st -Weights (Get-TimelineWeights) -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now $script:Now
+        $h = @($doc.sessions | Where-Object { $_.repo -eq 'tmp.Sample01' })
+        $h.Count | Should -Be 1
+        $h[0].temp | Should -Be $true
+        @($doc.sessions | Where-Object { $_.repo -eq 'sample-repo' })[0].Contains('temp') | Should -Be $false
+    }
+}
