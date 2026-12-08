@@ -2208,6 +2208,39 @@ test("the breakdown tool opens a gist with the page's own open() and reads its t
   }
 });
 
+// A week that has left the daily files: the tool reads it from the collector's own folder of sealed weeks, by the
+// day it begins, and says what an eval harness's calls come to in it without naming a run.
+test("the breakdown tool reads a sealed week from the collector's folder and counts its eval runs", () => {
+  const dir = fs.mkdtempSync(fileURLToPath(new URL("../.tmp-explain-sealed-", import.meta.url)));
+  try {
+    const from = Date.parse("2026-09-14T00:00:00Z") / 1000, reset = Date.parse("2026-09-21T16:00:00Z") / 1000, at = from + 2 * 86400;
+    // The third row was priced from what its calls cost: place 20 holds the dollars.
+    const sealed = doc({ from, meter: [[at - H, 10, 1, reset], [at + H, 16, 1, reset]],
+      agents: [{ id: "h0", type: "judge", desc: "judge sample-run-1", harness: true }],
+      rows: [row(at, 2), row(at + 300, 1.5, { agent: 0 }), [...row(at + 600, 0.5, { agent: 0 }), null, null, null, null, null, null, 6.175]] });
+    const plain = dir + "/plain.json", archive = dir + "/archive";
+    fs.mkdirSync(archive);
+    fs.writeFileSync(plain, JSON.stringify(doc({ from: T - 5 * 86400 })));
+    fs.writeFileSync(archive + "/block-2026-09-14.json", JSON.stringify(sealed));
+    fs.writeFileSync(archive + "/raw-2026-09-14.json", "not a sealed week");
+    const tool = fileURLToPath(new URL("../tools/explain-inferred.mjs", import.meta.url));
+    const r = spawnSync(process.execPath, [tool, "--doc", plain, "--archive", archive, "--week", "2026-09-14"], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout);
+    assert.deepEqual([out.week.start, out.week.end], ["2026-09-14T16:00:00.000Z", "2026-09-21T16:00:00.000Z"]);
+    assert.equal(out.split.meter_rise, 6);
+    assert.equal(out.split.logged_estimate, 4);
+    assert.deepEqual(out.eval_runs, { rows: 2, calls: 2, points_at_weights: 2, from_dollars: { rows: 1, points_at_weights: 0.5 }, points_on_page: 2 });
+    assert.doesNotMatch(r.stdout, /sample-run-1|Sample work/);
+    // Without the folder there is no such week to read.
+    const bare = spawnSync(process.execPath, [tool, "--doc", plain, "--week", "2026-09-14"], { encoding: "utf8" });
+    assert.notEqual(bare.status, 0);
+    assert.match(bare.stderr, /No such week/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("the Duet breakdown tool totals a credit week at list prices and compares it with what Duet said", () => {
   const dir = fs.mkdtempSync(fileURLToPath(new URL("../.tmp-explain-duet-", import.meta.url)));
   try {

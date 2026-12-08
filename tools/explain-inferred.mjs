@@ -1,30 +1,28 @@
 // What the inferred groups ("Cloud, one of several sessions", "Cloud, inferred", "Chats or other apps, inferred") are made of,
 // for one week, from the decrypted timeline.
-// Read-only and offline: it runs week.html's own functions on a document already on disk, calls no model and
-// spends no allowance. It prints counts and points only, never a session title, name, project or repository,
-// so its output can be pasted into an issue.
+// Read-only: it runs week.html's own functions on a document already on disk, calls no model and spends no
+// allowance. With --doc nothing is fetched; with --gist a sealed week, or a file the gist's listing cut short, is
+// fetched from GitHub's raw gist host as the page fetches it, and nothing else (tools/page.mjs). It prints counts
+// and points only, never a session title, name, project or repository, so its output can be pasted into an issue.
 //
-//   node tools/explain-inferred.mjs --doc plain.json [--week -1]
+//   node tools/explain-inferred.mjs --doc plain.json [--archive folder] [--week -1]
 //   node tools/explain-inferred.mjs --gist gist.json [--week -1]      (key in AI_USAGE_KEY)
 //
 // plain.json is one decrypted timeline document. gist.json is `gh api gists/<id>` saved to a file: the page's own
 // open() decrypts it with the key from the dashboard link (the part after the dot), read from AI_USAGE_KEY.
-// --week -1 is the week still running, -2 the one before.
+// --week -1 is the week still running, -2 the one before; a date (2026-10-19) is the week that begins that day.
+// A week that has left the daily files is read as the page reads it, joined with its neighbors: from the gist's
+// archive, or with --doc from --archive, the folder of the collector's block-<monday>.json files or a copy of it.
 import fs from "node:fs";
-import { args as readArgs, page, loadDoc } from "./page.mjs";
+import { args as readArgs, loadWeek } from "./page.mjs";
 
 const args = readArgs();
 const weights = JSON.parse(fs.readFileSync(new URL("../collector/timeline-weights.json", import.meta.url), "utf8"));
-const doc = await loadDoc(args);
-const run = page();
+const { run, doc, week } = await loadWeek(args);
 
 const list = run("entries(input)", doc);
 const split = run("infer(input.doc, input.list)", { doc, list });
 const all = list.concat(split.extra, split.traced).sort((a, b) => a.t - b.t);
-const wk = run("weeks(input)", doc);
-const pick = Number(args.week ?? -1);
-const week = wk.at(pick);
-if (!week) throw new Error("No such week");
 const m = run("weekModel(input.doc, input.all, input.week, input.split)", { doc, all, week, split });
 const inWeek = (t) => t >= week.start && t < week.end;
 const sum = (a, f = (e) => e.points) => a.reduce((t, e) => t + f(e), 0);
@@ -39,6 +37,15 @@ const rise = sum(covered) + sum(extra) + sum(traced);
 const out = {
   week: { start: new Date(week.start * 1000).toISOString(), end: new Date(week.end * 1000).toISOString(), meter_now: m.used, complete: doc.complete, pending_cloud: doc.pending_cloud, pending_files: doc.pending_files },
   split: { meter_rise: r2(rise), covered_by_logs: r2(sum(covered)), traced: r2(sum(traced)), one_of_several_sessions: r2(sum(several)), cloud_inferred: r2(sum(guess)), chats_or_other_apps: r2(sum(none)), logged_estimate: r2(m.estimated), scale: r2(m.scale) },
+};
+// An eval harness's calls in the week (rows whose entry is marked `harness`): at the weights, and as the page shows
+// them once the week's logged use is scaled to the meter. `from_dollars` is the part priced from what the calls cost
+// (a row's place 20), not from tokens.
+const harness = doc.rows.filter((r) => inWeek(r[0]) && r[2] >= 0 && doc.agents[r[2]].harness && (!doc.duet_credit || r[19] == null));
+out.eval_runs = {
+  rows: harness.length, calls: sum(harness, (r) => r[5]), points_at_weights: r2(sum(harness, (r) => r[11] ?? 0)),
+  from_dollars: { rows: harness.filter((r) => r[20] != null).length, points_at_weights: r2(sum(harness.filter((r) => r[20] != null), (r) => r[11] ?? 0)) },
+  points_on_page: r2(sum(m.list.filter((e) => e.agent && e.agent.harness))),
 };
 
 // ---------- 2. what lies near each inferred bucket ----------
