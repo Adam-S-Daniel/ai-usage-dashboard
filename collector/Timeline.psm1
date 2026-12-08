@@ -63,6 +63,8 @@ function Start-ContextRebuild($State) {
     $State['rows_prev'] = $State.rows
     $State.rows = @{}; $State.seen = @{}
     foreach ($f in $State.files.Values) { $f.off = 0; $f.first = $false }
+    # What the run summaries added went with the rows: they are read again too.
+    if ($State.Contains('evals')) { $State.Remove('evals') }
     if ($State.Contains('cloud')) { foreach ($c in $State.cloud.Values) { $c.cursor = $null; $c.sub_cursor = $null; $c.at = 0; $c.first = $false; $c.Remove('history'); $c.Remove('hist_cursor') } }
 }
 
@@ -725,6 +727,379 @@ function Update-FromStream {
             $f.Remove('run')
         }
     }
+}
+
+# ---------- eval runs ----------
+# skills-evals' harness (harness/run_eval.py) runs each agent, judge and guard of a trial as its own `claude -p` and
+# keeps no session log of them: a run billed to the plan moves the meter with nothing under projects/ and nothing in the
+# log of the session that started it. What it keeps is one summary.json per trial ("Run metadata and usage", schema 1):
+# how the run was billed, the session it ran in, each role's tokens by model, and when each call started and ended.
+# config.json "timeline" "evalRuns" names where those are: the results branch, read from a bare clone kept beside the
+# state (a free read of a public repository), and folders of results on this machine. Nothing here asks a model.
+#
+# Counted: a summary whose run says billing "subscription" and whose usage is one trial's (scope "trial"; an arm's
+# aggregate repeats its trials'). Each role's tokens go to the five minutes its calls ended in, under the session the
+# run names, as that role's own line (an agent entry marked `harness`), so the session's routine, project and title are
+# the run's. A run that names no session is a piece of work of its own, named by its run id. A summary is known by its
+# run id and its path below the run's folder, so one written again replaces what it counted before, and a copy under
+# another root counts once. One first seen when all its calls are older than the daily files is left out: its week is
+# sealed, and sealed weeks are never made again.
+
+$script:EvalRole = '^[a-z][a-z0-9_-]{0,23}$'
+$script:EvalRunId = '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$'
+$script:EvalSession = '^cse_[A-Za-z0-9]{8,80}$'
+$script:EvalModel = '^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,79}$'
+$script:EvalMaxBytes = 2MB
+
+# config.json "timeline" "evalRuns": [{"repo": "https://...", "branch": "<branch>"}, {"path": "<folder>"} or
+# {"wsl": "<folder in WSL>"}], as sources to read. A repository is read over https only, from a clone in $ConfigDir that
+# is fetched at most every "everyMinutes" (15). A folder that is gone is left out; a stopped WSL distro leaves its
+# folder for a later run.
+function Get-EvalRunRoots {
+    param($Settings, [string]$ConfigDir, [scriptblock]$ResolveWsl = { param($Dir) Resolve-WslFolder $Dir })
+    $read = 0
+    foreach ($entry in @(Get-Key $Settings 'evalRuns')) {
+        if ($null -eq $entry) { continue }
+        if (++$read -gt 8) { Write-Warning 'timeline: only the first 8 "evalRuns" entries are read'; break }
+        $repo = [string](Get-Key $entry 'repo'); $path = [string](Get-Key $entry 'path'); $wsl = [string](Get-Key $entry 'wsl')
+        if (@($repo, $path, $wsl | Where-Object { $_ }).Count -ne 1) { Write-Warning 'timeline: an "evalRuns" entry needs one of "repo" (with "branch"), "path" or "wsl"'; continue }
+        if ($repo) {
+            $branch = [string](Get-Key $entry 'branch')
+            # Both become arguments of git: nothing that could be read as an option, another transport or a path.
+            if ($repo -cnotmatch '^https://[A-Za-z0-9][A-Za-z0-9._~/-]{0,300}$' -or $branch -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._/-]{0,120}$' -or $branch.Contains('..')) {
+                Write-Warning 'timeline: an "evalRuns" repository needs an https address and a "branch"'; continue
+            }
+            $every = 0
+            if (-not [int]::TryParse([string](Get-Key $entry 'everyMinutes'), [ref]$every) -or $every -lt 1) { $every = 15 }
+            $key = (Get-ShortHash "$repo|$branch").ToLowerInvariant()
+            @{ name = 'eval runs'; kind = 'git'; key = $key; repo = $repo; branch = $branch; clone = (Join-Path $ConfigDir "eval-runs-$key.git"); every = [Math]::Min($every, 1440); ok = $true }
+            continue
+        }
+        if ($path) {
+            if (Test-Path -LiteralPath $path -PathType Container) {
+                $full = (Resolve-Path -LiteralPath $path).ProviderPath
+                @{ name = 'eval runs'; kind = 'folder'; key = (Get-ShortHash $full).ToLowerInvariant(); place = $(if ($IsWindows) { 'windows' } else { 'linux' }); path = $full; ok = $true }
+            }
+            continue
+        }
+        $at = & $ResolveWsl $wsl
+        $key = (Get-ShortHash "wsl|$wsl").ToLowerInvariant()
+        if (-not $at.running) { @{ name = 'eval runs'; kind = 'folder'; key = $key; place = 'wsl'; path = $null; ok = $false } }
+        elseif (@($at.found).Count -eq 2) { @{ name = 'eval runs'; kind = 'folder'; key = $key; place = 'wsl'; distro_path = [string]$at.found[0]; path = [string]$at.found[1]; ok = $true } }
+    }
+}
+
+# A count as a summary gives it: a whole number from 0 to 1e12, 0 when absent, $null when it is anything else.
+function Get-EvalCount($Value) {
+    if ($null -eq $Value) { return 0L }
+    if ($Value -is [bool] -or $Value -is [string] -or $Value -is [datetime]) { return $null }
+    $d = 0.0
+    try { $d = [double]$Value } catch { return $null }
+    if ([double]::IsNaN($d) -or $d -lt 0 -or $d -gt 1e12 -or $d -ne [Math]::Floor($d)) { return $null }
+    [long]$d
+}
+
+# $Total shared among parts by weight, in whole numbers that add up to it.
+function Split-EvalCount([long]$Total, [long[]]$Weights) {
+    $sum = 0L
+    foreach ($w in $Weights) { $sum += $w }
+    $out = [long[]]::new($Weights.Count); $run = 0L; $given = 0L
+    for ($i = 0; $i -lt $Weights.Count; $i++) {
+        $run += $Weights[$i]
+        $upto = if ($i -eq $Weights.Count - 1) { $Total } else { [long][Math]::Floor([decimal]$Total * $run / $sum) }
+        $out[$i] = $upto - $given; $given = $upto
+    }
+    , $out
+}
+
+# One role's tokens by model, each as input, 5-minute write, 1-hour write, cache read, output; $null when a figure is
+# not a count or a name is not a model's. A model gives its cache writes as one sum and the role gives the two kinds for
+# the role as a whole. Measured 2026-12-08 over 11,117 role blocks of plan-billed trials: the role's two kinds were
+# never both above zero; with several models they added up either to all the models' writes or to exactly one model's.
+# So: when they are one model's sum, they are that model's and the others' writes are taken as 5-minute ones (as
+# Update-FromStream does where a kind is not given); otherwise the 1-hour writes go to the models with most writes first.
+function Get-EvalRoleTokens($Block) {
+    $use = [ordered]@{}; $writes = @{}; $total = 0L
+    $models = Get-Key $Block 'models'
+    foreach ($name in @($models.Keys | Sort-Object)) {
+        $u = $models[$name]
+        if ([string]$name -cnotmatch $script:EvalModel -or $u -isnot [Collections.IDictionary]) { return $null }
+        $in = Get-EvalCount (Get-Key $u 'input_tokens'); $w = Get-EvalCount (Get-Key $u 'cache_creation_input_tokens')
+        $back = Get-EvalCount (Get-Key $u 'cache_read_input_tokens'); $out = Get-EvalCount (Get-Key $u 'output_tokens')
+        if ($null -eq $in -or $null -eq $w -or $null -eq $back -or $null -eq $out) { return $null }
+        $model = Get-ModelName ([string]$name)
+        if (-not $use.Contains($model)) { $use[$model] = [long[]]::new(5); $writes[$model] = 0L }
+        $use[$model][0] += $in; $use[$model][3] += $back; $use[$model][4] += $out
+        $writes[$model] += $w; $total += $w
+    }
+    $kinds = Get-Key $Block 'cache_creation'
+    $five = Get-EvalCount (Get-Key $kinds 'ephemeral_5m_input_tokens'); $hour = Get-EvalCount (Get-Key $kinds 'ephemeral_1h_input_tokens')
+    if ($kinds -isnot [Collections.IDictionary] -or $null -eq $five -or $null -eq $hour) { $five = $total; $hour = 0L }
+    $order = @($use.Keys | Sort-Object @{ e = { $writes[$_] }; Descending = $true }, @{ e = { $_ } })
+    $one = if ($five + $hour -lt $total) { $order | Where-Object { $writes[$_] -eq $five + $hour } | Select-Object -First 1 }
+    $left = $hour
+    foreach ($model in $order) {
+        $w = [long]$writes[$model]
+        $h = if ($one) { if ($model -eq $one) { [Math]::Min($w, $hour) } else { 0L } } else { [Math]::Min($w, $left) }
+        $left -= $h
+        $use[$model][1] = $w - $h; $use[$model][2] = $h
+    }
+    $use
+}
+
+# One summary as what it adds: @{ run; session; location; latest; rows = @(@{ bucket; role; model; effort; n; k }) }.
+# $null unless it is one trial of a run billed to the plan. A role's tokens are shared among its calls by how long each
+# ran and filed at each call's end (the trial's end where no call says when). The calls counted are the turns the role
+# reports: each model beside the one with most tokens is given one, and that one the rest.
+function ConvertFrom-EvalSummary {
+    param([string]$Text)
+    # Cheap test first: most summaries on the results branch were billed to an API key.
+    if ($Text -notmatch '"billing"\s*:\s*"subscription"') { return }
+    try { $s = $Text | ConvertFrom-Json -AsHashtable -Depth 64 }
+    catch { Write-Verbose 'skipped an unreadable run summary'; return }
+    $about = Get-Key $s 'run'; $m = Get-Key (Get-Key $s 'usage') 'measured'
+    if ($about -isnot [Collections.IDictionary] -or $m -isnot [Collections.IDictionary]) { return }
+    if ([string](Get-Key $about 'billing') -cne 'subscription' -or [string](Get-Key $m 'scope') -cne 'trial') { return }
+    $id = [string](Get-Key $about 'id')
+    if ($id -cnotmatch $script:EvalRunId) { return }
+    $sid = [string](Get-Key $about 'session_id')
+    if ($sid -cnotmatch $script:EvalSession) { $sid = $null }
+    $effort = [string](Get-Key (Get-Key $s 'harness') 'effort')
+    if ($effort -cnotmatch '^[a-z]{1,12}$') { $effort = '' }
+    # When each role's calls ended, and how long each ran.
+    $spans = @{}; $seen = 0
+    foreach ($c in @(Get-Key $m 'calls')) {
+        if ($c -isnot [Collections.IDictionary]) { continue }
+        if (++$seen -gt 500) { break }
+        $role = [string](Get-Key $c 'role')
+        $at = ConvertTo-Epoch ((Get-Key $c 'ended_at') ?? (Get-Key $c 'started_at'))
+        if ($role -cnotmatch $script:EvalRole -or $null -eq $at) { continue }
+        if (-not $spans.Contains($role)) { $spans[$role] = [Collections.Generic.List[object]]::new() }
+        $spans[$role].Add(@([long]$at, [Math]::Max(1L, [long]((Get-EvalCount (Get-Key $c 'duration_ms')) ?? 0))))
+    }
+    $end = ConvertTo-Epoch ((Get-Key $m 'ended_at') ?? (Get-Key (Get-Key $s 'usage') 'ended_at'))
+    $rows = [ordered]@{}; $latest = $null
+    foreach ($role in @($m.Keys | Sort-Object)) {
+        $block = $m[$role]
+        if ([string]$role -cnotmatch $script:EvalRole -or $block -isnot [Collections.IDictionary]) { continue }
+        $models = Get-Key $block 'models'
+        if ($models -isnot [Collections.IDictionary] -or -not $models.Count -or $models.Count -gt 20) { continue }
+        $use = Get-EvalRoleTokens $block
+        if (-not $use) { continue }
+        $at = [Collections.Generic.List[object]]::new()
+        if ($spans.Contains([string]$role)) { foreach ($span in $spans[[string]$role]) { $at.Add($span) } }
+        elseif ($null -ne $end) { $at.Add(@([long]$end, 1L)) }
+        $size = @{}
+        foreach ($model in $use.Keys) { $size[$model] = [long]($use[$model] | Measure-Object -Sum).Sum }
+        $names = @($use.Keys | Where-Object { $size[$_] -gt 0 } | Sort-Object @{ e = { $size[$_] }; Descending = $true }, @{ e = { $_ } })
+        if (-not $at.Count -or -not $names.Count) { continue }
+        $turns = Get-EvalCount (Get-Key $block 'num_turns')
+        if (-not $turns) { $turns = Get-EvalCount (Get-Key $block 'calls') }
+        if (-not $turns) { $turns = $at.Count }
+        $turns = [Math]::Min([long]$turns, 100000L)
+        $weights = [long[]]@($at | ForEach-Object { $_[1] })
+        foreach ($model in $names) {
+            $calls = if ($model -eq $names[0]) { [Math]::Max(1L, $turns - ($names.Count - 1)) } else { 1L }
+            $n = Split-EvalCount $calls $weights
+            $parts = @(0..4 | ForEach-Object { , (Split-EvalCount $use[$model][$_] $weights) })
+            for ($i = 0; $i -lt $at.Count; $i++) {
+                $k = [long[]]@(0..4 | ForEach-Object { $parts[$_][$i] })
+                if (-not $n[$i] -and -not ($k | Measure-Object -Sum).Sum) { continue }
+                $t = [long]$at[$i][0]; $bucket = $t - ($t % $script:BucketSeconds)
+                $key = "$bucket|$role|$model"
+                if (-not $rows.Contains($key)) { $rows[$key] = @{ bucket = $bucket; role = [string]$role; model = $model; effort = $effort; n = 0L; k = [long[]]::new(5) } }
+                $rows[$key].n += $n[$i]
+                for ($j = 0; $j -lt 5; $j++) { $rows[$key].k[$j] += $k[$j] }
+                if ($null -eq $latest -or $t -gt $latest) { $latest = $t }
+            }
+        }
+    }
+    @{ run = $id; session = $sid; location = [string](Get-Key $about 'location'); latest = $latest; rows = @($rows.Values) }
+}
+
+# Takes back from the rows what one summary added to them.
+function Remove-EvalRows($State, $Record) {
+    foreach ($key in @($Record.r.Keys)) {
+        $row = $State.rows[$key]
+        if (-not $row) { continue }
+        $c = $Record.r[$key]
+        $row.n = [Math]::Max(0, [int]$row.n - [int]$c[0])
+        $row.k = @(0..4 | ForEach-Object { [Math]::Max(0L, [long]$row.k[$_] - [long]$c[$_ + 1]) })
+        if (-not $row.n -and -not ($row.k | Measure-Object -Sum).Sum) { $State.rows.Remove($key) }
+    }
+}
+
+# One summary's text into the state. $RelPath is its path under its root, with forward slashes; $Place is where a
+# folder root is (windows, wsl, linux), nothing for the clone.
+function Add-EvalSummary {
+    param($State, [string]$Text, [string]$RelPath, [string]$Place, [long]$From, [long]$Now)
+    $sum = ConvertFrom-EvalSummary $Text
+    if (-not $sum) { return }
+    # The same summary under any root: its run and where it sits below the folder the run is named by.
+    $parts = $RelPath.Split('/')
+    $at = [Array]::IndexOf($parts, $sum.run)
+    $below = if ($at -ge 0 -and $at -lt $parts.Count - 1) { $parts[($at + 1)..($parts.Count - 1)] -join '/' } else { $RelPath }
+    $id = (Get-ShortHash "$($sum.run)|$below").ToLowerInvariant()
+    $v = (Get-ShortHash $Text).ToLowerInvariant()
+    $known = $State.evals.runs[$id]
+    if ($known -and $known.v -ceq $v) { return }
+    # Nothing to add, or a time no run can have.
+    $none = -not $sum.rows.Count -or $sum.latest -gt $Now + 86400
+    if (-not $known -and ($none -or $sum.latest -lt $From)) { return }
+    if ($known) {
+        Remove-EvalRows $State $known
+        if ($none) { $State.evals.runs.Remove($id); return }
+    }
+    $sid = $sum.session
+    if ($sid) {
+        # A session no log has named yet still needs a record to be named by; the session list fills it in.
+        if (-not $State.sessions.Contains($sid)) { (Get-SessionRecord $State $sid).root = 'cloud' }
+    }
+    else {
+        $sid = 'evalrun-' + (Get-ShortHash $sum.run).ToLowerInvariant()
+        $s = Get-SessionRecord $State $sid
+        $s.title = $sum.run; $s.title_rank = 4; $s.entrypoint = 'sdk-cli'; $s['experiment'] = $true
+        if (-not $s.root) { $s.root = if ($Place) { $Place } elseif ($sum.location -ceq 'cloud') { 'cloud' } else { $null } }
+    }
+    $record = @{ v = $v; t = [long]$sum.latest; r = @{} }
+    foreach ($row in $sum.rows) {
+        $aid = (Get-ShortHash "harness|$sid|$($sum.run)|$($row.role)").ToLowerInvariant()
+        if (-not $State.agents.Contains($aid)) { $State.agents[$aid] = @{ type = $row.role; desc = "$($row.role) $($sum.run)"; harness = $true } }
+        $key = "$($row.bucket)|$sid|$aid|$($row.model)|$($row.effort)|0"
+        Add-RowTokens $State $key $row.k ([int]$row.n)
+        $record.r[$key] = @([long]$row.n) + $row.k
+    }
+    $State.evals.runs[$id] = $record
+}
+
+# The results branch: fetched into the clone when it is time, then the summaries that changed since the commit read
+# last (all of them the first time, or when that commit is no longer in the clone). Returns how many are still unread.
+function Read-EvalRunRepo {
+    param($State, $Root, [long]$Now, [long]$From, [Diagnostics.Stopwatch]$Watch, [double]$BudgetSeconds)
+    $memo = $State.evals.roots[[string]$Root.key]
+    if (-not $memo) { $memo = @{ at = 0; head = $null; left = 0 }; $State.evals.roots[[string]$Root.key] = $memo }
+    $clone = [string]$Root.clone; $branch = "refs/heads/$($Root.branch)"
+    $room = { $BudgetSeconds - $Watch.Elapsed.TotalSeconds }
+    # Every git command ends with the time this read has, like the guidance reader's.
+    $git = { param([string[]]$Arguments, [string]$Given) Invoke-GuidanceGit -Arguments $Arguments -Deadline ([datetime]::UtcNow.AddSeconds([Math]::Max(1, (& $room)))) -Given $Given }
+    $had = Test-Path -LiteralPath (Join-Path $clone 'HEAD')
+    if (-not $had -or $Now - [long]$memo.at -ge 60 * [int]$Root.every) {
+        # No time to ask: what was unread stays counted as unread.
+        if ((& $room) -lt 5) { return [int]$memo.left }
+        $memo.at = $Now
+        if ($had) { $null = & $git @('-C', $clone, 'fetch', '--quiet', '--depth', '1', 'origin', "+${branch}:$branch") }
+        else {
+            try {
+                if (Test-Path -LiteralPath $clone) { Remove-Item -LiteralPath $clone -Recurse -Force }
+                $null = & $git @('clone', '--quiet', '--bare', '--depth', '1', '--single-branch', '--branch', [string]$Root.branch, '--', [string]$Root.repo, $clone)
+            }
+            catch {
+                # A clone that never finished would be in the way of the next one.
+                if (Test-Path -LiteralPath $clone) { Remove-Item -LiteralPath $clone -Recurse -Force -ErrorAction SilentlyContinue }
+                throw
+            }
+        }
+    }
+    $head = [Text.Encoding]::ASCII.GetString((& $git @('-C', $clone, 'rev-parse', '--verify', '--quiet', "$branch^{commit}"))).Trim()
+    if ($head -cnotmatch '^[0-9a-f]{40,64}$') { throw 'timeline: the eval results clone has no commit' }
+    if ($memo.head -ceq $head) { $memo.left = 0; return 0 }
+    # git's -z output: one field after another, each closed by a zero byte.
+    $fields = { param([byte[]]$Bytes) [Text.Encoding]::UTF8.GetString($Bytes).Split([char]0, [StringSplitOptions]::RemoveEmptyEntries) }
+    $todo = $null
+    if ([string]$memo.head -cmatch '^[0-9a-f]{40,64}$') {
+        try {
+            $f = @(& $fields (& $git @('-C', $clone, 'diff-tree', '-r', '-z', '--raw', '--no-abbrev', '--no-renames', [string]$memo.head, $head)))
+            $todo = @(for ($i = 0; $i + 1 -lt $f.Count; $i += 2) { if ($f[$i] -cmatch '^:\d+ \d+ [0-9a-f]+ ([0-9a-f]{40,64}) [AMT]$') { @{ blob = $Matches[1]; path = $f[$i + 1] } } })
+        }
+        catch [TimeoutException] { throw }
+        catch { $todo = $null }
+    }
+    if ($null -eq $todo) {
+        $todo = @(foreach ($line in & $fields (& $git @('-C', $clone, 'ls-tree', '-r', '-z', '--full-tree', $head))) { if ($line -cmatch '^\d+ blob ([0-9a-f]{40,64})\t(.+)$') { @{ blob = $Matches[1]; path = $Matches[2] } } })
+    }
+    # Newest run folders first, where their names begin with their time.
+    $todo = @($todo | Where-Object { $_.path -ceq 'summary.json' -or $_.path.EndsWith('/summary.json', [StringComparison]::Ordinal) } | Sort-Object { $_.path } -Descending)
+    # A read the time cut short goes on where it stopped, while the same two commits are being compared.
+    $part = "$($memo.head)>$head"
+    $done = if ((Get-Key $memo 'part') -ceq $part) { [int](Get-Key $memo 'done') } else { 0 }
+    $memo['part'] = $part
+    for ($i = $done; $i -lt $todo.Count; $i += 200) {
+        if ((& $room) -le 0) { $memo['done'] = $i; $memo.left = $todo.Count - $i; return [int]$memo.left }
+        $chunk = @($todo[$i..([Math]::Min($todo.Count, $i + 200) - 1)])
+        # All of them from one process: "<id> blob <size>", the bytes, a newline.
+        $all = & $git @('-C', $clone, 'cat-file', '--batch') ((@($chunk | ForEach-Object { $_.blob }) -join "`n") + "`n")
+        $pos = 0
+        foreach ($item in $chunk) {
+            $end = [Array]::IndexOf($all, [byte]10, $pos)
+            if ($end -lt 0) { break }
+            $about = [Text.Encoding]::ASCII.GetString($all, $pos, $end - $pos).Split(' ')
+            $pos = $end + 1
+            if ($about.Count -ne 3) { continue }
+            $size = [int]$about[2]
+            if ($about[1] -ceq 'blob' -and $size -le $script:EvalMaxBytes) {
+                Add-EvalSummary -State $State -Text ([Text.Encoding]::UTF8.GetString($all, $pos, $size)) -RelPath ([string]$item.path) -From $From -Now $Now
+            }
+            $pos += $size + 1
+        }
+        $memo['done'] = [Math]::Min($todo.Count, $i + 200)
+    }
+    $memo.head = $head; $memo.left = 0
+    $memo.Remove('part'); $memo.Remove('done')
+    0
+}
+
+# A folder of results: the summaries written since $Cut that were not read as they now are (by size and time written),
+# newest first. Returns how many are still unread.
+function Read-EvalRunFolder {
+    param($State, $Root, [long]$Now, [long]$From, [datetime]$Cut, [Diagnostics.Stopwatch]$Watch, [double]$BudgetSeconds)
+    $base = ([string]$Root.path).TrimEnd('\', '/')
+    $todo = @(foreach ($file in Get-TranscriptFiles $Root $Cut 'summary.json') {
+            $at = [datetimeoffset]::new([datetime]::SpecifyKind($file.written, [DateTimeKind]::Utc)).ToUnixTimeSeconds()
+            $f = $State.files[$file.path]
+            if ($f -and [long]$f.off -eq $file.length -and [long]$f.at -eq $at) { continue }
+            [pscustomobject]@{ path = $file.path; length = $file.length; at = $at }
+        }) | Sort-Object at -Descending
+    $todo = @($todo)
+    $failed = 0
+    for ($i = 0; $i -lt $todo.Count; $i++) {
+        if ($Watch.Elapsed.TotalSeconds -ge $BudgetSeconds) { return $todo.Count - $i + $failed }
+        $t = $todo[$i]
+        try {
+            if ($t.length -le $script:EvalMaxBytes) {
+                $rel = $t.path.Substring($base.Length).TrimStart('\', '/') -replace '\\', '/'
+                Add-EvalSummary -State $State -Text ([IO.File]::ReadAllText($t.path)) -RelPath $rel -Place ([string](Get-Key $Root 'place')) -From $From -Now $Now
+            }
+            $f = Get-FileRecord $State $t.path
+            $f.off = $t.length; $f.at = $t.at
+        }
+        catch { $failed++; Write-Warning "timeline: one run summary could not be read ($($_.Exception.GetType().Name))" }
+    }
+    $failed
+}
+
+# Reads every source of eval runs within the time given. What is left unread is added to `files_pending`, so the page
+# says so. Returns $true when everything was read.
+function Update-EvalRuns {
+    param($State, [object[]]$Roots, [datetimeoffset]$Now, [int]$Days, [double]$BudgetSeconds = 20)
+    if (-not @($Roots).Count) { return $true }
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    if ((Get-Key $State 'evals') -isnot [Collections.IDictionary]) { $State['evals'] = @{ roots = @{}; runs = @{} } }
+    $from = Get-PublishFrom $Now $Days
+    $complete = $true; $unread = 0
+    foreach ($root in $Roots) {
+        if (-not $root.ok) { $complete = $false; continue }
+        try {
+            $left = if ($root.kind -eq 'git') { Read-EvalRunRepo -State $State -Root $root -Now $Now.ToUnixTimeSeconds() -From $from -Watch $watch -BudgetSeconds $BudgetSeconds }
+            else { Read-EvalRunFolder -State $State -Root $root -Now $Now.ToUnixTimeSeconds() -From $from -Cut $Now.UtcDateTime.AddDays(-$Days) -Watch $watch -BudgetSeconds $BudgetSeconds }
+            if ($left) { $unread += [int]$left; $complete = $false }
+        }
+        catch {
+            $root.ok = $false; $complete = $false
+            Write-Warning "timeline: one source of eval runs could not be read ($($_.Exception.GetType().Name))"
+        }
+    }
+    $State['files_pending'] = [int](Get-Key $State 'files_pending') + $unread
+    $complete
 }
 
 # ---------- fleet guidance ----------
@@ -1509,6 +1884,9 @@ function Update-ServiceGaps {
         $p = $key.Split('|')
         if (-not $p[1].StartsWith('cse_')) { continue }
         if ($p[4] -eq 'advisor') { $null = $advised.Add($p[1]); continue }
+        # An eval harness's calls ran beside the session, not in it: the service's count for the session leaves them
+        # out too (measured 2026-12-08: 482 sessions that ran such calls had logs the service's count matched exactly).
+        if ($p[2] -and (Get-Key $State.agents[$p[2]] 'harness')) { continue }
         $k = $State.rows[$key].k
         $l = $logged[$p[1]]
         if (-not $l) { $l = [long[]]::new(4); $logged[$p[1]] = $l }
@@ -1719,10 +2097,11 @@ function Update-FromTranscriptFacts($State, [string]$Path) {
 
 # Transcripts changed since $Cut, as {path; length; written}. Walking a WSL tree over \\wsl.localhost takes tens of
 # seconds, so a root with a `distro_path` is listed by `find` inside WSL instead; only changed files are then opened.
-function Get-TranscriptFiles($Root, [datetime]$Cut) {
+# $Name is the file name looked for: transcripts by default, `summary.json` for a folder of eval runs.
+function Get-TranscriptFiles($Root, [datetime]$Cut, [string]$Name = '*.jsonl') {
     if (Get-Key $Root 'distro_path') {
         $since = ([datetimeoffset]$Cut).ToUnixTimeSeconds()
-        $lines = wsl.exe -e find $Root.distro_path -name '*.jsonl' -newermt "@$since" -printf '%s\t%T@\t%P\n' 2>$null
+        $lines = wsl.exe -e find $Root.distro_path -name $Name -newermt "@$since" -printf '%s\t%T@\t%P\n' 2>$null
         if ($LASTEXITCODE -ne 0) { throw 'timeline: listing WSL transcripts failed' }
         foreach ($line in @($lines)) {
             $c = ([string]$line).Split("`t", 3)
@@ -1734,7 +2113,7 @@ function Get-TranscriptFiles($Root, [datetime]$Cut) {
         }
         return
     }
-    foreach ($file in [IO.DirectoryInfo]::new($Root.path).EnumerateFiles('*.jsonl', [IO.SearchOption]::AllDirectories)) {
+    foreach ($file in [IO.DirectoryInfo]::new($Root.path).EnumerateFiles($Name, [IO.SearchOption]::AllDirectories)) {
         if ($file.LastWriteTimeUtc -ge $Cut -and (-not (Get-Key $Root 'only') -or $file.FullName -like $Root.only)) { [pscustomobject]@{ path = $file.FullName; length = $file.Length; written = $file.LastWriteTimeUtc } }
     }
 }
@@ -1861,6 +2240,9 @@ function Remove-OldTimelineData($State, [datetimeoffset]$Now, [Parameter(Mandato
     # Whole sessions only: a session's segments are what its difference was added up from (see Update-ServiceGaps).
     if (Get-Key $State 'gaps') { foreach ($id in @($State.gaps.Keys)) { if ([long]$State.gaps[$id].at -lt $cut) { $State.gaps.Remove($id) } } }
     if (Get-Key $State 'checked') { foreach ($id in @($State.checked.Keys)) { if ([long]$State.checked[$id] -lt $cut) { $State.checked.Remove($id) } } }
+    # What a run summary added is remembered only while its rows are here (see Add-EvalSummary).
+    $runs = Get-Key (Get-Key $State 'evals') 'runs'
+    if ($runs) { foreach ($id in @($runs.Keys)) { if ([long]$runs[$id].t -lt $cut) { $runs.Remove($id) } } }
 }
 
 # ---------- meter ----------
@@ -2267,6 +2649,9 @@ function ConvertTo-TimelineDocument {
     $efforts = [Collections.Generic.List[string]]::new()
     $rows = [Collections.Generic.List[object]]::new()
     $marks = @{}
+    # Sessions whose own log is counted here (a row of their own, or a difference the service counted): a ledger run of
+    # one of these would count it twice. Calls an eval harness made beside a session are not its log.
+    $logged = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     # Duet's rows and spans, to be marked once all are known.
     $duet = [Collections.Generic.List[object]]::new()
     $isDuet = { param([int]$i) $DuetCredit -and $sessions[$i].surface -eq 'duet' }
@@ -2320,9 +2705,12 @@ function ConvertTo-TimelineDocument {
                 if ($desc.Length -gt 120) { $desc = $desc.Substring(0, 120) }
                 $agentIndex[$aid] = $agents.Count
                 $agents.Add([ordered]@{ key = Get-ShortHash $aid; id = $aid.Substring([Math]::Max(0, $aid.Length - 8)); type = [string](Get-Key $a 'type'); desc = $desc })
+                # Only an eval harness's role says so (see Add-EvalSummary); a subagent, like every older document, leaves it out.
+                if (Get-Key $a 'harness') { $agents[$agents.Count - 1]['harness'] = $true }
             }
             $ai = $agentIndex[$aid]
         }
+        if ($ai -lt 0 -or -not (Get-Key $agents[$ai] 'harness')) { $null = $logged.Add($sid) }
         if (-not $models.Contains($p[3])) { $models.Add($p[3]) }
         if (-not $efforts.Contains($p[4])) { $efforts.Add($p[4]) }
         $tokens = [long[]]@($r.k)
@@ -2364,6 +2752,7 @@ function ConvertTo-TimelineDocument {
             $points = (Get-CallPoints -Weights $Weights -Model ([string](Get-Key $g 'model')) -Tokens ([long[]]@([long]$seg[2], [long]$seg[3], 0, [long]$seg[4], [long]$seg[5]))).points
             if ($null -eq $points -or $points -le 0) { continue }
             $at = & $place $sid
+            $null = $logged.Add($sid)
             if (& $isDuet $at) { $duet.Add(@{ t = [long]$seg[0]; usd = (Get-ListCost -Weights $Weights -Model ([string](Get-Key $g 'model')) -Tokens ([long[]]@([long]$seg[2], [long]$seg[3], 0, [long]$seg[4], [long]$seg[5]))); list = $gaps; i = $gaps.Count }) }
             $gaps.Add(@([long]$seg[0], [long]$seg[1], $at, $points, [long]$seg[2], [long]$seg[3], [long]$seg[4], [long]$seg[5]))
         }
@@ -2394,7 +2783,7 @@ function ConvertTo-TimelineDocument {
         # Fifth: the repositories its events ran in. Sixth: the latest time the session's log was seen to hold all the service counted for it, or null.
         cloud = @($Cloud.sessions | Where-Object { @($_.times | Where-Object { $_ -ge $from -and $_ -lt $until }).Count } |
                 ForEach-Object { , @($_.surface, @($_.times | Where-Object { $_ -ge $from -and $_ -lt $until }), @($_.skills | Select-Object -First 5), $_.id, @(@(Get-Key $_ 'repos') | Where-Object { $_ } | Select-Object -First 8), $checkedAt[$_.id]) })
-        routines = @($Cloud.routines | Where-Object { $_.end -ge $from -and $_.start -lt $until -and -not ($_.id -and $sessionIndex.Contains($_.id)) } | ForEach-Object { , @($_.start, $_.end, ($routineNames.triggers[[string](Get-Key $_ 'trigger')] ?? $(if ($RoutineAliases -and $RoutineAliases.ContainsKey([string]$_.name)) { $RoutineAliases[[string]$_.name] } else { $_.name })), $_.model, $_.usd) })
+        routines = @($Cloud.routines | Where-Object { $_.end -ge $from -and $_.start -lt $until -and -not ($_.id -and $logged.Contains([string]$_.id)) } | ForEach-Object { , @($_.start, $_.end, ($routineNames.triggers[[string](Get-Key $_ 'trigger')] ?? $(if ($RoutineAliases -and $RoutineAliases.ContainsKey([string]$_.name)) { $RoutineAliases[[string]$_.name] } else { $_.name })), $_.model, $_.usd) })
     }
     if ($DuetCredit) {
         # The credit's dates and amount, Duet's own readings with the estimate at their time (the newest 400), and each
@@ -2723,6 +3112,16 @@ function Invoke-AiUsageTimeline {
         }
         $Roots = @($Roots) + $cloudRoot
     }
+    # Eval runs, from each run's summary (config.json "timeline" "evalRuns"), after the cloud sessions so that a session
+    # a run names is usually on record by now. A few seconds at most once the first read is done; on the first read
+    # what does not fit is counted as unread and taken up by the next run.
+    $evalRoots = @(Get-EvalRunRoots -Settings $settings -ConfigDir $ConfigDir)
+    if ($evalRoots.Count) {
+        $left = [Math]::Min(20, $MaxSeconds - $spent.Elapsed.TotalSeconds - 20)
+        if (-not (Update-EvalRuns -State $state -Roots $evalRoots -Now $Now -Days $days -BudgetSeconds $left)) { $complete = $false }
+        # One line for all of them among what was read.
+        $Roots = @($Roots) + @{ name = 'eval runs'; ok = -not @($evalRoots | Where-Object { -not $_.ok }).Count }
+    }
     $csv = @()
     if ($clone) {
         $rel = [string](Get-Key (Get-Key $Config 'meterHistory') 'path')
@@ -2781,6 +3180,6 @@ function Invoke-AiUsageTimeline {
     Save-TimelineState $state $statePath
 }
 
-Export-ModuleMember -Function Invoke-AiUsageTimeline, Update-FromStream, Get-ExperimentRoots, New-TimelineState, Read-TimelineState, Save-TimelineState, Update-FromTranscript,
+Export-ModuleMember -Function Invoke-AiUsageTimeline, Update-FromStream, Get-ExperimentRoots, Update-EvalRuns, Get-EvalRunRoots, ConvertFrom-EvalSummary, New-TimelineState, Read-TimelineState, Save-TimelineState, Update-FromTranscript,
     Update-TimelineTranscripts, Remove-OldTimelineData, Update-ServiceGaps, Get-ServiceUsage, Send-Timeline, Update-TimelineMeter, Get-CloudActivity, Get-CloudAliases, Get-CallPoints, Get-TimelineWeights,
     ConvertTo-TimelineDocument, Get-RoutinePromptRules, Get-RoutineAliases, Update-RoutinePrompts, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Format-TaskLine, Update-TaskLines, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows, Save-TimelineBlocks, Get-WeekStart, Get-PublishFrom, Send-TimelineArchive, Start-ContextRebuild, Get-TimelineView, Get-DuetCredit, Get-ListCost, Get-DuetCreditSummary, Get-DuetReadings, Save-DuetReading, Get-GuidanceFacts, Add-GuidanceEntry, Update-GuidanceVersions, Update-CloudGuidance, Update-SealedGuidance

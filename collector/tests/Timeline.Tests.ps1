@@ -2054,3 +2054,306 @@ Describe 'Harness runs' {
         @($doc.sessions | Where-Object { $_.repo -eq 'sample-repo' })[0].Contains('temp') | Should -Be $false
     }
 }
+
+Describe 'Eval runs: harness calls known only from each run''s summary' {
+    BeforeAll {
+        # One trial's summary as the harness writes it, with invented figures. A model's tokens are input, cache writes,
+        # cache reads, output; a role's cache writes are split by kind for the role as a whole.
+        function New-Summary {
+            param([string]$Billing = 'subscription', [string]$Scope = 'trial', [string]$Run = '20261004T100000Z-aaaaaa', [string]$Session = 'cse_SAMPLE0000000001',
+                $Agent = @{ 'claude-sonnet-5-5' = @(10, 20, 1000, 100) }, $Split = @(0, 20), [int]$Turns = 4, [string]$AgentEnd = '2026-10-04T10:01:30Z',
+                $Judge = @{ 'claude-haiku-5-5' = @(5, 0, 0, 7) }, [string]$JudgeEnd = '2026-10-04T10:07:10Z', $Calls)
+            $block = {
+                param($Models, $SplitOf, $TurnsOf)
+                $m = [ordered]@{}
+                foreach ($name in $Models.Keys) { $t = $Models[$name]; $m[$name] = [ordered]@{ input_tokens = $t[0]; cache_creation_input_tokens = $t[1]; cache_read_input_tokens = $t[2]; output_tokens = $t[3]; cost_usd = 0.01 } }
+                [ordered]@{ calls = 1; duration_ms = 1000; num_turns = $TurnsOf; cost_usd = 0.01; models = $m; cache_creation = [ordered]@{ ephemeral_5m_input_tokens = $SplitOf[0]; ephemeral_1h_input_tokens = $SplitOf[1] } }
+            }
+            $measured = [ordered]@{ scope = $Scope; started_at = '2026-10-04T10:01:00Z'; ended_at = $JudgeEnd; meter = @{ snapshots = @() } }
+            $list = [Collections.Generic.List[object]]::new()
+            if ($Agent) { $measured.agent = & $block $Agent $Split $Turns; $list.Add([ordered]@{ role = 'agent'; index = 0; started_at = '2026-10-04T10:01:00Z'; ended_at = $AgentEnd; duration_ms = 30000; outcome = 'ok' }) }
+            if ($Judge) { $measured.judge = & $block $Judge @(0, 0) 1; $list.Add([ordered]@{ role = 'judge'; index = 0; started_at = '2026-10-04T10:07:00Z'; ended_at = $JudgeEnd; duration_ms = 10000; outcome = 'ok' }) }
+            $measured.calls = if ($PSBoundParameters.ContainsKey('Calls')) { $Calls } else { $list.ToArray() }
+            $about = [ordered]@{ schema_version = 1; runner = 'routine'; location = 'cloud'; id = $Run }
+            if ($Billing) { $about.billing = $Billing }
+            if ($Session) { $about.session_id = $Session }
+            [ordered]@{ arm = 'with'; skill = 'sample-skill'; agent = @{ note = 'SECRET-REPLY' }; harness = @{ name = 'claude-code'; effort = $null }; run = $about
+                usage = [ordered]@{ schema_version = 1; started_at = '2026-10-04T10:00:30Z'; ended_at = $JudgeEnd; measured = $measured } } | ConvertTo-Json -Depth 12
+        }
+        # A summary file in a results folder, written an hour before the tests' "now".
+        function Write-Summary([string]$Folder, [string]$Rel, [string]$Json) {
+            $path = Join-Path $Folder $Rel
+            $null = New-Item -ItemType Directory -Force -Path (Split-Path $path)
+            [IO.File]::WriteAllText($path, $Json)
+            [IO.File]::SetLastWriteTimeUtc($path, [datetime]::new(2026, 10, 4, 11, 0, 0, [DateTimeKind]::Utc))
+        }
+        function New-FolderRoot([string]$Folder) { @{ name = 'eval runs'; kind = 'folder'; key = 'k1'; place = 'windows'; path = $Folder; ok = $true } }
+        function Read-Runs($State, $Roots, $Now = $script:Now, [double]$Budget = 20) { Update-EvalRuns -State $State -Roots @($Roots) -Now $Now -Days 7 -BudgetSeconds $Budget }
+        function Get-Sum($State) { (@(0..4 | ForEach-Object { $i = $_; [long](@($State.rows.Values | ForEach-Object { $_.k[$i] }) | Measure-Object -Sum).Sum }) -join ',') }
+        $script:Rel = 'routine-results/20261004T100000Z-aaaaaa/sample-skill/case/with/summary.json'
+        $script:Sid = 'cse_SAMPLE0000000001'
+    }
+    It 'counts each role''s tokens at its own call''s time, with the session the run names, marked as harness calls' {
+        $dir = New-Dir; Write-Summary $dir $script:Rel (New-Summary)
+        $st = New-TimelineState
+        Read-Runs $st (New-FolderRoot $dir) | Should -Be $true
+        $st.rows.Count | Should -Be 2
+        $agent = @($st.rows.Keys | Where-Object { $_ -like "$((ConvertTo-Epoch '2026-10-04T10:00:00Z'))|$script:Sid|*|claude-sonnet-5-5||0" })
+        $judge = @($st.rows.Keys | Where-Object { $_ -like "$((ConvertTo-Epoch '2026-10-04T10:05:00Z'))|$script:Sid|*|claude-haiku-5-5||0" })
+        $agent.Count | Should -Be 1
+        $judge.Count | Should -Be 1
+        # The role's cache writes were all of the one-hour kind; the turns are the calls.
+        ($st.rows[$agent[0]].k -join ',') | Should -Be '10,0,20,1000,100'
+        $st.rows[$agent[0]].n | Should -Be 4
+        ($st.rows[$judge[0]].k -join ',') | Should -Be '5,0,0,0,7'
+        $a = $st.agents[$agent[0].Split('|')[2]]
+        $a.harness | Should -Be $true
+        $a.type | Should -Be 'agent'
+        $a.desc | Should -Be 'agent 20261004T100000Z-aaaaaa'
+        $st.agents[$judge[0].Split('|')[2]].type | Should -Be 'judge'
+        # The session had no record: it gets one to be named by, as a cloud session.
+        $st.sessions[$script:Sid].root | Should -Be 'cloud'
+        Get-SessionSurface $st.sessions[$script:Sid] | Should -Be 'cloud'
+        # Nothing of the summary but its counts is kept.
+        ($st | ConvertTo-Json -Depth 12).Contains('SECRET') | Should -Be $false
+        # Read again, and after the state was saved, it adds nothing.
+        $path = Join-Path $dir 'state.json'; Save-TimelineState $st $path; $st = Read-TimelineState $path
+        [IO.File]::SetLastWriteTimeUtc((Join-Path $dir $script:Rel), [datetime]::new(2026, 10, 4, 11, 30, 0, [DateTimeKind]::Utc))
+        Read-Runs $st (New-FolderRoot $dir) | Should -Be $true
+        Get-Sum $st | Should -Be '15,0,20,1000,107'
+    }
+    It 'keeps a session''s own record as it is' {
+        $dir = New-Dir; Write-Summary $dir $script:Rel (New-Summary)
+        $st = New-TimelineState
+        $st.sessions[$script:Sid] = @{ title = 'Sample routine run'; title_rank = 4; entrypoint = $null; thread = $false; remote = $false; repo = 'sample-repo'; branch = $null; root = 'cloud'; prs = @(); project = $null; scheduled = $true; kind = 'Routine' }
+        $null = Read-Runs $st (New-FolderRoot $dir)
+        $st.sessions.Count | Should -Be 1
+        $st.sessions[$script:Sid].title | Should -Be 'Sample routine run'
+        $st.sessions[$script:Sid].kind | Should -Be 'Routine'
+    }
+    It 'counts nothing for a run billed to an API key, one that does not say, or an arm''s aggregate of its trials' {
+        $dir = New-Dir
+        Write-Summary $dir 'results/r1/a/summary.json' (New-Summary -Billing 'api' -Run 'r1')
+        Write-Summary $dir 'results/r2/a/summary.json' (New-Summary -Billing '' -Run 'r2')
+        Write-Summary $dir 'results/r3/a/summary.json' (New-Summary -Scope 'arm' -Run 'r3')
+        Write-Summary $dir 'results/r4/a/summary.json' '{ "run": { "billing": "subscription" }, not json'
+        Write-Summary $dir 'results/r5/a/summary.json' ((New-Summary -Run 'r5') -replace '"id":\s*"r5"', '"id": "r5|x"')
+        $st = New-TimelineState
+        Read-Runs $st (New-FolderRoot $dir) | Should -Be $true
+        $st.rows.Count | Should -Be 0
+        $st.sessions.Count | Should -Be 0
+    }
+    It 'counts a trial once when its arm also wrote an aggregate, and once when a second folder holds a copy' {
+        $dir = New-Dir; $other = New-Dir
+        Write-Summary $dir 'routine-results/r1/s/with/trial-1/summary.json' (New-Summary -Run 'r1')
+        Write-Summary $dir 'routine-results/r1/s/with/trial-2/summary.json' (New-Summary -Run 'r1' -AgentEnd '2026-10-04T10:21:00Z')
+        Write-Summary $dir 'routine-results/r1/s/with/summary.json' (New-Summary -Run 'r1' -Scope 'arm' -Calls $null)
+        Write-Summary $other 'r1/s/with/trial-1/summary.json' (New-Summary -Run 'r1')
+        $st = New-TimelineState
+        $second = New-FolderRoot $other; $second.key = 'k2'
+        Read-Runs $st (New-FolderRoot $dir), $second | Should -Be $true
+        Get-Sum $st | Should -Be '30,0,40,2000,214'
+    }
+    It 'replaces what it counted when a summary is written again, as when a held-back judge call is added' {
+        $dir = New-Dir; Write-Summary $dir $script:Rel (New-Summary -Judge $null)
+        $st = New-TimelineState; $root = New-FolderRoot $dir
+        $null = Read-Runs $st $root
+        Get-Sum $st | Should -Be '10,0,20,1000,100'
+        Write-Summary $dir $script:Rel (New-Summary -Agent @{ 'claude-sonnet-5-5' = @(10, 20, 1000, 90) })
+        [IO.File]::SetLastWriteTimeUtc((Join-Path $dir $script:Rel), [datetime]::new(2026, 10, 4, 11, 30, 0, [DateTimeKind]::Utc))
+        $null = Read-Runs $st $root
+        Get-Sum $st | Should -Be '15,0,20,1000,97'
+        $st.rows.Count | Should -Be 2
+        # A role whose tokens the new summary no longer gives leaves no row behind.
+        Write-Summary $dir $script:Rel (New-Summary -Agent $null)
+        [IO.File]::SetLastWriteTimeUtc((Join-Path $dir $script:Rel), [datetime]::new(2026, 10, 4, 11, 40, 0, [DateTimeKind]::Utc))
+        $null = Read-Runs $st $root
+        Get-Sum $st | Should -Be '5,0,0,0,7'
+        $st.rows.Count | Should -Be 1
+    }
+    It 'gives a role''s cache writes the kind the summary says, and a second model''s the five-minute kind when it says nothing of them' {
+        $read = { param($Json) $s = ConvertFrom-EvalSummary $Json; (@($s.rows | Sort-Object { $_.model } | ForEach-Object { "$($_.model)=$($_.k -join ',')/$($_.n)" }) -join ' ') }
+        & $read (New-Summary -Judge $null -Split @(20, 0)) | Should -Be 'claude-sonnet-5-5=10,20,0,1000,100/4'
+        # The split is one model's writes: the other's are not in it.
+        & $read (New-Summary -Judge $null -Agent ([ordered]@{ 'claude-sonnet-5-5' = @(10, 20, 1000, 100); 'claude-haiku-5-5-20261001' = @(1, 300, 0, 2) }) -Split @(0, 20)) | Should -Be 'claude-haiku-5-5=1,300,0,0,2/1 claude-sonnet-5-5=10,0,20,1000,100/3'
+        # The split is all of the role's writes.
+        & $read (New-Summary -Judge $null -Agent ([ordered]@{ 'claude-sonnet-5-5' = @(10, 20, 1000, 100); 'claude-haiku-5-5' = @(1, 300, 0, 2) }) -Split @(0, 320)) | Should -Be 'claude-haiku-5-5=1,0,300,0,2/1 claude-sonnet-5-5=10,0,20,1000,100/3'
+        # A figure that is not a count: nothing is taken from that role, and the other role still counts.
+        & $read (New-Summary -Agent @{ 'claude-sonnet-5-5' = @(10, -20, 1000, 100) }) | Should -Be 'claude-haiku-5-5=5,0,0,0,7/1'
+        & $read (New-Summary -Agent @{ 'claude sonnet|5' = @(10, 20, 1000, 100) }) | Should -Be 'claude-haiku-5-5=5,0,0,0,7/1'
+    }
+    It 'shares a role''s tokens among its calls by how long each ran, in whole numbers that add up' {
+        $calls = @(
+            [ordered]@{ role = 'agent'; index = 0; started_at = '2026-10-04T10:01:00Z'; ended_at = '2026-10-04T10:02:00Z'; duration_ms = 60000 },
+            [ordered]@{ role = 'agent'; index = 1; started_at = '2026-10-04T10:11:00Z'; ended_at = '2026-10-04T10:13:00Z'; duration_ms = 120000 })
+        $s = ConvertFrom-EvalSummary (New-Summary -Judge $null -Agent @{ 'claude-sonnet-5-5' = @(10, 20, 1000, 100) } -Calls $calls)
+        $rows = @($s.rows | Sort-Object { $_.bucket })
+        ($rows | ForEach-Object { "$($_.bucket - (ConvertTo-Epoch '2026-10-04T10:00:00Z')):$($_.k -join ',')/$($_.n)" }) -join ' ' | Should -Be '0:3,0,6,333,33/1 600:7,0,14,667,67/3'
+        $s.latest | Should -Be (ConvertTo-Epoch '2026-10-04T10:13:00Z')
+        # With no list of calls, the trial's own end is the time.
+        $s = ConvertFrom-EvalSummary (New-Summary -Judge $null -Calls $null)
+        ($s.rows | ForEach-Object { $_.bucket }) | Should -Be (ConvertTo-Epoch '2026-10-04T10:05:00Z')
+    }
+    It 'makes a run that names no session its own piece of work, named by the run, as an experiment' {
+        $dir = New-Dir
+        Write-Summary $dir 't1/sample-skill/20261004T100000Z/with/summary.json' (New-Summary -Session '' -Run 'local-20261004-a')
+        Write-Summary $dir 't1/sample-skill/20261004T100000Z/without/summary.json' (New-Summary -Session 'not a session' -Run 'local-20261004-a' -AgentEnd '2026-10-04T10:02:30Z')
+        $st = New-TimelineState
+        $null = Read-Runs $st (New-FolderRoot $dir)
+        $st.sessions.Count | Should -Be 1
+        $key = @($st.sessions.Keys)[0]
+        $key | Should -BeLike 'evalrun-*'
+        $s = $st.sessions[$key]
+        $s.title | Should -Be 'local-20261004-a'
+        $s.root | Should -Be 'windows'
+        Get-SessionSurface $s | Should -Be 'experiment'
+        Get-Sum $st | Should -Be '30,0,40,2000,214'
+    }
+    It 'does not start counting a run from a week that has left the daily files, or one dated after today' {
+        $dir = New-Dir
+        Write-Summary $dir 'routine-results/r1/a/summary.json' (New-Summary -Run 'r1')
+        Write-Summary $dir 'routine-results/r2/a/summary.json' ((New-Summary -Run 'r2') -replace '2026-10-04T', '2026-12-25T')
+        $st = New-TimelineState
+        Read-Runs $st (New-FolderRoot $dir) ([datetimeoffset]'2026-10-04T12:00:00Z').AddDays(2) | Should -Be $true
+        Get-Sum $st | Should -Be '15,0,20,1000,107'
+        # Weeks on, the fourth of October is in a sealed week.
+        $late = New-TimelineState
+        [IO.File]::SetLastWriteTimeUtc((Join-Path $dir 'routine-results/r1/a/summary.json'), [datetime]::new(2026, 10, 30, 11, 0, 0, [DateTimeKind]::Utc))
+        Read-Runs $late (New-FolderRoot $dir) ([datetimeoffset]'2026-10-30T12:00:00Z') | Should -Be $true
+        $late.rows.Count | Should -Be 0
+    }
+    It 'counts the summaries still unread when the time runs out, and reads them on the next run' {
+        $dir = New-Dir
+        Write-Summary $dir 'routine-results/r1/a/summary.json' (New-Summary -Run 'r1')
+        Write-Summary $dir 'routine-results/r2/a/summary.json' (New-Summary -Run 'r2')
+        $st = New-TimelineState; $st['files_pending'] = 1
+        Read-Runs $st (New-FolderRoot $dir) -Budget 0 | Should -Be $false
+        $st.files_pending | Should -Be 3
+        $st.rows.Count | Should -Be 0
+        $st['files_pending'] = 0
+        Read-Runs $st (New-FolderRoot $dir) | Should -Be $true
+        $st.files_pending | Should -Be 0
+        Get-Sum $st | Should -Be '30,0,40,2000,214'
+        # A folder that cannot be read says so.
+        $gone = New-FolderRoot (Join-Path $dir 'none')
+        Read-Runs $st $gone -WarningAction SilentlyContinue | Should -Be $false
+        $gone.ok | Should -Be $false
+    }
+    It 'reads the results branch from a clone it keeps, and afterward only what a later commit changed' {
+        $repo = New-Dir; $dir = New-Dir
+        $git = { git -C $repo -c user.name=sample -c user.email=sample@example.com -c core.autocrlf=false @args 2>&1 | Out-Null }
+        & $git init --quiet --initial-branch=results
+        Write-Summary $repo 'routine-results/r1/a/summary.json' (New-Summary -Run 'r1' -Judge $null)
+        Write-Summary $repo 'results/r9/a/summary.json' (New-Summary -Run 'r9' -Billing 'api')
+        [IO.File]::WriteAllText((Join-Path $repo 'routine-results/r1/a/notes.json'), '{ "run": { "billing": "subscription" } }')
+        & $git add -A; & $git commit --quiet -m first
+        $root = @{ name = 'eval runs'; kind = 'git'; key = 'k1'; repo = $repo; branch = 'results'; clone = (Join-Path $dir 'eval-runs-k1.git'); every = 15; ok = $true }
+        $st = New-TimelineState
+        Read-Runs $st $root | Should -Be $true
+        $root.ok | Should -Be $true
+        Get-Sum $st | Should -Be '10,0,20,1000,100'
+        Test-Path (Join-Path $root.clone 'HEAD') | Should -Be $true
+        # A later commit adds one run and writes the first again with its judge call.
+        Write-Summary $repo 'routine-results/r1/a/summary.json' (New-Summary -Run 'r1')
+        Write-Summary $repo 'routine-results/r2/a/summary.json' (New-Summary -Run 'r2' -Session 'cse_SAMPLE0000000002')
+        & $git add -A; & $git commit --quiet -m second
+        # Not asked again before its time.
+        Read-Runs $st $root $script:Now.AddMinutes(5) | Should -Be $true
+        Get-Sum $st | Should -Be '10,0,20,1000,100'
+        $path = Join-Path $dir 'state.json'; Save-TimelineState $st $path; $st = Read-TimelineState $path
+        Read-Runs $st $root $script:Now.AddMinutes(20) | Should -Be $true
+        Get-Sum $st | Should -Be '30,0,40,2000,214'
+        $st.sessions.Count | Should -Be 2
+        # Read once more from the start (the state lost its place), nothing is counted twice.
+        $st.evals.roots['k1'].head = $null
+        Read-Runs $st $root $script:Now.AddMinutes(40) | Should -Be $true
+        Get-Sum $st | Should -Be '30,0,40,2000,214'
+    }
+    It 'says so when the results branch cannot be fetched, and leaves no half clone' {
+        $dir = New-Dir
+        $root = @{ name = 'eval runs'; kind = 'git'; key = 'k1'; repo = (Join-Path $dir 'no-such-repo'); branch = 'results'; clone = (Join-Path $dir 'eval-runs-k1.git'); every = 15; ok = $true }
+        $st = New-TimelineState
+        Read-Runs $st $root -WarningAction SilentlyContinue | Should -Be $false
+        $root.ok | Should -Be $false
+        Test-Path $root.clone | Should -Be $false
+    }
+    It 'reads its sources from the config: a repository over https with a branch, or one folder' {
+        $folder = New-Dir; $config = New-Dir
+        $settings = [pscustomobject]@{ evalRuns = @(
+                [pscustomobject]@{ repo = 'https://example.com/sample/results.git'; branch = 'persistent/sample-results' },
+                [pscustomobject]@{ path = $folder }, [pscustomobject]@{ wsl = '~/sample-results' },
+                [pscustomobject]@{ repo = 'ext::sh -c sample'; branch = 'main' }, [pscustomobject]@{ repo = 'https://example.com/sample/results.git'; branch = '--upload-pack=sample' },
+                [pscustomobject]@{ repo = 'https://example.com/sample/results.git' }, [pscustomobject]@{ path = $folder; wsl = '/x' }, [pscustomobject]@{ path = (Join-Path $folder 'none') }) }
+        $roots = @(Get-EvalRunRoots -Settings $settings -ConfigDir $config -ResolveWsl { param($Dir) @{ running = $false; found = @() } } -WarningAction SilentlyContinue)
+        ($roots | ForEach-Object { "$($_.kind):$($_.ok)" }) -join ' ' | Should -Be 'git:True folder:True folder:False'
+        $roots[0].clone | Should -BeLike (Join-Path $config 'eval-runs-*.git')
+        $roots[0].every | Should -Be 15
+        $roots[1].path | Should -Be (Resolve-Path -LiteralPath $folder).ProviderPath
+        @(Get-EvalRunRoots -Settings ([pscustomobject]@{}) -ConfigDir $config).Count | Should -Be 0
+    }
+    It 'leaves harness calls out of what a session''s own log adds up to' {
+        $dir = New-Dir; Write-Summary $dir $script:Rel (New-Summary)
+        $st = New-TimelineState
+        $null = Read-Runs $st (New-FolderRoot $dir)
+        # The session's own log is short of what the service counted for it; the harness calls are no part of either.
+        $st.rows["$((ConvertTo-Epoch '2026-10-04T10:00:00Z'))|$script:Sid||claude-opus-5-5|high|0"] = @{ n = 1; k = @(60, 200, 0, 2000, 40); tools = @{}; skills = @() }
+        $item = @{ id = $script:Sid; created_at = '2026-10-04T09:00:00Z'; last_event_at = '2026-10-04T11:00:00Z'; environment_kind = 'anthropic_cloud'
+            external_metadata = @{ last_served_model = 'claude-opus-5-5'; usage = @{ input_tokens = 100; cache_write_tokens = 200; cache_read_tokens = 3000; output_tokens = 40 } } }
+        $none = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        Update-ServiceGaps -State $st -Listed @(@{ id = $script:Sid; at = (ConvertTo-Epoch '2026-10-04T11:00:00Z'); item = $item; routine = $true }) -Here $none -Now $script:Now.ToUnixTimeSeconds()
+        @($st.gaps[$script:Sid].segs).Count | Should -Be 1
+        ($st.gaps[$script:Sid].segs[0][2..5] -join ',') | Should -Be '40,0,1000,0'
+    }
+    It 'publishes the mark on the role, and keeps a ledger run whose session has only harness calls on record' {
+        $dir = New-Dir; Write-Summary $dir $script:Rel (New-Summary)
+        $st = New-TimelineState
+        $null = Read-Runs $st (New-FolderRoot $dir)
+        $ledger = @{ start = (ConvertTo-Epoch '2026-10-04T10:00:00Z'); end = (ConvertTo-Epoch '2026-10-04T10:10:00Z'); name = 'Sample routine'; model = 'claude-opus-5-5'; usd = 0.25; id = $script:Sid }
+        $make = { ConvertTo-TimelineDocument -State $st -Weights (Get-TimelineWeights) -Cloud @{ sessions = @(); routines = @($ledger) } -Roots @() -Complete $true -Now $script:Now }
+        $doc = & $make
+        $doc.rows.Count | Should -Be 2
+        ($doc.agents | ForEach-Object { "$($_.type):$($_.harness)" } | Sort-Object) -join ' ' | Should -Be 'agent:True judge:True'
+        $doc.rows[0][11] | Should -Be (Get-CallPoints -Weights (Get-TimelineWeights) -Model 'claude-sonnet-5-5' -Tokens ([long[]]@(10, 0, 20, 1000, 100))).points
+        $doc.routines.Count | Should -Be 1
+        # Once the session's own log is counted, the ledger's price for it would count it twice.
+        $st.rows["$((ConvertTo-Epoch '2026-10-04T10:00:00Z'))|$script:Sid||claude-opus-5-5|high|0"] = @{ n = 1; k = @(1, 0, 0, 0, 1); tools = @{}; skills = @() }
+        (& $make).routines.Count | Should -Be 0
+        # A subagent carries no such mark.
+        $st.agents['abc123'] = @{ type = 'Explore'; desc = 'Sample' }
+        $st.rows["$((ConvertTo-Epoch '2026-10-04T10:00:00Z'))|$script:Sid|abc123|claude-opus-5-5|high|0"] = @{ n = 1; k = @(1, 0, 0, 0, 1); tools = @{}; skills = @() }
+        @((& $make).agents | Where-Object { $_.type -eq 'Explore' })[0].Contains('harness') | Should -Be $false
+    }
+    It 'forgets a run with its rows, by age, and reads everything again after a rebuild' {
+        $dir = New-Dir; Write-Summary $dir $script:Rel (New-Summary)
+        $st = New-TimelineState
+        $null = Read-Runs $st (New-FolderRoot $dir)
+        $st.evals.runs.Count | Should -Be 1
+        Remove-OldTimelineData $st $script:Now -ArchiveDir (Join-Path $dir 'archive')
+        $st.evals.runs.Count | Should -Be 1
+        Remove-OldTimelineData $st $script:Now.AddDays(60) -ArchiveDir (Join-Path $dir 'archive')
+        $st.evals.runs.Count | Should -Be 0
+        $st.rows.Count | Should -Be 0
+        $again = New-TimelineState
+        $null = Read-Runs $again (New-FolderRoot $dir)
+        $again.ctx_rebuild = $null
+        Start-ContextRebuild $again
+        $again.rows.Count | Should -Be 0
+        $null = Read-Runs $again (New-FolderRoot $dir)
+        Get-Sum $again | Should -Be '15,0,20,1000,107'
+    }
+    It 'reads the folders the config names on a collector run, and names the source among what was read' {
+        $dir = New-Dir; $folder = Join-Path $dir 'results'
+        Write-Summary $folder $script:Rel (New-Summary)
+        $config = [pscustomobject]@{ timeline = [pscustomobject]@{ days = 7; evalRuns = @([pscustomobject]@{ path = $folder }) } }
+        Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $script:Now -Roots @() -NoPublish
+        $json = Get-Content -Raw (Join-Path $dir 'timeline.json')
+        $json.Contains('SECRET') | Should -Be $false
+        (Get-Content -Raw (Join-Path $dir 'timeline-state.json')).Contains('SECRET') | Should -Be $false
+        $doc = $json | ConvertFrom-Json
+        $doc.rows.Count | Should -Be 2
+        $doc.sessions[0].surface | Should -Be 'cloud'
+        ($doc.roots | ForEach-Object { "$($_.name):$($_.ok)" }) -join ' ' | Should -Be 'eval runs:True'
+        $doc.pending_files | Should -Be 0
+        $doc.complete | Should -Be $true
+    }
+}
