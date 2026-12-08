@@ -38,6 +38,14 @@ file you read; only in replies to the user.
 
 <!-- Add your repo-specific agent guidance below this line -->
 
+### Charts and workflows have skills
+
+Chart, axis, legend, gridline, color or any other visualization work on either page loads the `dataviz` skill before the first line of chart code. Adding a workflow, changing a workflow's steps or triggers, or moving a file a workflow depends on: run `/adam-coding-anywhere:workflow-path-audit` first and keep the salient-path table under "CI salient paths" current.
+
+### Skill use on the Week page
+
+"Skill use" (`skillUseBlock()` in `week.html`) counts sessions, not meter: a session with its subagents used a skill when its log puts one on any call. Its surfaces and exclusions are skills-evals' `harness/session_surface.py` rules, kept in step by hand: scheduled work and harness runs (a registered experiment, or `temp` from `Test-TempCwd` in `collector/Timeline.psm1`) are left out of the rates by default, and a session whose only skills are `ORCHESTRATION` (launch-top-level-claude-session, schedule, loop) counts as using none. A `bridge-session` entry is never a Remote Control mark: Remote Control is on by default, so most terminal and Desktop sessions carry one. Sessions read before the collector marked `temp` are not marked.
+
 ### Action pins
 
 Workflows name actions by release tag; [`.github/workflows/actions.lock`](.github/workflows/actions.lock) locks each tag to an exact commit, and the runner runs the locked commit even when it disagrees with the tag (incident: [`docs/evidence/2026-11-action-pin-incidents.md`](docs/evidence/2026-11-action-pin-incidents.md)). The runner rejects forged pins, and GitHub's Require lockfile policy is on; the `pester` job's "Verify action lockfile" step adds early feedback and also flags a lockfile commit that is not what its tag points at now. That step is the shared action [`Adam-S-Daniel/verify-actions-lock`](https://github.com/Adam-S-Daniel/verify-actions-lock), which runs only when a pull request touches workflow dependencies (`.github/workflows/**`, `.github/actions/**`, or an `action.yml`/`action.yaml`), and otherwise skips with a notice. It fails on any `gh actions-lock --verify` finding except `cooldown-config-ignored`, printing each finding's category. Write the exact tag by hand, then regenerate the lockfile with `gh actions-lock --no-narrow` (it keeps the tag as written) and commit both files; review an `actions.lock` diff as you would a SHA pin. A local action must be written `$/<path>`, not `./<path>`: `--verify` rejects `./` as `local-action`, and the default run rewrites it.

@@ -2435,3 +2435,49 @@ test("a run known from its saved stream is the surface Experiments, not an infer
   const p = await boot({ file: seal(d) });
   assert.deepEqual(plain(p.run("[...new Set(state.all.filter((e) => !e.inferred).map((e) => surfaceLabel(keyOf(e, 'surface'))))]")), ["Experiments"]);
 });
+
+test("skill use is counted per session and surface, leaving out scheduled work, harness runs and orchestration", async () => {
+  const s = (over) => ({ id: "x", title: "Sample", surface: "cli", entry: "cli", repo: "sample-repo", root: "wsl", remote: false, prs: [], ...over });
+  const sessions = [
+    s({ id: "d1", surface: "desktop", entry: "claude-desktop" }), s({ id: "d2", surface: "desktop", entry: "claude-desktop" }),
+    s({ id: "ds", surface: "desktop", entry: "claude-desktop", scheduled: true }),
+    s({ id: "c1" }), s({ id: "c2" }),
+    s({ id: "t1", surface: "thread", entry: "sdk-cli" }),
+    s({ id: "h1", surface: "entrypoint", entry: "sdk-cli", temp: true }),
+    s({ id: "p1", surface: "entrypoint", entry: "sdk-cli" }),
+  ];
+  const r = (i, skills, tools = [["Bash", 1]], agent = -1) => [T - 2 * H + 300 + i, i, agent, 0, 0, 1, 10, 20, 30, 1000, 100, 0.1, 0.1, tools, skills];
+  const rows = [
+    r(0, ["sample:dataviz"], [["Skill", 1]]), r(0, [], [["Read", 2]], 0), r(1, []),
+    r(2, ["sample-skill"], [["Skill", 1]]),
+    r(3, ["adam-coding-local:launch-top-level-claude-session"], [["Skill", 1]]), r(4, ["writing-adrs", "loop"], [["Skill", 2]]),
+    r(5, []), r(6, ["sample-skill"]), r(7, []),
+  ];
+  const p = await boot({ file: seal(doc({ sessions, rows, agents: [{ id: "agent0", type: "Explore", desc: "Sample" }] })) });
+  const u = plain(p.run("skillUse(state.model.list, false)"));
+  const at = (k) => u.rows.find((g) => g.key === k);
+  assert.deepEqual([at("desktop-code").sessions, at("desktop-code").used, at("desktop-code").calls], [2, 1, 1], "a subagent counts with its session");
+  assert.deepEqual([at("cli").sessions, at("cli").used, at("cli").orchestration], [2, 1, 1], "orchestration alone is no use");
+  assert.equal(at("desktop-scheduled").out, true);
+  assert.equal(at("harness").out, true);
+  assert.equal(at("remote-control").sessions, 1);
+  assert.equal(at("claude-p").sessions, 1);
+  assert.deepEqual(u.total, { sessions: 6, used: 2 }, "left-out surfaces are not in the total");
+  assert.deepEqual(u.skills, [["dataviz", 1], ["writing-adrs", 1]]);
+  const every = plain(p.run("skillUse(state.model.list, true)"));
+  assert.deepEqual(every.total, { sessions: 8, used: 5 });
+  assert.ok(every.skills.some(([k]) => k === "launch-top-level-claude-session"));
+  assert.match(p.app(), /Skill use/);
+  assert.match(p.app(), /Left out of the rates: desktop scheduled task \(1 session\), harness run \(1 session\); 1 session whose only skills start or pace other work/);
+  assert.match(p.app(), /<td>All counted<\/td><td>6<\/td><td>2<\/td><td>33%<\/td>/);
+  p.listeners.click({ target: { closest: () => ({ matches: () => false, dataset: { skillall: "1" } }) } });
+  assert.match(p.app(), /data-skillall="1" aria-pressed="true"/);
+  assert.match(p.app(), /<td>All<\/td><td>8<\/td><td>5<\/td>/);
+});
+
+test("a session's temp mark must be a boolean", async () => {
+  const bad = doc();
+  bad.sessions[0].temp = "yes";
+  const p = await boot({ file: seal(bad) });
+  assert.match(p.app(), /timeline\.json is malformed: sessions/);
+});
