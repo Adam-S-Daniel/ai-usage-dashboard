@@ -756,6 +756,16 @@ $script:EvalRole = '^[a-z][a-z0-9_-]{0,23}\z'
 $script:EvalRunId = '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z'
 $script:EvalSession = '^cse_[A-Za-z0-9]{8,80}\z'
 $script:EvalModel = '^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,79}\z'
+# What a run tested and how, in the summary's own words: a skill's name (with its bundle, where it gives one) or a
+# guidance section's id, and the arm's name.
+$script:EvalTarget = '^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}\z'
+$script:EvalArm = '^[A-Za-z0-9][A-Za-z0-9._-]{0,47}\z'
+# The form rows are filed in. 2: a row's agent entry says what its run tested and in which arm, and a row keeps the
+# dollars its summary records beside its tokens. A summary filed in an earlier form is filed again as it is read
+# (Add-EvalSummary), and every source is read once more for that (Update-EvalRuns).
+$script:EvalForm = 2
+# The most dollars one role of one trial is taken to have cost: a figure beyond it is no cost of a call.
+$script:EvalMaxDollars = 10000.0
 # The harness writes three roles, at most 32 calls and under 64 KiB a summary (its USAGE_ROLES, USAGE_MAX_CALLS and
 # ingest cap). A file far beyond that is not one of its summaries and is left out whole, so no one file can fill the
 # document with names or rows.
@@ -811,6 +821,16 @@ function Get-EvalCount($Value) {
     try { $d = [double]$Value } catch { return $null }
     if ([double]::IsNaN($d) -or $d -lt 0 -or $d -gt 1e12 -or $d -ne [Math]::Floor($d)) { return $null }
     [long]$d
+}
+
+# Dollars as a summary gives them: a number from 0 up to what one role can cost, $null when absent or anything else.
+function Get-EvalDollars($Value) {
+    # A number, as JSON has one.
+    if ($Value -isnot [ValueType] -or $Value -is [bool] -or $Value -is [datetime] -or $Value -is [char]) { return $null }
+    $d = 0.0
+    try { $d = [double]$Value } catch { return $null }
+    if ([double]::IsNaN($d) -or $d -lt 0 -or $d -gt $script:EvalMaxDollars) { return $null }
+    $d
 }
 
 # $Total shared among parts by weight, in whole numbers that add up to it.
@@ -870,10 +890,14 @@ function ConvertTo-EvalEpoch($Value) {
     ConvertTo-Epoch $Value
 }
 
-# One summary as what it adds: @{ run; session; location; latest; rows = @(@{ bucket; role; model; effort; n; k }) }.
-# $null unless it is one trial of a run billed to the plan. A role's tokens are shared among its calls by how long each
-# ran and filed at each call's end (the trial's end where no call says when). The calls counted are the turns the role
-# reports: each model beside the one with most tokens is given one, and that one the rest.
+# One summary as what it adds: @{ run; session; location; subject; target; arm; latest; rows = @(@{ bucket; role;
+# model; effort; n; k; usd }) }. $null unless it is one trial of a run billed to the plan. `subject` is `skill` or
+# `guidance` and `target` that skill's name or that section's id, as the summary's own `skill`, or `subject` and
+# `section`, give them; `arm` is its `arm`. Each is empty where the summary does not say or says it in no form a name
+# has: the calls count all the same. A role's tokens are shared among its calls by how long each ran and filed at each
+# call's end (the trial's end where no call says when). The calls counted are the turns the role reports: each model
+# beside the one with most tokens is given one, and that one the rest. `usd` is what the summary says those calls
+# cost; a role with a cost and no token counts is one row under no model (an empty name), with no tokens.
 function ConvertFrom-EvalSummary {
     param([string]$Text)
     # Cheap test first: a summary billed to an API key need not be parsed.
@@ -896,6 +920,14 @@ function ConvertFrom-EvalSummary {
     if ($effort -isnot [string] -or $effort -cnotmatch '^[a-z]{1,12}\z' -or $effort -ceq 'advisor') { $effort = '' }
     $place = $about['location']
     if ($place -isnot [string]) { $place = '' }
+    # What was tested: a guidance section where the summary says its subject is the guidance, else a skill.
+    $subject = ''; $target = ''
+    if ($s['subject'] -is [string] -and $s['subject'] -ceq 'guidance') {
+        if ($s['section'] -is [string] -and $s['section'] -cmatch $script:EvalTarget) { $subject = 'guidance'; $target = $s['section'] }
+    }
+    elseif ($s['skill'] -is [string] -and $s['skill'] -cmatch $script:EvalTarget) { $subject = 'skill'; $target = $s['skill'] }
+    $arm = $s['arm']
+    if ($arm -isnot [string] -or $arm -cnotmatch $script:EvalArm) { $arm = '' }
     # When each role's calls ended, and how long each ran.
     $spans = @{}; $seen = 0
     foreach ($c in @(Get-Key $m 'calls')) {
@@ -913,40 +945,62 @@ function ConvertFrom-EvalSummary {
         $block = $m[$role]
         if ([string]$role -cnotmatch $script:EvalRole -or $block -isnot [Collections.IDictionary]) { continue }
         $models = Get-Key $block 'models'
-        if ($models -isnot [Collections.IDictionary] -or -not $models.get_Count()) { continue }
-        if (++$roles -gt $script:EvalMaxRoles -or $models.get_Count() -gt $script:EvalMaxModels) { return }
-        $use = Get-EvalRoleTokens $block
-        if (-not $use) { continue }
+        $named = $models -is [Collections.IDictionary] -and $models.get_Count()
+        if ($named -and (++$roles -gt $script:EvalMaxRoles -or $models.get_Count() -gt $script:EvalMaxModels)) { return }
+        $use = if ($named) { Get-EvalRoleTokens $block }
+        # What each model's calls cost in dollars, where the summary says: kept beside the tokens, and what the calls
+        # are priced from where the weight table has no weights for the model (ConvertTo-TimelineDocument).
+        # A cost is read from the dictionary itself, like a name: a list that holds one number is not a number.
+        $cost = @{}
+        if ($use) {
+            foreach ($name in @($models.get_Keys())) {
+                $d = Get-EvalDollars ($models[$name]['cost_usd'])
+                if ($d) { $model = Get-ModelName ([string]$name); $cost[$model] = [double]$cost[$model] + $d }
+            }
+        }
+        else {
+            # No token counts: none were kept (a result without them, a summary from before they were), or one is not
+            # a count. The role's calls are then known only by what they cost, and stand under no model. With no cost
+            # either there is nothing to count them by, and they are left out (skills-evals' own estimate does the same).
+            $d = Get-EvalDollars ($block['cost_usd'])
+            if (-not $d -or -not (Get-EvalCount (Get-Key $block 'calls'))) { continue }
+            if (-not $named -and ++$roles -gt $script:EvalMaxRoles) { return }
+            $use = [ordered]@{ '' = [long[]]::new(5) }; $cost[''] = $d
+        }
         $at = [Collections.Generic.List[object]]::new()
         if ($spans.Contains([string]$role)) { foreach ($span in $spans[[string]$role]) { $at.Add($span) } }
         elseif ($null -ne $end) { $at.Add(@([long]$end, 1L)) }
         $size = @{}
         foreach ($model in @($use.get_Keys())) { $size[$model] = [long]($use[$model] | Measure-Object -Sum).Sum }
-        $names = @($use.get_Keys() | Where-Object { $size[$_] -gt 0 } | Sort-Object @{ e = { $size[$_] }; Descending = $true }, @{ e = { $_ } })
+        $names = @($use.get_Keys() | Where-Object { $size[$_] -gt 0 -or $cost[$_] -gt 0 } | Sort-Object @{ e = { $size[$_] }; Descending = $true }, @{ e = { $_ } })
         if (-not $at.Count -or -not $names.Count) { continue }
         $turns = Get-EvalCount (Get-Key $block 'num_turns')
         if (-not $turns) { $turns = Get-EvalCount (Get-Key $block 'calls') }
         if (-not $turns) { $turns = $at.Count }
         $turns = [Math]::Min([long]$turns, 100000L)
         $weights = [long[]]@($at | ForEach-Object { $_[1] })
+        $long = 0L
+        foreach ($w in $weights) { $long += $w }
         foreach ($model in $names) {
             $calls = if ($model -eq $names[0]) { [Math]::Max(1L, $turns - ($names.Count - 1)) } else { 1L }
             $n = Split-EvalCount $calls $weights
             $parts = @(0..4 | ForEach-Object { , (Split-EvalCount $use[$model][$_] $weights) })
             for ($i = 0; $i -lt $at.Count; $i++) {
                 $k = [long[]]@(0..4 | ForEach-Object { $parts[$_][$i] })
-                if (-not $n[$i] -and -not ($k | Measure-Object -Sum).Sum) { continue }
+                # The dollars are shared among the calls as the tokens are, by how long each ran.
+                $usd = [double]$cost[$model] * $weights[$i] / $long
+                if (-not $n[$i] -and -not ($k | Measure-Object -Sum).Sum -and -not $usd) { continue }
                 $t = [long]$at[$i][0]; $bucket = $t - ($t % $script:BucketSeconds)
                 $key = "$bucket|$role|$model"
-                if (-not $rows.Contains($key)) { $rows[$key] = @{ bucket = $bucket; role = [string]$role; model = $model; effort = $effort; n = 0L; k = [long[]]::new(5) } }
-                $rows[$key].n += $n[$i]
+                if (-not $rows.Contains($key)) { $rows[$key] = @{ bucket = $bucket; role = [string]$role; model = $model; effort = $effort; n = 0L; k = [long[]]::new(5); usd = 0.0 } }
+                $rows[$key].n += $n[$i]; $rows[$key].usd += $usd
                 for ($j = 0; $j -lt 5; $j++) { $rows[$key].k[$j] += $k[$j] }
                 if ($null -eq $latest -or $t -gt $latest) { $latest = $t }
             }
         }
     }
     if ($rows.get_Count() -gt $script:EvalMaxRows) { return }
-    @{ run = $id; session = $sid; location = $place; latest = $latest; rows = @($rows.get_Values()) }
+    @{ run = $id; session = $sid; location = $place; subject = $subject; target = $target; arm = $arm; latest = $latest; rows = @($rows.get_Values()) }
 }
 
 # Takes back from the rows what one summary added to them, from $From on. A row from before the daily files begin
@@ -959,7 +1013,13 @@ function Remove-EvalRows($State, $Record, [long]$From) {
         $c = $Record.r[$key]
         $row.n = [Math]::Max(0, [int]$row.n - [int]$c[0])
         $row.k = @(0..4 | ForEach-Object { [Math]::Max(0L, [long]$row.k[$_] - [long]$c[$_ + 1]) })
-        if (-not $row.n -and -not ($row.k | Measure-Object -Sum).Sum) { $State.rows.Remove($key) }
+        if (@($c).Count -gt 6 -and (Get-Key $row 'usd')) {
+            $row.usd = [double]$row.usd - [double]$c[6]
+            # What is left of a sum of fractions after all of them are taken off again is nothing.
+            if ($row.usd -lt 1e-9) { $row.Remove('usd') }
+        }
+        # A row that still holds what another summary's calls cost stays, though no call or token of this one is left in it.
+        if (-not $row.n -and -not ($row.k | Measure-Object -Sum).Sum -and -not (Get-Key $row 'usd')) { $State.rows.Remove($key) }
     }
 }
 
@@ -1031,6 +1091,10 @@ function Add-EvalSummary {
     # Line ends are no part of the text either: a checkout on Windows may hold the same file with its own.
     $plain = $Text.Replace("`r`n", "`n")
     $v = (Get-ShortHash "$($sum.run)|$plain").ToLowerInvariant()
+    # Filed in an earlier form (before a row said what its run tested): what it added is taken back and added anew
+    # below, the same counts under the entries it has now. A row in a sealed week stays as it was, as ever.
+    $filed = Get-Key $evals.runs $v
+    if ($filed -and [int](Get-Key $filed 'f') -lt $script:EvalForm) { Remove-EvalRows $State $filed $From; $evals.runs.Remove($v) }
     if (-not $evals.runs.Contains($v)) {
         # A call from before the daily files begin belongs to a sealed week, and is not filed anywhere: a row there
         # would have a week's file made for it. Nothing left to add, or a time no run can have, counts as nothing.
@@ -1052,13 +1116,22 @@ function Add-EvalSummary {
             $s.entrypoint = 'sdk-cli'; $s['experiment'] = $true
             if (-not $s.root) { $s.root = if ($Place) { $Place } elseif ($sum.location -ceq 'cloud') { 'cloud' } else { $null } }
         }
-        $record = @{ t = [long]$sum.latest; r = @{} }
+        $record = @{ t = [long]$sum.latest; r = @{}; f = $script:EvalForm }
         foreach ($row in $rows) {
-            $aid = (Get-ShortHash "harness|$sid|$($sum.run)|$($row.role)").ToLowerInvariant()
-            if (-not $State.agents.Contains($aid)) { $State.agents[$aid] = @{ type = $row.role; desc = "$($row.role) $($sum.run)"; harness = $true } }
+            # One entry for a run's role on one thing tested in one arm: a run tests several, and each row can then say which.
+            $aid = (Get-ShortHash "harness|$sid|$($sum.run)|$($row.role)|$($sum.subject)|$($sum.target)|$($sum.arm)").ToLowerInvariant()
+            if (-not $State.agents.Contains($aid)) {
+                $State.agents[$aid] = @{ type = $row.role; desc = "$($row.role) $($sum.run)"; harness = $true }
+                if ($sum.target) { $State.agents[$aid]['subject'] = $sum.subject; $State.agents[$aid]['target'] = $sum.target }
+                if ($sum.arm) { $State.agents[$aid]['arm'] = $sum.arm }
+            }
             $key = "$($row.bucket)|$sid|$aid|$($row.model)|$($row.effort)|0"
             Add-RowTokens $State $key $row.k ([int]$row.n)
             $record.r[$key] = @([long]$row.n) + $row.k
+            if ($row.usd -gt 0) {
+                $State.rows[$key]['usd'] = [double](Get-Key $State.rows[$key] 'usd') + [double]$row.usd
+                $record.r[$key] += [double]$row.usd
+            }
         }
         $evals.runs[$v] = $record
     }
@@ -1291,22 +1364,44 @@ function Read-EvalRunFolder {
 }
 
 # Reads every source of eval runs within the time given. What is left unread is added to `files_pending`, so the page
-# says so. Returns $true when everything was read.
+# says so. Returns $true when everything was read. Calls are filed from where the open weeks begin; $From names another
+# start, for the one caller that files what came before them (Update-SealedEvals, into a state of its own).
 function Update-EvalRuns {
-    param($State, [object[]]$Roots, [datetimeoffset]$Now, [int]$Days, [double]$BudgetSeconds = 20)
+    param($State, [object[]]$Roots, [datetimeoffset]$Now, [int]$Days, [double]$BudgetSeconds = 20, [Nullable[long]]$From)
     if (-not @($Roots).Count) { return $true }
     $watch = [Diagnostics.Stopwatch]::StartNew()
     if ((Get-Key $State 'evals') -isnot [Collections.IDictionary]) { $State['evals'] = @{ roots = @{}; runs = @{} } }
-    foreach ($map in 'paths', 'slots') { if ((Get-Key $State.evals $map) -isnot [Collections.IDictionary]) { $State.evals[$map] = @{} } }
-    $from = Get-PublishFrom $Now $Days
+    foreach ($map in 'paths', 'slots', 'forms') { if ((Get-Key $State.evals $map) -isnot [Collections.IDictionary]) { $State.evals[$map] = @{} } }
+    if ($null -eq $From) { $From = Get-PublishFrom $Now $Days }
     $complete = $true; $unread = 0
     foreach ($root in $Roots) {
         if (-not $root.ok) { $complete = $false; continue }
+        # A source last read while rows were filed in an earlier form is read once more from its start, so that every
+        # summary still there is filed again in this one (Add-EvalSummary swaps each as it is read: nothing is counted
+        # twice, or left out meanwhile). A summary whose file is gone keeps the rows it has.
+        if ([int](Get-Key $State.evals.forms ([string]$root.key)) -lt $script:EvalForm) {
+            # Only where something is filed in an earlier form: a state with nothing to file again reads on as it was.
+            $older = $false
+            foreach ($filed in $State.evals.runs.get_Values()) { if ([int](Get-Key $filed 'f') -lt $script:EvalForm) { $older = $true; break } }
+            if (-not $older) { }
+            elseif ($root.kind -eq 'git') {
+                $memo = Get-Key $State.evals.roots ([string]$root.key)
+                if ($memo) { $memo.head = $null; $memo.Remove('part'); $memo.Remove('done') }
+            }
+            else {
+                $base = ([string]$root.path).TrimEnd('\', '/')
+                foreach ($path in @($State.files.get_Keys())) {
+                    $p = [string]$path
+                    if ($p.Length -gt $base.Length + 1 -and $p.StartsWith($base, [StringComparison]::OrdinalIgnoreCase) -and '\/'.Contains($p[$base.Length]) -and $p -match '[\\/]summary\.json\z') { $State.files[$path].off = -1 }
+                }
+            }
+            $State.evals.forms[[string]$root.key] = $script:EvalForm
+        }
         # -1: a source that was not read, as when it could not be reached. -2: time to ask it, and none to ask in.
         $left = -1
         try {
-            $left = if ($root.kind -eq 'git') { Read-EvalRunRepo -State $State -Root $root -Now $Now.ToUnixTimeSeconds() -From $from -Watch $watch -BudgetSeconds $BudgetSeconds }
-            else { Read-EvalRunFolder -State $State -Root $root -Now $Now.ToUnixTimeSeconds() -From $from -Watch $watch -BudgetSeconds $BudgetSeconds }
+            $left = if ($root.kind -eq 'git') { Read-EvalRunRepo -State $State -Root $root -Now $Now.ToUnixTimeSeconds() -From $From -Watch $watch -BudgetSeconds $BudgetSeconds }
+            else { Read-EvalRunFolder -State $State -Root $root -Now $Now.ToUnixTimeSeconds() -From $From -Watch $watch -BudgetSeconds $BudgetSeconds }
         }
         catch { Write-Warning "timeline: one source of eval runs could not be read ($($_.Exception.GetType().Name))" }
         if ($left -lt 0) {
@@ -1319,6 +1414,256 @@ function Update-EvalRuns {
     }
     $State['files_pending'] = [int](Get-Key $State 'files_pending') + $unread
     $complete
+}
+
+# ---------- eval runs in sealed weeks ----------
+# The reader files only calls in the weeks still open, and sealing never rewrites a week, so a week sealed before the
+# reader existed holds its eval runs as inferred use. tools/fill-sealed-evals.ps1 adds them, on the owner's word
+# (2026-12-08). docs/eval-runs.md ("Filling sealed weeks") gives each rule with its reason; in short:
+#   - One reading. The summaries are read by Update-EvalRuns itself into a state of the fill's own, and each week's
+#     rows are made by ConvertTo-TimelineDocument, so a run counts, is named and is weighted as in an open week.
+#   - Once. The fill files only calls from before the open weeks begin (the reader files only the ones from then on),
+#     and only into a week whose file holds no harness row. That file is the record: a week the reader filed while it
+#     was open, or an earlier fill filled, is never touched again.
+#   - Only added to. Rows, their agent entries, a session or name the week did not have: nothing there is changed, and
+#     the file as it was is copied to before-eval-fill/ first.
+#   - Nothing unless all of it was read. A source that cannot be read whole leaves every week as it was.
+
+# The page takes at most this many rows, this many sessions or agents, and this many model and effort names in what it
+# draws at once (`validate()` in week.html); and a week is published as one file of at most this many characters once
+# it is packed (Send-TimelineArchive stops at more). The page checks what it draws, which is a week joined with its
+# neighbors and the open days, while this checks each week's own file: measured 2026-12-08, the largest two filled
+# weeks and the open days together came to 29,038 rows, 3,545 sessions and 6,792 entries.
+$script:FillMaxRows = 60000
+$script:FillMaxList = 20000
+$script:FillMaxModels = 200
+$script:FillMaxEfforts = 50
+$script:FillMaxPacked = 3400000
+
+# What went wrong, by its kind alone: a message of .NET's names the whole path, and a parser's can quote what it read.
+function Get-ErrorKind($ErrorRecord) { ($ErrorRecord.Exception.InnerException ?? $ErrorRecord.Exception).GetType().Name }
+
+# $From takes $To's place in one step: whoever opens $To finds the old file or the new one, never none. `Move-Item
+# -Force` deletes the old file and then moves the new one; measured 2026-12-08 on Windows over 2,000 replacements, a
+# reader found no file in 9,753 of 87,236 looks that way and in none of 28,709 this way, and `File.Replace` replaced
+# nothing while a reader was at the file (2,000 of 2,000 failed). A file that is held at that moment is tried again
+# (224 of the 2,000 were); when it cannot be done, $From is removed and the error names the file and not its folder.
+function Move-FileOver([string]$From, [string]$To, [int]$Tries = 10, [int]$WaitMs = 300) {
+    for ($try = 1; ; $try++) {
+        try { [IO.File]::Move($From, $To, $true); return }
+        catch {
+            if ($try -lt $Tries) { Start-Sleep -Milliseconds $WaitMs; continue }
+            Remove-Item -LiteralPath $From -Force -ErrorAction SilentlyContinue
+            throw "timeline: $(Split-Path -Leaf $To) could not be replaced ($(Get-ErrorKind $_))"
+        }
+    }
+}
+
+# Each session's entry as the first of these sealed weeks' files to hold one has it, by the session's key, as JSON.
+function Get-SealedSessionEntries([string[]]$Paths) {
+    $held = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+    foreach ($path in $Paths) {
+        try {
+            foreach ($s in [Text.Json.Nodes.JsonNode]::Parse([IO.File]::ReadAllText($path))['sessions'].AsArray()) {
+                if ($null -eq $s) { continue }
+                $k = $s['key']
+                if ($null -eq $k -or $k.GetValueKind() -ne [Text.Json.JsonValueKind]::String) { continue }
+                if (-not $held.ContainsKey($k.ToString())) { $held[$k.ToString()] = $s.ToJsonString() }
+            }
+        }
+        catch { throw "timeline: $(Split-Path -Leaf $path) could not be read ($(Get-ErrorKind $_))" }
+    }
+    , $held
+}
+
+# One sealed week's file with the rows of $Mini (a document of that week's harness rows alone) added. Returns
+# @{ status; rows; calls; points; unweighted; sessions_new; duet; dollar_rows; dollar_points } and writes the file only
+# when status is `filled`.
+function Add-SealedEvalRows {
+    param([string]$Path, $Mini, [string]$KeepDir, [string[]]$Others = @())
+    $none = @{ status = ''; rows = 0; calls = 0L; points = 0.0; unweighted = 0; sessions_new = 0; duet = 0; dollar_rows = 0; dollar_points = 0.0 }
+    $leaf = Split-Path -Leaf $Path
+    # The week as it is, read once: what is parsed, what is kept as the copy and what the file is compared with before
+    # it is replaced are the same bytes.
+    try {
+        $raw = [IO.File]::ReadAllBytes($Path)
+        $json = [IO.StreamReader]::new([IO.MemoryStream]::new($raw, $false), [Text.Encoding]::UTF8, $true).ReadToEnd()
+        $doc = [Text.Json.Nodes.JsonNode]::Parse($json)
+    }
+    catch { throw "timeline: $leaf could not be read ($(Get-ErrorKind $_))" }
+    $flag = { param($node, [string]$name) $v = $node[$name]; $null -ne $v -and $v.GetValueKind() -eq [Text.Json.JsonValueKind]::True }
+    foreach ($a in $doc['agents'].AsArray()) { if ($null -ne $a -and (& $flag $a 'harness')) { $none.status = 'holds eval runs already'; return $none } }
+    $sessions = $doc['sessions'].AsArray(); $agents = $doc['agents'].AsArray(); $rows = $doc['rows'].AsArray()
+    $models = $doc['models'].AsArray(); $efforts = $doc['efforts'].AsArray()
+    $had = @{ sessions = $sessions.Count; agents = $agents.Count; rows = $rows.Count; models = $models.Count; efforts = $efforts.Count }
+    # A string as the week has it, or nothing where it has none there.
+    $text = { param($node) if ($null -ne $node -and $node.GetValueKind() -eq [Text.Json.JsonValueKind]::String) { $node.ToString() } }
+    $whole = { param($node) [long]::Parse($node.ToString(), [cultureinfo]::InvariantCulture) }
+    $sessionAt = @{}; $agentAt = @{}; $modelAt = @{}; $effortAt = @{}
+    for ($i = 0; $i -lt $sessions.Count; $i++) { if ($null -eq $sessions[$i]) { continue }; $k = & $text $sessions[$i]['key']; if ($k -and -not $sessionAt.ContainsKey($k)) { $sessionAt[$k] = $i } }
+    for ($i = 0; $i -lt $agents.Count; $i++) { if ($null -eq $agents[$i]) { continue }; $k = & $text $agents[$i]['key']; if ($k -and -not $agentAt.ContainsKey($k)) { $agentAt[$k] = $i } }
+    for ($i = 0; $i -lt $models.Count; $i++) { $modelAt[[string](& $text $models[$i])] = $i }
+    for ($i = 0; $i -lt $efforts.Count; $i++) { $effortAt[[string](& $text $efforts[$i])] = $i }
+    # As the collector writes a week: the same numbers in the same form. Returned as one thing (the comma): a list or
+    # an object would otherwise come back as its items.
+    $node = { param($value) , [Text.Json.Nodes.JsonNode]::Parse((ConvertTo-Json -InputObject $value -Depth 12 -Compress)) }
+    # What Claude Duet's credit paid is marked on a Duet session's rows when its week is sealed, from all of the week's
+    # Duet work in order. That cannot be worked out again for one row more, so such a row is left out and counted.
+    # Every such row of a week that carries a credit, even one from before the credit began or after it was used up.
+    $credit = $null -ne $doc['duet_credit']
+    # A session the week lacks takes the entry another sealed week holds for it ($Others, in the order to ask them),
+    # and only with none the bare entry an open week would give it. The page lets a later week's entry for a session
+    # stand for an earlier week's, so a bare one here would take the session's name away wherever both weeks show.
+    $held = $null
+    $out = $none.Clone(); $added = [Collections.Generic.List[object]]::new(); $tokens = [long[]]::new(5)
+    foreach ($r in $Mini.rows) {
+        $s = $Mini.sessions[$r[1]]; $key = [string]$s.key
+        if ($sessionAt.ContainsKey($key)) {
+            if ($credit -and (& $text $sessions[$sessionAt[$key]]['surface']) -ceq 'duet') { $out.duet++; continue }
+        }
+        else {
+            if ($null -eq $held) { $held = Get-SealedSessionEntries $Others }
+            $sessionAt[$key] = $sessions.Count; $out.sessions_new++
+            if ($held.ContainsKey($key)) { $sessions.Add([Text.Json.Nodes.JsonNode]::Parse($held[$key])) } else { $sessions.Add((& $node $s)) }
+        }
+        $a = $Mini.agents[$r[2]]; $akey = [string]$a.key
+        if (-not $agentAt.ContainsKey($akey)) { $agentAt[$akey] = $agents.Count; $agents.Add((& $node $a)) }
+        $model = [string]$Mini.models[$r[3]]; $effort = [string]$Mini.efforts[$r[4]]
+        if (-not $modelAt.ContainsKey($model)) { $modelAt[$model] = $models.Count; $models.Add([Text.Json.Nodes.JsonValue]::Create($model)) }
+        if (-not $effortAt.ContainsKey($effort)) { $effortAt[$effort] = $efforts.Count; $efforts.Add([Text.Json.Nodes.JsonValue]::Create($effort)) }
+        $row = @($r)
+        $row[1] = $sessionAt[$key]; $row[2] = $agentAt[$akey]; $row[3] = $modelAt[$model]; $row[4] = $effortAt[$effort]
+        $added.Add($row)
+        $out.rows++; $out.calls += [long]$r[5]
+        for ($i = 0; $i -lt 5; $i++) { $tokens[$i] += [long]$r[6 + $i] }
+        if ($null -eq $r[11]) { $out.unweighted++ } else { $out.points += [double]$r[11] }
+        # Priced from the dollars its summary records, not from tokens (place 20; see ConvertTo-TimelineDocument).
+        if (@($r).Count -gt 20 -and $null -ne $r[20]) { $out.dollar_rows++; $out.dollar_points += [double]$r[11] }
+    }
+    if (-not $out.rows) { $out.status = 'nothing to add'; return $out }
+    # One parse for all the rows, each then moved to the week's own list.
+    $list = (& $node $added.ToArray()).AsArray()
+    while ($list.Count) { $first = $list[0]; $list.RemoveAt(0); $rows.Add($first) }
+    if ($rows.Count -gt $script:FillMaxRows -or $sessions.Count -gt $script:FillMaxList -or $agents.Count -gt $script:FillMaxList -or
+        $models.Count -gt $script:FillMaxModels -or $efforts.Count -gt $script:FillMaxEfforts) { $out.status = 'too large for the page'; return $out }
+    $options = [Text.Json.JsonSerializerOptions]::new()
+    $options.Encoder = [Text.Encodings.Web.JavaScriptEncoder]::UnsafeRelaxedJsonEscaping
+    $options.TypeInfoResolver = [Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver]::new()
+    $new = $doc.ToJsonString($options)
+    $packed = [IO.MemoryStream]::new()
+    $zip = [IO.Compression.GZipStream]::new($packed, [IO.Compression.CompressionLevel]::Optimal, $true)
+    $bytes = [Text.Encoding]::UTF8.GetBytes($new); $zip.Write($bytes, 0, $bytes.Length); $zip.Dispose()
+    if ($packed.Length * 4 / 3 + 200 -gt $script:FillMaxPacked) { $out.status = 'too large for the page'; return $out }
+    # Read back and with what was added taken off again, it must be the week as it was; and what was added must be
+    # the rows asked for, to the token.
+    $check = [Text.Json.Nodes.JsonNode]::Parse($new)
+    $sum = [long[]]::new(5)
+    $all = $check['rows'].AsArray()
+    for ($i = $had.rows; $i -lt $all.Count; $i++) {
+        $r = $all[$i].AsArray()
+        if (-not (& $flag $check['agents'].AsArray()[[int](& $whole $r[2])] 'harness')) { throw "timeline: $(Split-Path -Leaf $Path) would have gained a row that is no harness call" }
+        for ($k = 0; $k -lt 5; $k++) { $sum[$k] += & $whole $r[6 + $k] }
+    }
+    if (($sum -join ',') -cne ($tokens -join ',')) { throw "timeline: $(Split-Path -Leaf $Path) would not hold the tokens it was given" }
+    foreach ($name in 'sessions', 'agents', 'rows', 'models', 'efforts') { $part = $check[$name].AsArray(); while ($part.Count -gt $had[$name]) { $part.RemoveAt($part.Count - 1) } }
+    if (-not [Text.Json.Nodes.JsonNode]::DeepEquals([Text.Json.Nodes.JsonNode]::Parse($json), $check)) { throw "timeline: $(Split-Path -Leaf $Path) would have changed in more than what was added" }
+    $null = New-Item -ItemType Directory -Force -Path $KeepDir
+    $copy = Join-Path $KeepDir $leaf
+    $mark = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($raw))
+    $same = { param([string]$File) [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($File))) -ceq $mark }
+    # A name of the fill's own: "<week>.tmp" is what the collector's writer and the guidance fill keep beside a file.
+    $tmp = "$Path.eval-fill.tmp"; $kept = $false
+    try {
+        # The week as it was, kept before it is written: the bytes that were read, and read back to be sure of them.
+        # A copy already there is an earlier run's and is never replaced. Where it is not the week as it is (that run
+        # stopped before it wrote, and the week has changed since), the week is left alone: which of the two is the
+        # week before the fill is the owner's to say.
+        if (Test-Path -LiteralPath $copy) { if (-not (& $same $copy)) { $out.status = 'an earlier copy differs'; return $out } }
+        else {
+            $part = "$copy.part"
+            [IO.File]::WriteAllBytes($part, $raw)
+            Move-FileOver $part $copy
+            $kept = $true
+            if (-not (& $same $copy)) { throw "timeline: the copy kept of $leaf is not the week as it was" }
+        }
+        [IO.File]::WriteAllText($tmp, $new + [Environment]::NewLine)
+        # Nothing else may have written the week meanwhile (another tool, say): then it is left for another run. The
+        # collector may be reading it to publish it at this moment; it never writes a week that exists.
+        if (& $same $Path) { Move-FileOver $tmp $Path; $out.status = 'filled' } else { $out.status = 'changed while it was read' }
+    }
+    catch {
+        if ("$_" -clike 'timeline:*') { throw }
+        throw "timeline: $leaf could not be written ($(Get-ErrorKind $_))"
+    }
+    finally {
+        # A week that was not written leaves nothing behind: no half of a new file, and no copy this run made, which
+        # would be of a week that may have changed by the next run.
+        if ($out.status -cne 'filled') {
+            Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+            if ($kept) { Remove-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue }
+        }
+    }
+    $out
+}
+
+# All of it. Safe to run again: a week that holds a harness row is left as it is, so a second run changes nothing.
+# $Roots are the sources (Get-EvalRunRoots, with the fill's own folder for a clone, so that nothing the collector keeps
+# is written or fetched here). Counts only are returned, never an id, a name or a path.
+function Update-SealedEvals {
+    param([string]$ArchiveDir, [object[]]$Roots, [datetimeoffset]$Now, [int]$Days = 21, [double]$BudgetSeconds = 900, $Weights, [int]$Named = -1)
+    $work = Join-Path $ArchiveDir 'eval-fill'
+    $null = New-Item -ItemType Directory -Force -Path $work
+    # One fill at a time.
+    try { $lock = [IO.File]::Open((Join-Path $work 'lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
+    catch [IO.IOException] { throw 'timeline: another fill of the sealed weeks is running' }
+    try {
+        if (-not $Weights) { $Weights = Get-TimelineWeights }
+        $line = Get-PublishFrom $Now $Days
+        # Every summary, from the first call on: the reader's own reading, into a state nothing else uses.
+        $state = New-TimelineState
+        # $Named is how many sources the config names. Get-EvalRunRoots leaves out a folder that is gone, an entry that
+        # is not one and every entry past the eighth, which suits the collector; a week filled from the rest would be
+        # marked as filled for good.
+        if ($Named -ge 0 -and @($Roots).Count -ne $Named) {
+            throw "timeline: the config names $Named sources of eval runs and $(@($Roots).Count) can be used (a folder that is gone, an entry that is not one, or more than 8), so nothing was filled"
+        }
+        if (-not @($Roots).Count) { throw 'timeline: no source of eval runs is named ("evalRuns" in config.json), so there is nothing to fill from' }
+        $read = Update-EvalRuns -State $state -Roots @($Roots) -Now $Now -Days $Days -BudgetSeconds $BudgetSeconds -From 0
+        if (-not $read) { throw 'timeline: not every source of eval runs could be read, so nothing was filled; run again' }
+        $weeks = [Collections.Generic.SortedDictionary[long, int]]::new(); $open = 0
+        foreach ($key in $state.rows.get_Keys()) {
+            $t = [long]([string]$key).Split('|')[0]
+            if ($t -ge $line) { $open++; continue }
+            $week = Get-WeekStart $t
+            $weeks[$week] = 1 + $(if ($weeks.ContainsKey($week)) { $weeks[$week] } else { 0 })
+        }
+        $done = [Collections.Generic.List[object]]::new(); $filled = 0
+        $sealed = @(Get-ChildItem -LiteralPath $ArchiveDir -Filter 'block-*.json' -File | ForEach-Object Name | Where-Object { $_ -cmatch '^block-\d{4}-\d{2}-\d{2}\.json\z' } | Sort-Object)
+        foreach ($week in @($weeks.get_Keys())) {
+            $day = [datetimeoffset]::FromUnixTimeSeconds($week).UtcDateTime.ToString('yyyy-MM-dd')
+            $path = Join-Path $ArchiveDir "block-$day.json"
+            $r = @{ status = 'no sealed file'; rows = 0; calls = 0L; points = 0.0; unweighted = 0; sessions_new = 0; duet = 0; dollar_rows = 0; dollar_points = 0.0 }
+            if (Test-Path -LiteralPath $path) {
+                $mini = ConvertTo-TimelineDocument -State $state -Weights $Weights -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now $Now -Days $Days -From $week -To ($week + $script:WeekSeconds)
+                # The other sealed weeks, asked for a session this one lacks: the nearest before it first, then the ones after.
+                $before = @($sealed | Where-Object { [string]::CompareOrdinal($_, "block-$day.json") -lt 0 }); [Array]::Reverse($before)
+                $others = @($before) + @($sealed | Where-Object { [string]::CompareOrdinal($_, "block-$day.json") -gt 0 })
+                $r = Add-SealedEvalRows -Path $path -Mini $mini -KeepDir (Join-Path $ArchiveDir 'before-eval-fill') -Others @($others | ForEach-Object { Join-Path $ArchiveDir $_ })
+            }
+            # A week that was not filled got none of its rows.
+            $got = if ($r.status -ceq 'filled') { $filled++; [int]$r.rows } else { 0 }
+            $done.Add([ordered]@{ week = $day; status = $r.status; rows_added = $got; rows_not_added = [int]$weeks[$week] - $got; calls_added = $(if ($got) { $r.calls } else { 0 })
+                    points_added = $(if ($got) { [Math]::Round($r.points, 2) } else { 0 }); rows_priced_from_dollars = $(if ($got) { $r.dollar_rows } else { 0 })
+                    points_priced_from_dollars = $(if ($got) { [Math]::Round($r.dollar_points, 2) } else { 0 }); rows_without_weight = $(if ($got) { $r.unweighted } else { 0 })
+                    sessions_added = $(if ($got) { $r.sessions_new } else { 0 }) })
+        }
+        [ordered]@{
+            open_weeks_begin = [datetimeoffset]::FromUnixTimeSeconds($line).UtcDateTime.ToString('yyyy-MM-dd')
+            summaries_counted = $state.evals.runs.get_Count(); weeks_filled = $filled; weeks = $done.ToArray()
+            rows_left_to_the_collector = $open
+        }
+    }
+    finally { $lock.Dispose() }
 }
 
 # ---------- fleet guidance ----------
@@ -2398,6 +2743,13 @@ function Get-WeekStart([long]$Time) { $Time - (($Time - 345600) % $script:WeekSe
 # Where the page's daily files begin: a Monday, so a week is never half in the daily files and half in the archive.
 function Get-PublishFrom([datetimeoffset]$Now, [int]$Days) { Get-WeekStart ($Now.ToUnixTimeSeconds() - $Days * 86400) }
 
+# config.json "timeline" "days": how far back the daily files reach, 21 unless it says otherwise, 28 at most. One place
+# for it, since the collector and a fill of sealed weeks must draw the line between open and sealed weeks alike.
+function Get-TimelineDays($Settings) {
+    $n = 0
+    if ([int]::TryParse([string](Get-Key $Settings 'days'), [ref]$n) -and $n -gt 0) { [Math]::Min($n, 28) } else { 21 }
+}
+
 function Write-JsonFile($Value, [string]$Path) {
     $tmp = "$Path.tmp"
     $Value | ConvertTo-Json -Depth 20 -Compress | Set-Content -LiteralPath $tmp -Encoding utf8
@@ -2617,7 +2969,7 @@ function Get-TimelineWeights([string]$Path = (Join-Path $PSScriptRoot 'timeline-
 }
 
 # Points (% of the weekly allowance) for one row's tokens, and the share of them that rests on assumed weights.
-# $null points when the model has no weights.
+# $null points when the model has no weights. `table` says the weights are the model's own, not its family's.
 function Get-CallPoints {
     param($Weights, [string]$Model, [long[]]$Tokens)
     $name = $Model -replace '\[.*\]$', '' -replace '-\d{8}$', ''
@@ -2628,7 +2980,7 @@ function Get-CallPoints {
         $near = @($Weights.models.Keys | Where-Object { $_ -like "claude-$($Matches.family)-*" } | Sort-Object)
         if ($near.Count) { $row = $Weights.models[$near[-1]]; $guessed = $true }
     }
-    if (-not $row) { return @{ points = $null; assumed = $null } }
+    if (-not $row) { return @{ points = $null; assumed = $null; table = $false } }
     $kinds = 'input', 'cache_write_5m', 'cache_write_1h', 'cache_read', 'output'
     $total = 0.0; $assumed = 0.0
     for ($i = 0; $i -lt 5; $i++) {
@@ -2636,7 +2988,7 @@ function Get-CallPoints {
         $total += $p
         if ($row[$kinds[$i]].basis -eq 'assumed') { $assumed += $p }
     }
-    @{ points = $total; assumed = $(if ($guessed) { 1.0 } elseif ($total -gt 0) { $assumed / $total } else { 0.0 }) }
+    @{ points = $total; assumed = $(if ($guessed) { 1.0 } elseif ($total -gt 0) { $assumed / $total } else { 0.0 }); table = -not $guessed }
 }
 
 function Get-SessionSurface($Session) {
@@ -2808,7 +3160,12 @@ function Set-DuetCovered($Credit, [object[]]$Items, [Nullable[long]]$Now) {
         if ($before -ge $Credit.weekly_usd / (& $ratioOf $week)) { continue }
         $spent[$week] = $before + $x.usd
         # No list: older than the document, so only counted.
-        if ($null -ne $x.list) { $x.list[$x.i] = @($x.list[$x.i]) + $x.usd }
+        if ($null -ne $x.list) {
+            # Place 19 of a row, or 8 of a span. A row priced from its run's dollars has a place 19 already, empty.
+            $mark = @($x.list[$x.i])
+            if ($mark.Count -gt 19) { $mark[19] = $x.usd } else { $mark += $x.usd }
+            $x.list[$x.i] = $mark
+        }
     }
     @{
         readings = @($out)
@@ -2938,7 +3295,12 @@ function ConvertTo-TimelineDocument {
                 $agentIndex[$aid] = $agents.Count
                 $agents.Add([ordered]@{ key = Get-ShortHash $aid; id = $aid.Substring([Math]::Max(0, $aid.Length - 8)); type = [string](Get-Key $a 'type'); desc = $desc })
                 # Only an eval harness's role says so (see Add-EvalSummary); a subagent, like every older document, leaves it out.
-                if (Get-Key $a 'harness') { $agents[$agents.Count - 1]['harness'] = $true }
+                if (Get-Key $a 'harness') {
+                    $agents[$agents.Count - 1]['harness'] = $true
+                    # What its run tested, and in which arm, where the summary said: names like any other, so in the
+                    # encrypted document only.
+                    foreach ($name in 'subject', 'target', 'arm') { if (Get-Key $a $name) { $agents[$agents.Count - 1][$name] = [string]$a[$name] } }
+                }
             }
             $ai = $agentIndex[$aid]
         }
@@ -2947,6 +3309,17 @@ function ConvertTo-TimelineDocument {
         if (-not $efforts.Contains($p[4])) { $efforts.Add($p[4]) }
         $tokens = [long[]]@($r.k)
         $points = Get-CallPoints -Weights $Weights -Model $p[3] -Tokens $tokens
+        # An eval role's calls that the table cannot price from tokens (no token counts were kept, or the table has
+        # no weights for the model) are priced from the dollars their summary records, at the table's dollars a
+        # point: skills-evals' own rule (harness/allowance_points.py, `legacy_usd_per_point`), on the owner's word
+        # (2026-12-08). The row says so by carrying those dollars in place 20, and all of it counts as assumed. Only a
+        # harness row keeps dollars; a transcript's row for such a model is priced like its family's, as ever.
+        $priced = $null
+        $usd = Get-Key $r 'usd'
+        if ($usd -gt 0 -and -not $points.table -and [double]$Weights.usd_per_point -gt 0) {
+            $priced = [Math]::Round([double]$usd, 6)
+            $points = @{ points = [double]$usd / [double]$Weights.usd_per_point; assumed = 1.0 }
+        }
         # The five most used tools; MCP names keep only the server's tool part.
         $tools = @($r.tools.GetEnumerator() | Sort-Object -Property @{ e = { $_.Value }; Descending = $true }, @{ e = { $_.Key } } |
                 Select-Object -First 5 | ForEach-Object { , @(($_.Key -replace '^mcp__.*__', ''), [int]$_.Value) })
@@ -2962,9 +3335,12 @@ function ConvertTo-TimelineDocument {
             $trigger = $mk[2]
         }
         if (& $isDuet $sessionIndex[$sid]) { $duet.Add(@{ t = $t; usd = (Get-ListCost -Weights $Weights -Model $p[3] -Tokens $tokens); list = $rows; i = $rows.Count }) }
-        $rows.Add(@($t, $sessionIndex[$sid], $ai, $models.IndexOf($p[3]), $efforts.IndexOf($p[4]), [int]$r.n,
-                $tokens[0], $tokens[1], $tokens[2], $tokens[3], $tokens[4], $points.points, $points.assumed, $tools, @(Get-Key $r 'skills' | Where-Object { $_ }), $client, $trigger,
-                [long](Get-Key $r 'cx'), [long](Get-Key $r 'cl')))
+        $row = @($t, $sessionIndex[$sid], $ai, $models.IndexOf($p[3]), $efforts.IndexOf($p[4]), [int]$r.n,
+            $tokens[0], $tokens[1], $tokens[2], $tokens[3], $tokens[4], $points.points, $points.assumed, $tools, @(Get-Key $r 'skills' | Where-Object { $_ }), $client, $trigger,
+            [long](Get-Key $r 'cx'), [long](Get-Key $r 'cl'))
+        # Place 19 is what Claude Duet's credit paid (Set-DuetCovered), left empty here.
+        if ($null -ne $priced) { $row += @($null, $priced) }
+        $rows.Add($row)
     }
     # Use the service counted for one session beyond its log (see Update-ServiceGaps): [from, to, session, points,
     # input, cache write, cache read, output]. The points are the most the page may put down to the session in that
@@ -3311,7 +3687,7 @@ function Invoke-AiUsageTimeline {
     if ($null -eq $settings) { return }
     $spent = [Diagnostics.Stopwatch]::StartNew()
     $int = { param($name, $default, $max) $n = 0; if ([int]::TryParse([string](Get-Key $settings $name), [ref]$n) -and $n -gt 0) { [Math]::Min($n, $max) } else { $default } }
-    $days = & $int 'days' 21 28
+    $days = Get-TimelineDays $settings
     $every = & $int 'publishEveryMinutes' 30 1440
     $budget = [Math]::Max(5, [Math]::Min((& $int 'budgetSeconds' 45 150), $MaxSeconds))
     $statePath = Join-Path $ConfigDir 'timeline-state.json'
@@ -3414,4 +3790,4 @@ function Invoke-AiUsageTimeline {
 
 Export-ModuleMember -Function Invoke-AiUsageTimeline, Update-FromStream, Get-ExperimentRoots, Update-EvalRuns, Get-EvalRunRoots, ConvertFrom-EvalSummary, New-TimelineState, Read-TimelineState, Save-TimelineState, Update-FromTranscript,
     Update-TimelineTranscripts, Remove-OldTimelineData, Update-ServiceGaps, Get-ServiceUsage, Send-Timeline, Update-TimelineMeter, Get-CloudActivity, Get-CloudAliases, Get-CallPoints, Get-TimelineWeights,
-    ConvertTo-TimelineDocument, Get-RoutinePromptRules, Get-RoutineAliases, Update-RoutinePrompts, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Format-TaskLine, Update-TaskLines, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows, Save-TimelineBlocks, Get-WeekStart, Get-PublishFrom, Send-TimelineArchive, Start-ContextRebuild, Get-TimelineView, Get-DuetCredit, Get-ListCost, Get-DuetCreditSummary, Get-DuetReadings, Save-DuetReading, Get-GuidanceFacts, Add-GuidanceEntry, Update-GuidanceVersions, Update-CloudGuidance, Update-SealedGuidance
+    ConvertTo-TimelineDocument, Get-RoutinePromptRules, Get-RoutineAliases, Update-RoutinePrompts, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Format-TaskLine, Update-TaskLines, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows, Save-TimelineBlocks, Get-WeekStart, Get-PublishFrom, Send-TimelineArchive, Start-ContextRebuild, Get-TimelineView, Get-DuetCredit, Get-ListCost, Get-DuetCreditSummary, Get-DuetReadings, Save-DuetReading, Get-GuidanceFacts, Add-GuidanceEntry, Update-GuidanceVersions, Update-CloudGuidance, Update-SealedGuidance, Update-SealedEvals, Get-TimelineDays

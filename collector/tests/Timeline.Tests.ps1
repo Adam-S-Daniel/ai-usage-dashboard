@@ -2208,9 +2208,11 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
         & $read (New-Summary -Judge $null -Agent ([ordered]@{ 'claude-sonnet-5-5' = @(10, 20, 1000, 100); 'claude-haiku-5-5-20261001' = @(1, 300, 0, 2) }) -Split @(0, 20)) | Should -Be 'claude-haiku-5-5=1,300,0,0,2/1 claude-sonnet-5-5=10,0,20,1000,100/3'
         # The split is all of the role's writes.
         & $read (New-Summary -Judge $null -Agent ([ordered]@{ 'claude-sonnet-5-5' = @(10, 20, 1000, 100); 'claude-haiku-5-5' = @(1, 300, 0, 2) }) -Split @(0, 320)) | Should -Be 'claude-haiku-5-5=1,0,300,0,2/1 claude-sonnet-5-5=10,0,20,1000,100/3'
-        # A figure that is not a count: nothing is taken from that role, and the other role still counts.
-        & $read (New-Summary -Agent @{ 'claude-sonnet-5-5' = @(10, -20, 1000, 100) }) | Should -Be 'claude-haiku-5-5=5,0,0,0,7/1'
-        & $read (New-Summary -Agent @{ 'claude sonnet|5' = @(10, 20, 1000, 100) }) | Should -Be 'claude-haiku-5-5=5,0,0,0,7/1'
+        # A figure that is not a count, or a name no model has: no tokens are taken from that role, and its calls stand
+        # under no model, known only by what they cost (see "Calls priced from what they cost"). The other role counts
+        # as ever.
+        & $read (New-Summary -Agent @{ 'claude-sonnet-5-5' = @(10, -20, 1000, 100) }) | Should -Be '=0,0,0,0,0/4 claude-haiku-5-5=5,0,0,0,7/1'
+        & $read (New-Summary -Agent @{ 'claude sonnet|5' = @(10, 20, 1000, 100) }) | Should -Be '=0,0,0,0,0/4 claude-haiku-5-5=5,0,0,0,7/1'
     }
     It 'shares a role''s tokens among its calls by how long each ran, in whole numbers that add up' {
         $calls = @(
@@ -2664,7 +2666,8 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
         ConvertFrom-EvalSummary (New-Summary -Run "r1`n") | Should -BeNullOrEmpty
         (ConvertFrom-EvalSummary (New-Summary -Session "cse_SAMPLE0000000001`n")).session | Should -BeNullOrEmpty
         $s = ConvertFrom-EvalSummary (New-Summary -Agent @{ "claude-sonnet-5-5`n" = @(10, 20, 1000, 100) })
-        (@($s.rows | ForEach-Object { $_.model }) -join ' ') | Should -Be 'claude-haiku-5-5'
+        # No model of that name: the role's calls stand under none.
+        (@($s.rows | ForEach-Object { $_.model } | Sort-Object) -join ',') | Should -Be ',claude-haiku-5-5'
         # A role or an effort that ends in one is not a role or an effort.
         $odd = New-Summary | ConvertFrom-Json -AsHashtable -Depth 12
         $odd['usage']['measured']["extra`n"] = $odd['usage']['measured']['judge']
@@ -3268,5 +3271,671 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
         ($doc.roots | ForEach-Object { "$($_.name):$($_.ok)" }) -join ' ' | Should -Be 'eval runs:True'
         $doc.pending_files | Should -Be 0
         $doc.complete | Should -Be $true
+    }
+
+    Context 'What a run tested, and in which arm' {
+        BeforeAll {
+            # A summary with top-level fields set, or taken out ($null).
+            function Edit-Summary([string]$Json, [hashtable]$Set) {
+                $o = $Json | ConvertFrom-Json -AsHashtable -Depth 12
+                foreach ($k in $Set.Keys) { if ($null -eq $Set[$k]) { $o.Remove($k) } else { $o[$k] = $Set[$k] } }
+                $o | ConvertTo-Json -Depth 12
+            }
+            function Get-Tested($Agents) { (@($Agents | ForEach-Object { "$($_['type']):$($_['subject'])/$($_['target'])/$($_['arm'])" } | Sort-Object) -join ' ') }
+            # The state as the form before this one left it: an entry per run and role that says nothing more, a
+            # record that names no form, and no word of the form a source was read in.
+            function ConvertTo-EarlierForm($State) {
+                foreach ($aid in @($State.agents.Keys)) {
+                    $a = $State.agents[$aid]
+                    $sid = (@($State.rows.Keys | Where-Object { $_.Split('|')[2] -eq $aid })[0]).Split('|')[1]
+                    $run = $a.desc.Substring($a.desc.IndexOf(' ') + 1)
+                    $old = (Get-TestHash "harness|$sid|$run|$($a.type)").ToLowerInvariant()
+                    $State.agents.Remove($aid)
+                    $State.agents[$old] = @{ type = $a.type; desc = $a.desc; harness = $true }
+                    foreach ($map in @($State.rows) + @($State.evals.runs.Values | ForEach-Object { $_.r })) {
+                        foreach ($key in @($map.Keys | Where-Object { $_.Split('|')[2] -eq $aid })) {
+                            $p = $key.Split('|'); $p[2] = $old
+                            $map[($p -join '|')] = $map[$key]; $map.Remove($key)
+                        }
+                    }
+                }
+                foreach ($record in $State.evals.runs.Values) { $record.Remove('f') }
+                $State.evals.Remove('forms')
+            }
+        }
+        It 'says a skill''s name or a guidance section''s id, with the arm, on each harness entry' {
+            $dir = New-Dir
+            Write-Summary $dir $script:Rel (New-Summary)
+            Write-Summary $dir 'routine-results/r2/guidance/a/summary.json' (Edit-Summary (New-Summary -Run 'r2' -Judge $null) @{ skill = $null; subject = 'guidance'; section = 'sample-section'; arm = 'with_guidance_full' })
+            $st = New-TimelineState
+            Read-Runs $st (New-FolderRoot $dir) | Should -Be $true
+            Get-Tested $st.agents.Values | Should -Be 'agent:guidance/sample-section/with_guidance_full agent:skill/sample-skill/with judge:skill/sample-skill/with'
+            $doc = ConvertTo-TimelineDocument -State $st -Weights (Get-TimelineWeights) -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now $script:Now -Days 7
+            Get-Tested $doc.agents | Should -Be 'agent:guidance/sample-section/with_guidance_full agent:skill/sample-skill/with judge:skill/sample-skill/with'
+            (@($doc.agents | ForEach-Object { $_['harness'] }) -join ' ') | Should -Be 'True True True'
+        }
+        It 'takes no name that is not one, and counts the calls all the same' {
+            $read = { param($Set) $s = ConvertFrom-EvalSummary (Edit-Summary (New-Summary) $Set); "$($s.subject)/$($s.target)/$($s.arm) $(@($s.rows).Count)" }
+            & $read @{} | Should -Be 'skill/sample-skill/with 2'
+            & $read @{ skill = 'sample-bundle:sample-skill' } | Should -Be 'skill/sample-bundle:sample-skill/with 2'
+            & $read @{ skill = ('s' * 80) } | Should -Be "skill/$('s' * 80)/with 2"
+            & $read @{ skill = ('s' * 81) } | Should -Be '//with 2'
+            & $read @{ skill = "sample-skill`n" } | Should -Be '//with 2'
+            & $read @{ skill = 'sample skill' } | Should -Be '//with 2'
+            & $read @{ skill = 7 } | Should -Be '//with 2'
+            & $read @{ skill = @('sample-skill') } | Should -Be '//with 2'
+            & $read @{ skill = $null } | Should -Be '//with 2'
+            & $read @{ arm = ('a' * 48) } | Should -Be "skill/sample-skill/$('a' * 48) 2"
+            & $read @{ arm = ('a' * 49) } | Should -Be 'skill/sample-skill/ 2'
+            & $read @{ arm = "with`n" } | Should -Be 'skill/sample-skill/ 2'
+            & $read @{ arm = $null } | Should -Be 'skill/sample-skill/ 2'
+            # The guidance is the subject only where the summary says so in that word, and a section is then the one
+            # name: the skill named beside it is not what was tested.
+            & $read @{ subject = 'guidance'; section = 'sample-section' } | Should -Be 'guidance/sample-section/with 2'
+            & $read @{ subject = 'guidance' } | Should -Be '//with 2'
+            & $read @{ subject = 'guidance'; section = @('sample-section') } | Should -Be '//with 2'
+            & $read @{ subject = 'Guidance'; section = 'sample-section' } | Should -Be 'skill/sample-skill/with 2'
+        }
+        It 'keeps one run''s arms apart, each role''s calls under the arm they were made for' {
+            $dir = New-Dir
+            Write-Summary $dir 'routine-results/r1/sample-skill/case/with/summary.json' (Edit-Summary (New-Summary -Run 'r1' -Judge $null) @{ arm = 'with_skill' })
+            Write-Summary $dir 'routine-results/r1/sample-skill/case/without/summary.json' (Edit-Summary (New-Summary -Run 'r1' -Judge $null -Agent @{ 'claude-sonnet-5-5' = @(1, 0, 0, 1) } -Split @(0, 0)) @{ arm = 'without_skill' })
+            $st = New-TimelineState
+            $null = Read-Runs $st (New-FolderRoot $dir)
+            Get-Tested $st.agents.Values | Should -Be 'agent:skill/sample-skill/with_skill agent:skill/sample-skill/without_skill'
+            $st.rows.Count | Should -Be 2
+            Get-Sum $st | Should -Be '11,0,20,1000,101'
+        }
+        It 'files a folder''s summaries once more where they were filed before a row said what was tested, and counts nothing twice' {
+            $dir = New-Dir
+            Write-Summary $dir $script:Rel (New-Summary)
+            $st = New-TimelineState
+            $null = Read-Runs $st (New-FolderRoot $dir)
+            ConvertTo-EarlierForm $st
+            Get-Tested $st.agents.Values | Should -Be 'agent:// judge://'
+            $path = Join-Path $dir 'state.json'; Save-TimelineState $st $path; $st = Read-TimelineState $path
+            Read-Runs $st (New-FolderRoot $dir) | Should -Be $true
+            Get-Sum $st | Should -Be $script:One
+            $st.rows.Count | Should -Be 2
+            $used = @($st.rows.Keys | ForEach-Object { $st.agents[$_.Split('|')[2]] })
+            Get-Tested $used | Should -Be 'agent:skill/sample-skill/with judge:skill/sample-skill/with'
+            (@($st.evals.runs.Values | ForEach-Object { $_.f }) -join ' ') | Should -Be '2'
+            $st.evals.forms['k1'] | Should -Be 2
+            # And not again: the file is as it was read.
+            Mock -ModuleName Timeline Add-EvalSummary { }
+            Read-Runs $st (New-FolderRoot $dir) | Should -Be $true
+            Should -Invoke -ModuleName Timeline Add-EvalSummary -Times 0 -Exactly
+            Get-Sum $st | Should -Be $script:One
+        }
+        It 'reads a branch from its start once more for the same, and a state with nothing filed in an earlier form not at all' {
+            $repo = New-ResultsRepo; $dir = New-Dir
+            Add-Commit $repo @{ 'routine-results/r1/a/summary.json' = (New-Summary -Run 'r1'); 'routine-results/r2/a/summary.json' = (New-Summary -Run 'r2' -Session 'cse_SAMPLE0000000002') }
+            $st = New-TimelineState
+            Read-Runs $st (New-GitRoot $repo $dir) | Should -Be $true
+            $head = $st.evals.roots['k1'].head
+            ConvertTo-EarlierForm $st
+            Read-Runs $st (New-GitRoot $repo $dir) | Should -Be $true
+            Get-Sum $st | Should -Be '30,0,40,2000,214'
+            $st.rows.Count | Should -Be 4
+            $used = @($st.rows.Keys | ForEach-Object { $st.agents[$_.Split('|')[2]] })
+            Get-Tested $used | Should -Be 'agent:skill/sample-skill/with agent:skill/sample-skill/with judge:skill/sample-skill/with judge:skill/sample-skill/with'
+            $st.evals.roots['k1'].head | Should -Be $head
+            # Nothing in an earlier form: the branch is not read again, whatever the state says of forms.
+            $st.evals.Remove('forms')
+            Mock -ModuleName Timeline Add-EvalSummary { }
+            Read-Runs $st (New-GitRoot $repo $dir) | Should -Be $true
+            Should -Invoke -ModuleName Timeline Add-EvalSummary -Times 0 -Exactly
+            $st.evals.forms['k1'] | Should -Be 2
+        }
+        It 'goes on with a filing-again that a run''s time cut short, and counts nothing twice meanwhile' {
+            $dir = New-Dir
+            Write-Summary $dir 'routine-results/r1/a/summary.json' (New-Summary -Run 'r1')
+            Write-Summary $dir 'routine-results/r2/a/summary.json' (New-Summary -Run 'r2' -Session 'cse_SAMPLE0000000002')
+            $st = New-TimelineState
+            $null = Read-Runs $st (New-FolderRoot $dir)
+            ConvertTo-EarlierForm $st
+            $tested = { @($st.rows.Keys | ForEach-Object { $st.agents[$_.Split('|')[2]] }) }
+            # No time at all: both files are left for a later run, and the run says so.
+            Read-Runs $st (New-FolderRoot $dir) $script:Now 0 | Should -Be $false
+            $st.files_pending | Should -Be 2
+            Get-Sum $st | Should -Be '30,0,40,2000,214'
+            Get-Tested (& $tested) | Should -Be 'agent:// agent:// judge:// judge://'
+            # Then one of the two: a listing that names only the first, as a run that ended after it would have read.
+            $real = InModuleScope Timeline { Get-Command Get-TranscriptFiles -CommandType Function }
+            $all = @(& $real (New-FolderRoot $dir) ([datetime]::new(2026, 9, 1, 0, 0, 0, [DateTimeKind]::Utc)) 'summary.json')
+            $all.Count | Should -Be 2
+            $script:Listed = @($all | Where-Object { $_.path -match 'r1' })
+            Mock -ModuleName Timeline Get-TranscriptFiles { $script:Listed }
+            $null = Read-Runs $st (New-FolderRoot $dir)
+            Get-Sum $st | Should -Be '30,0,40,2000,214'
+            Get-Tested (& $tested) | Should -Be 'agent:// agent:skill/sample-skill/with judge:// judge:skill/sample-skill/with'
+            # And the rest in the run after, though the source is already marked as read in this form.
+            $path = Join-Path $dir 'state.json'; Save-TimelineState $st $path; $st = Read-TimelineState $path
+            $script:Listed = $all
+            Read-Runs $st (New-FolderRoot $dir) | Should -Be $true
+            Get-Sum $st | Should -Be '30,0,40,2000,214'
+            $st.rows.Count | Should -Be 4
+            Get-Tested (& $tested) | Should -Be 'agent:skill/sample-skill/with agent:skill/sample-skill/with judge:skill/sample-skill/with judge:skill/sample-skill/with'
+        }
+        It 'files again only the calls of the weeks still open, and leaves a call a sealed week holds as it was filed' {
+            $dir = New-Dir
+            # One trial across a Monday: the agent's call before it, the judge's after.
+            Write-Summary $dir $script:Rel (New-Summary -AgentEnd '2026-09-20T23:58:00Z' -JudgeEnd '2026-09-21T00:03:00Z')
+            $st = New-TimelineState
+            # Read while both weeks were open.
+            $null = Read-Runs $st (New-FolderRoot $dir) ([datetimeoffset]'2026-09-22T12:00:00Z')
+            $st.rows.Count | Should -Be 2
+            ConvertTo-EarlierForm $st
+            # Read again once the first of them is sealed.
+            Read-Runs $st (New-FolderRoot $dir) | Should -Be $true
+            Get-Sum $st | Should -Be $script:One
+            $st.rows.Count | Should -Be 2
+            $by = @{}
+            foreach ($key in $st.rows.Keys) { $by[$key.Split('|')[3]] = $st.agents[$key.Split('|')[2]] }
+            Get-Tested @($by['claude-sonnet-5-5']) | Should -Be 'agent://'
+            Get-Tested @($by['claude-haiku-5-5']) | Should -Be 'judge:skill/sample-skill/with'
+        }
+        It 'keeps a summary whose file is gone as it was filed' {
+            $dir = New-Dir
+            Write-Summary $dir $script:Rel (New-Summary)
+            $st = New-TimelineState
+            $null = Read-Runs $st (New-FolderRoot $dir)
+            ConvertTo-EarlierForm $st
+            Remove-Item -LiteralPath (Join-Path $dir $script:Rel)
+            Read-Runs $st (New-FolderRoot $dir) | Should -Be $true
+            Get-Sum $st | Should -Be $script:One
+            Get-Tested $st.agents.Values | Should -Be 'agent:// judge://'
+            # The source is marked as read in this form all the same, so it is not read from its start on every run.
+            $st.evals.forms['k1'] | Should -Be 2
+        }
+    }
+
+    Context 'Calls priced from what they cost' {
+        BeforeAll {
+            # The judge's block as a result that reports no tokens leaves it: its calls, and perhaps what they cost.
+            function New-CostOnly($Cost, $Made = 1) {
+                $o = New-Summary | ConvertFrom-Json -AsHashtable -Depth 12
+                $o['usage']['measured']['judge'] = [ordered]@{ calls = $Made; duration_ms = 1000; num_turns = $null; cost_usd = $Cost; models = $null; cache_creation = $null }
+                $o | ConvertTo-Json -Depth 12
+            }
+            function Get-Document($State) { ConvertTo-TimelineDocument -State $State -Weights (Get-TimelineWeights) -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now $script:Now -Days 7 }
+            # The document's rows for one model, as "places|calls|tokens|dollars it was priced from".
+            function Get-RowsOf($Doc, [string]$Model) {
+                $out = foreach ($r in $Doc.rows) { if ($Doc.models[$r[3]] -ceq $Model) { "$($r.Count)|$($r[5])|$($r[6..10] -join ',')|$(if ($r.Count -gt 20) { $r[20] })" } }
+                @($out) -join ' '
+            }
+            function Get-PointsOf($Doc, [string]$Model) { foreach ($r in $Doc.rows) { if ($Doc.models[$r[3]] -ceq $Model) { return , @($r[11], $r[12], $(if ($r.Count -gt 19) { $r[19] } else { 'none' })) } } }
+        }
+        It 'counts a role that says what its calls cost and no tokens: under no model, at the table''s dollars a point' {
+            $s = ConvertFrom-EvalSummary (New-CostOnly 0.5)
+            $judge = @($s.rows | Where-Object { $_.role -eq 'judge' })
+            $judge.Count | Should -Be 1
+            "$($judge[0].model)|$($judge[0].n)|$($judge[0].k -join ',')|$($judge[0].usd)" | Should -Be '|1|0,0,0,0,0|0.5'
+            $dir = New-Dir; Write-Summary $dir $script:Rel (New-CostOnly 0.5)
+            $st = New-TimelineState
+            $null = Read-Runs $st (New-FolderRoot $dir)
+            $doc = Get-Document $st
+            Get-RowsOf $doc '' | Should -Be '21|1|0,0,0,0,0|0.5'
+            $p = Get-PointsOf $doc ''
+            $rate = [double](Get-TimelineWeights).usd_per_point
+            $rate | Should -BeGreaterThan 0
+            [Math]::Round($p[0], 9) | Should -Be ([Math]::Round(0.5 / $rate, 9))
+            # All of it rests on an assumption, and Claude Duet's place in the row is empty.
+            $p[1] | Should -Be 1
+            $p[2] | Should -BeNullOrEmpty
+            # The other role is priced from its tokens as ever, and says nothing of dollars.
+            Get-RowsOf $doc 'claude-sonnet-5-5' | Should -Be '19|4|10,0,20,1000,100|'
+            # It is a line of its own under the run's session and what the run tested.
+            $at = -1
+            foreach ($r in $doc.rows) { if ($doc.models[$r[3]] -ceq '') { $at = $r[2] } }
+            $entry = $doc.agents[$at]
+            "$($entry.type):$($entry.harness):$($entry.target)" | Should -Be 'judge:True:sample-skill'
+        }
+        It 'leaves out a role with neither tokens nor a cost, and one whose cost is no cost' {
+            $count = { param($Cost, $Made = 1) @((ConvertFrom-EvalSummary (New-CostOnly $Cost $Made)).rows | Where-Object { $_.role -eq 'judge' }).Count }
+            & $count 0.5 | Should -Be 1
+            & $count $null | Should -Be 0
+            & $count 0 | Should -Be 0
+            & $count -1 | Should -Be 0
+            & $count 'much' | Should -Be 0
+            & $count $true | Should -Be 0
+            & $count 1e9 | Should -Be 0
+            # No call was made: a cost beside it is not a call's.
+            & $count 0.5 0 | Should -Be 0
+            & $count 0.5 $null | Should -Be 0
+            # The agent's calls count all the same.
+            @((ConvertFrom-EvalSummary (New-CostOnly $null)).rows).Count | Should -Be 1
+        }
+        It 'prices a model the table has no weights for from what its calls cost, keeps its tokens, and prices one with no cost like its family' {
+            $json = New-Summary -Judge ([ordered]@{ 'claude-haiku-5-5' = @(5, 0, 0, 7); 'claude-haiku-4-9' = @(3, 0, 0, 4) })
+            $dir = New-Dir; Write-Summary $dir $script:Rel $json
+            $st = New-TimelineState
+            $null = Read-Runs $st (New-FolderRoot $dir)
+            $doc = Get-Document $st
+            Get-RowsOf $doc 'claude-haiku-5-5' | Should -Be '19|1|5,0,0,0,7|'
+            Get-RowsOf $doc 'claude-haiku-4-9' | Should -Be '21|1|3,0,0,0,4|0.01'
+            $p = Get-PointsOf $doc 'claude-haiku-4-9'
+            [Math]::Round($p[0], 9) | Should -Be ([Math]::Round(0.01 / [double](Get-TimelineWeights).usd_per_point, 9))
+            $p[1] | Should -Be 1
+            # The same calls with no word of what they cost: priced like the family's model, all of it assumed.
+            $o = $json | ConvertFrom-Json -AsHashtable -Depth 12
+            $o['usage']['measured']['judge']['models']['claude-haiku-4-9'].Remove('cost_usd')
+            $dir = New-Dir; Write-Summary $dir $script:Rel ($o | ConvertTo-Json -Depth 12)
+            $st = New-TimelineState
+            $null = Read-Runs $st (New-FolderRoot $dir)
+            $doc = Get-Document $st
+            Get-RowsOf $doc 'claude-haiku-4-9' | Should -Be '19|1|3,0,0,0,4|'
+            $family = Get-CallPoints -Weights (Get-TimelineWeights) -Model 'claude-haiku-5-5' -Tokens ([long[]]@(3, 0, 0, 0, 4))
+            $p = Get-PointsOf $doc 'claude-haiku-4-9'
+            [Math]::Round($p[0], 12) | Should -Be ([Math]::Round($family.points, 12))
+            $p[1] | Should -Be 1
+            $p[2] | Should -Be 'none'
+        }
+        It 'takes the dollars back with the calls when the run writes its summary again' {
+            $dir = New-Dir; $file = Join-Path $dir $script:Rel
+            Write-Summary $dir $script:Rel (New-CostOnly 0.5)
+            $st = New-TimelineState
+            $null = Read-Runs $st (New-FolderRoot $dir)
+            $usd = { param($State) [Math]::Round([double](@($State.rows.Values | ForEach-Object { [double]$_['usd'] }) | Measure-Object -Sum).Sum, 6) }
+            & $usd $st | Should -Be 0.51
+            # As the state is kept between runs.
+            $path = Join-Path $dir 'state.json'; Save-TimelineState $st $path; $st = Read-TimelineState $path
+            Write-Summary $dir $script:Rel (New-CostOnly 0.2); Set-WrittenAt $file 30
+            $null = Read-Runs $st (New-FolderRoot $dir)
+            & $usd $st | Should -Be 0.21
+            $st.rows.Count | Should -Be 2
+            Save-TimelineState $st $path; $st = Read-TimelineState $path
+            Write-Summary $dir $script:Rel (New-CostOnly $null); Set-WrittenAt $file 40
+            $null = Read-Runs $st (New-FolderRoot $dir)
+            & $usd $st | Should -Be 0.01
+            $st.rows.Count | Should -Be 1
+        }
+        It 'takes a cost only from a number: a list that holds one is no cost' {
+            $count = { param($Cost) @((ConvertFrom-EvalSummary (New-CostOnly $Cost)).rows | Where-Object { $_.role -eq 'judge' }).Count }
+            & $count 0.5 | Should -Be 1
+            & $count (, 0.5) | Should -Be 0
+            & $count @{ usd = 0.5 } | Should -Be 0
+            # The same for one model's cost: with none that can be read, its calls are priced like its family's.
+            $o = New-Summary -Judge ([ordered]@{ 'claude-haiku-4-9' = @(3, 0, 0, 4) }) | ConvertFrom-Json -AsHashtable -Depth 12
+            $o['usage']['measured']['judge']['models']['claude-haiku-4-9']['cost_usd'] = @(2.5)
+            $judge = @((ConvertFrom-EvalSummary ($o | ConvertTo-Json -Depth 12)).rows | Where-Object { $_.role -eq 'judge' })
+            "$($judge[0].n)|$($judge[0].k -join ',')|$($judge[0].usd)" | Should -Be '1|3,0,0,0,4|0'
+        }
+        It 'gives a model that cost something and used no tokens a row and one of its role''s calls' {
+            # Beside a model that did use tokens. None was on record on 2026-12-08 (0 of 11,117 roles): the model did
+            # run, and where the table has weights for it its calls add no points, as in skills-evals' own estimate.
+            $o = New-Summary -Turns 3 -Judge $null -Agent ([ordered]@{ 'claude-sonnet-5-5' = @(10, 20, 1000, 100); 'claude-haiku-4-9' = @(0, 0, 0, 0); 'claude-haiku-5-5' = @(0, 0, 0, 0) }) | ConvertFrom-Json -AsHashtable -Depth 12
+            $o['usage']['measured']['agent']['models']['claude-haiku-4-9']['cost_usd'] = 2.5
+            $dir = New-Dir; Write-Summary $dir $script:Rel ($o | ConvertTo-Json -Depth 12)
+            $st = New-TimelineState
+            $null = Read-Runs $st (New-FolderRoot $dir)
+            $doc = Get-Document $st
+            Get-RowsOf $doc 'claude-sonnet-5-5' | Should -Be '19|1|10,0,20,1000,100|'
+            Get-RowsOf $doc 'claude-haiku-4-9' | Should -Be '21|1|0,0,0,0,0|2.5'
+            Get-RowsOf $doc 'claude-haiku-5-5' | Should -Be '19|1|0,0,0,0,0|'
+            (Get-PointsOf $doc 'claude-haiku-5-5')[0] | Should -Be 0
+        }
+        It 'keeps what another trial''s calls cost in a row when the trial that shared it is taken back' {
+            $dir = New-Dir
+            $one = 'routine-results/r1/sample-skill/case/with/trial-1/summary.json'; $two = 'routine-results/r1/sample-skill/case/with/trial-2/summary.json'
+            # A trial whose judge kept what it cost and no tokens: one call, over one stretch or two.
+            $trial = {
+                param($Cost, [switch]$Twice)
+                $o = New-Summary -Run 'r1' | ConvertFrom-Json -AsHashtable -Depth 12
+                $m = $o['usage']['measured']
+                $m['judge'] = [ordered]@{ calls = 1; duration_ms = 1000; num_turns = $null; cost_usd = $Cost; models = $null; cache_creation = $null }
+                if ($Twice) { $m['calls'] = @($m['calls']) + @([ordered]@{ role = 'judge'; index = 1; started_at = '2026-10-04T10:12:00Z'; ended_at = '2026-10-04T10:12:10Z'; duration_ms = 90000; outcome = 'ok' }) }
+                $o | ConvertTo-Json -Depth 12
+            }
+            Write-Summary $dir $one (& $trial 0.5)
+            # The second trial's first stretch is in the first trial's five minutes: a tenth of its cost, and no call.
+            Write-Summary $dir $two (& $trial 0.3 -Twice)
+            $st = New-TimelineState
+            $null = Read-Runs $st (New-FolderRoot $dir)
+            $usd = { param($State) [Math]::Round([double](@($State.rows.Values | ForEach-Object { [double]$_['usd'] }) | Measure-Object -Sum).Sum, 6) }
+            & $usd $st | Should -Be 0.82
+            $path = Join-Path $dir 'state.json'; Save-TimelineState $st $path; $st = Read-TimelineState $path
+            # The first trial written again with no judge's cost: its call and its dollars go, the other trial's stay.
+            Write-Summary $dir $one (& $trial $null); Set-WrittenAt (Join-Path $dir $one) 30
+            $null = Read-Runs $st (New-FolderRoot $dir)
+            & $usd $st | Should -Be 0.32
+        }
+        It 'marks what Claude Duet''s credit paid in its own place of a row that carries dollars already' {
+            $rows = [Collections.Generic.List[object]]::new()
+            $rows.Add(@(1..19)); $rows.Add(@(1..19) + @($null, 0.5))
+            $spans = [Collections.Generic.List[object]]::new()
+            $spans.Add(@(1..8))
+            $credit = @{ start = 0; until = 1000000; reset = 0; weekly_usd = 100 }
+            $items = @(@{ t = 10; usd = 1.5; list = $rows; i = 0 }, @{ t = 20; usd = 2.5; list = $rows; i = 1 }, @{ t = 30; usd = 3.5; list = $spans; i = 0 })
+            $null = & (Get-Module Timeline) { param($c, $x) Set-DuetCovered $c $x $null } $credit $items
+            "$($rows[0].Count) $($rows[0][19])" | Should -Be '20 1.5'
+            "$($rows[1].Count) $($rows[1][19]) $($rows[1][20])" | Should -Be '21 2.5 0.5'
+            "$($spans[0].Count) $($spans[0][8])" | Should -Be '9 3.5'
+        }
+    }
+
+    Context 'In weeks sealed before the reader read them' {
+        BeforeAll {
+            # An archive with one sealed week (Monday 2026-09-14) as the collector writes it: one session's logged call,
+            # and no harness row. The open weeks begin on 2026-09-21 for these tests' "now" and seven days.
+            function New-EvalArchive {
+                $dir = New-Dir; $archive = Join-Path $dir 'archive'
+                $logs = New-Dir; $log = Join-Path $logs "$script:Sid.jsonl"
+                Write-Lines $log (New-Call -Session $script:Sid -Time '2026-09-15T10:01:00Z')
+                $st = New-TimelineState
+                Update-FromTranscript -State $st -Path $log -Root 'windows'
+                Save-TimelineBlocks -State $st -ArchiveDir $archive -Weights (Get-TimelineWeights) -Clone '' -Now $script:Now -Days 7
+                $results = Join-Path $dir 'results'; $null = New-Item -ItemType Directory -Path $results
+                @{ dir = $dir; archive = $archive; block = (Join-Path $archive 'block-2026-09-14.json'); results = $results }
+            }
+            # A summary of a run in that week.
+            function ConvertTo-Sealed([string]$Json, [string]$Day = '2026-09-15') { $Json.Replace('2026-10-04T', "${Day}T") }
+            function Invoke-EvalFill($A, $Roots) {
+                if (-not $PSBoundParameters.ContainsKey('Roots')) { $Roots = @(New-FolderRoot $A.results) }
+                Update-SealedEvals -ArchiveDir $A.archive -Roots $Roots -Now $script:Now -Days 7
+            }
+            function Get-Line($Week) { "$($Week.week) $($Week.status) added $($Week.rows_added) left $($Week.rows_not_added) calls $($Week.calls_added) sessions $($Week.sessions_added)" }
+        }
+        It 'adds a week''s harness rows and nothing else, keeps the week as it was, and says counts only' {
+            $a = New-EvalArchive
+            Write-Summary $a.results $script:Rel (ConvertTo-Sealed (New-Summary))
+            $original = Get-Content -Raw -LiteralPath $a.block
+            $was = $original | ConvertFrom-Json
+            $was.rows.Count | Should -Be 1
+            $r = Invoke-EvalFill $a
+            $r.open_weeks_begin | Should -Be '2026-09-21'
+            $r.summaries_counted | Should -Be 1
+            $r.weeks_filled | Should -Be 1
+            $r.rows_left_to_the_collector | Should -Be 0
+            Get-Line $r.weeks[0] | Should -Be '2026-09-14 filled added 2 left 0 calls 5 sessions 0'
+            $new = Get-Content -Raw -LiteralPath $a.block
+            $doc = $new | ConvertFrom-Json
+            $doc.rows.Count | Should -Be 3
+            # Each added row with its points, at the weights an open week's row gets.
+            $want = Get-CallPoints -Weights (Get-TimelineWeights) -Model 'claude-sonnet-5-5' -Tokens ([long[]]@(10, 0, 20, 1000, 100))
+            (@($doc.rows | Select-Object -Skip 1 | ForEach-Object { [Math]::Round($_[11], 12) }) -contains [Math]::Round($want.points, 12)) | Should -Be $true
+            # Under the session the week already had, as entries that say what was tested.
+            (@($doc.rows | ForEach-Object { $_[1] }) -join ',') | Should -Be '0,0,0'
+            (@($doc.agents | Where-Object { $_.PSObject.Properties['harness'] } | ForEach-Object { "$($_.type):$($_.subject)/$($_.target)/$($_.arm)" } | Sort-Object) -join ' ') | Should -Be 'agent:skill/sample-skill/with judge:skill/sample-skill/with'
+            (@($doc.rows | Select-Object -Skip 1 | ForEach-Object { "$($doc.models[$_[3]])=$($_[6..10] -join ',')" } | Sort-Object) -join ' ') | Should -Be 'claude-haiku-5-5=5,0,0,0,7 claude-sonnet-5-5=10,0,20,1000,100'
+            # With what was added taken off again, it is the week as it was, to the last figure.
+            $check = [Text.Json.Nodes.JsonNode]::Parse($new)
+            foreach ($name in 'sessions', 'agents', 'rows', 'models', 'efforts') { $part = $check[$name].AsArray(); while ($part.Count -gt @($was.$name).Count) { $part.RemoveAt($part.Count - 1) } }
+            [Text.Json.Nodes.JsonNode]::DeepEquals([Text.Json.Nodes.JsonNode]::Parse($original), $check) | Should -Be $true
+            Get-Content -Raw -LiteralPath (Join-Path $a.archive 'before-eval-fill/block-2026-09-14.json') | Should -Be $original
+            # Counts only: no session, run, skill or model is named in what the fill says.
+            $said = $r | ConvertTo-Json -Depth 6
+            foreach ($word in 'cse_', 'SAMPLE', 'sample-skill', '20261004', 'claude-', 'routine-results') { $said.Contains($word) | Should -Be $false }
+            $new.Contains('SECRET') | Should -Be $false
+        }
+        It 'changes nothing the second time, and never a week that holds harness rows' {
+            $a = New-EvalArchive
+            Write-Summary $a.results $script:Rel (ConvertTo-Sealed (New-Summary))
+            $null = Invoke-EvalFill $a
+            $after = Get-Content -Raw -LiteralPath $a.block
+            $kept = Get-Content -Raw -LiteralPath (Join-Path $a.archive 'before-eval-fill/block-2026-09-14.json')
+            # A summary that came late for a week already filled stays out of it: the week's own file is the record.
+            Write-Summary $a.results 'routine-results/r2/a/summary.json' (ConvertTo-Sealed (New-Summary -Run 'r2'))
+            $r = Invoke-EvalFill $a
+            $r.weeks_filled | Should -Be 0
+            Get-Line $r.weeks[0] | Should -Be '2026-09-14 holds eval runs already added 0 left 4 calls 0 sessions 0'
+            Get-Content -Raw -LiteralPath $a.block | Should -Be $after
+            Get-Content -Raw -LiteralPath (Join-Path $a.archive 'before-eval-fill/block-2026-09-14.json') | Should -Be $kept
+        }
+        It 'files a run that spans the line once: the calls before it here, the calls from it on by the reader' {
+            $a = New-EvalArchive
+            $json = New-Summary -AgentEnd '2026-09-20T23:58:00Z' -JudgeEnd '2026-09-21T00:03:00Z'
+            Write-Summary $a.results $script:Rel $json
+            $r = Invoke-EvalFill $a
+            Get-Line $r.weeks[0] | Should -Be '2026-09-14 filled added 1 left 0 calls 4 sessions 0'
+            $r.rows_left_to_the_collector | Should -Be 1
+            $doc = Get-Content -Raw -LiteralPath $a.block | ConvertFrom-Json
+            (@($doc.rows | Select-Object -Skip 1 | ForEach-Object { "$($doc.models[$_[3]])=$($_[6..10] -join ',')" }) -join ' ') | Should -Be 'claude-sonnet-5-5=10,0,20,1000,100'
+            # The collector's own reading of the same file, with the same line.
+            $st = New-TimelineState
+            Read-Runs $st (New-FolderRoot $a.results) | Should -Be $true
+            Get-Sum $st | Should -Be '5,0,0,0,7'
+        }
+        It 'writes nothing unless every source was read whole' {
+            $a = New-EvalArchive
+            Write-Summary $a.results $script:Rel (ConvertTo-Sealed (New-Summary))
+            $original = Get-Content -Raw -LiteralPath $a.block
+            $gone = New-FolderRoot $a.results; $gone.ok = $false
+            { Invoke-EvalFill $a @((New-FolderRoot $a.results), $gone) } | Should -Throw '*nothing was filled*'
+            { Invoke-EvalFill $a @() } | Should -Throw '*nothing to fill from*'
+            # A branch that cannot be fetched.
+            $none = @{ name = 'eval runs'; kind = 'git'; key = 'k2'; repo = (Join-Path $a.dir 'no-such-repo'); branch = 'results'; clone = (Join-Path $a.dir 'eval-runs-k2.git'); every = 15; ok = $true }
+            { Invoke-EvalFill $a @((New-FolderRoot $a.results), $none) 3>$null } | Should -Throw '*nothing was filled*'
+            Get-Content -Raw -LiteralPath $a.block | Should -Be $original
+            Test-Path -LiteralPath (Join-Path $a.archive 'before-eval-fill') | Should -Be $false
+        }
+        It 'makes no file for a week that has none, and says so' {
+            $a = New-EvalArchive
+            Write-Summary $a.results $script:Rel (ConvertTo-Sealed (New-Summary) '2026-09-08')
+            $r = Invoke-EvalFill $a
+            $r.weeks_filled | Should -Be 0
+            Get-Line $r.weeks[0] | Should -Be '2026-09-07 no sealed file added 0 left 2 calls 0 sessions 0'
+            Test-Path -LiteralPath (Join-Path $a.archive 'block-2026-09-07.json') | Should -Be $false
+            (Get-ChildItem -LiteralPath $a.archive -Filter 'block-*').Count | Should -Be 1
+        }
+        It 'gives a session the week did not have the entry an unnamed cloud session gets, and leaves out what Claude Duet''s credit may have paid' {
+            $a = New-EvalArchive
+            # The week's one session as a Claude Duet session of a week the credit ran in.
+            $o = Get-Content -Raw -LiteralPath $a.block | ConvertFrom-Json -AsHashtable -Depth 20
+            $o['sessions'][0]['surface'] = 'duet'
+            $o['duet_credit'] = [ordered]@{ start = 1; reset = 1; until = 2; hide_after = 2; weekly_usd = 500 }
+            $o | ConvertTo-Json -Depth 20 -Compress | Set-Content -LiteralPath $a.block -Encoding utf8
+            Write-Summary $a.results $script:Rel (ConvertTo-Sealed (New-Summary))
+            Write-Summary $a.results 'routine-results/r2/a/summary.json' (ConvertTo-Sealed (New-Summary -Run 'r2' -Session 'cse_SAMPLE0000000002'))
+            $r = Invoke-EvalFill $a
+            Get-Line $r.weeks[0] | Should -Be '2026-09-14 filled added 2 left 2 calls 5 sessions 1'
+            $doc = Get-Content -Raw -LiteralPath $a.block | ConvertFrom-Json
+            $doc.sessions.Count | Should -Be 2
+            "$($doc.sessions[1].surface)|$($doc.sessions[1].title)|$($doc.sessions[1].key)" | Should -Be "cloud||$(Get-TestHash 'cse_SAMPLE0000000002')"
+            (@($doc.rows | ForEach-Object { $_[1] }) -join ',') | Should -Be '0,1,1'
+        }
+        It 'runs one fill at a time' {
+            $a = New-EvalArchive
+            Write-Summary $a.results $script:Rel (ConvertTo-Sealed (New-Summary))
+            $work = Join-Path $a.archive 'eval-fill'; $null = New-Item -ItemType Directory -Path $work
+            $held = [IO.File]::Open((Join-Path $work 'lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+            try { { Invoke-EvalFill $a } | Should -Throw '*another fill*' } finally { $held.Dispose() }
+            (Invoke-EvalFill $a).weeks_filled | Should -Be 1
+        }
+        It 'leaves a week that would grow past what the page takes as it was' {
+            $a = New-EvalArchive
+            Write-Summary $a.results $script:Rel (ConvertTo-Sealed (New-Summary))
+            $original = Get-Content -Raw -LiteralPath $a.block
+            & (Get-Module Timeline) { $script:FillMaxRows = 2 }
+            try { $r = Invoke-EvalFill $a } finally { & (Get-Module Timeline) { $script:FillMaxRows = 60000 } }
+            Get-Line $r.weeks[0] | Should -Be '2026-09-14 too large for the page added 0 left 2 calls 0 sessions 0'
+            Get-Content -Raw -LiteralPath $a.block | Should -Be $original
+        }
+        It 'says how much of a week was priced from dollars' {
+            $a = New-EvalArchive
+            # A judge on a model the table has no weights for, whose calls cost 2.5 dollars.
+            $json = (New-Summary -Judge ([ordered]@{ 'claude-haiku-4-9' = @(3, 0, 0, 4) })).Replace('"cost_usd": 0.01', '"cost_usd": 2.5')
+            Write-Summary $a.results $script:Rel (ConvertTo-Sealed $json)
+            $r = Invoke-EvalFill $a
+            $w = $r.weeks[0]
+            "$($w.rows_added) $($w.rows_priced_from_dollars) $($w.rows_without_weight)" | Should -Be '2 1 0'
+            $w.points_priced_from_dollars | Should -Be ([Math]::Round(2.5 / [double](Get-TimelineWeights).usd_per_point, 2))
+            $w.points_added | Should -Not -BeLessThan $w.points_priced_from_dollars
+            $doc = Get-Content -Raw -LiteralPath $a.block | ConvertFrom-Json
+            (@($doc.rows | ForEach-Object { $_.Count } | Sort-Object) -join ',') | Should -Be '19,19,21'
+        }
+        It 'leaves a week that would hold more models or efforts than the page takes as it was' {
+            $a = New-EvalArchive
+            Write-Summary $a.results $script:Rel (ConvertTo-Sealed (New-Summary))
+            $original = Get-Content -Raw -LiteralPath $a.block
+            foreach ($limit in 'FillMaxModels', 'FillMaxEfforts') {
+                $was = & (Get-Module Timeline) { param($n) Get-Variable -Scope Script -Name $n -ValueOnly } $limit
+                $was | Should -BeGreaterThan 1
+                & (Get-Module Timeline) { param($n) Set-Variable -Scope Script -Name $n -Value 1 } $limit
+                try { $r = Invoke-EvalFill $a } finally { & (Get-Module Timeline) { param($n, $v) Set-Variable -Scope Script -Name $n -Value $v } $limit $was }
+                Get-Line $r.weeks[0] | Should -Be '2026-09-14 too large for the page added 0 left 2 calls 0 sessions 0'
+                Get-Content -Raw -LiteralPath $a.block | Should -Be $original
+            }
+        }
+        It 'leaves a file the collector was writing beside the week as it is' {
+            $a = New-EvalArchive
+            Write-Summary $a.results $script:Rel (ConvertTo-Sealed (New-Summary))
+            # What the collector's own writer, and the guidance fill, keep beside a file until it is whole.
+            [IO.File]::WriteAllText("$($a.block).tmp", 'half')
+            (Invoke-EvalFill $a).weeks_filled | Should -Be 1
+            [IO.File]::ReadAllText("$($a.block).tmp") | Should -Be 'half'
+            (@(Get-ChildItem -LiteralPath $a.archive -File | ForEach-Object Name | Sort-Object) -join ' ') | Should -Be 'block-2026-09-14.json block-2026-09-14.json.tmp'
+        }
+        It 'puts a new file in the old one''s place in one step, and names only the file when it cannot' {
+            $dir = New-Dir; $old = Join-Path $dir 'block-2026-09-14.json'; $new = "$old.eval-fill.tmp"
+            [IO.File]::WriteAllText($old, 'old'); [IO.File]::WriteAllText($new, 'new')
+            InModuleScope Timeline -Parameters @{ from = $new; to = $old } { param($from, $to) Move-FileOver $from $to }
+            [IO.File]::ReadAllText($old) | Should -Be 'new'
+            Test-Path -LiteralPath $new | Should -Be $false
+            # A place that cannot take it (here a folder of that name): tried again, then given up, and nothing is left behind.
+            $held = Join-Path $dir 'block-2026-09-21.json'; $null = New-Item -ItemType Directory -Path $held
+            [IO.File]::WriteAllText((Join-Path $held 'inside'), '')
+            [IO.File]::WriteAllText($new, 'new')
+            $said = ''
+            try { InModuleScope Timeline -Parameters @{ from = $new; to = $held } { param($from, $to) Move-FileOver $from $to -Tries 2 -WaitMs 1 } } catch { $said = "$_" }
+            $said | Should -BeLike 'timeline: block-2026-09-21.json could not be replaced (*Exception)'
+            $said.Contains($dir) | Should -Be $false
+            Test-Path -LiteralPath $new | Should -Be $false
+        }
+        It 'never leaves a week without its file while it is replaced' -Skip:(-not $IsWindows) {
+            # Windows only: there `Move-Item -Force` deletes the old file and then moves the new one. Measured 2026-12-08
+            # over 2,000 replacements, a reader found no file in 9,753 of 87,236 looks that way, and in none of 28,709 this way.
+            $dir = New-Dir; $file = Join-Path $dir 'block-2026-09-14.json'; $stop = Join-Path $dir 'stop'
+            [IO.File]::WriteAllText($file, 'old')
+            $look = Start-ThreadJob { param($f, $s) $missing = 0; while (-not [IO.File]::Exists($s)) { if (-not [IO.File]::Exists($f)) { $missing++ } }; $missing } -ArgumentList $file, $stop
+            try {
+                while ($look.State -eq 'NotStarted') { Start-Sleep -Milliseconds 10 }
+                Start-Sleep -Milliseconds 100
+                InModuleScope Timeline -Parameters @{ file = $file } {
+                    param($file)
+                    for ($i = 0; $i -lt 300; $i++) { $tmp = "$file.eval-fill.tmp"; [IO.File]::WriteAllText($tmp, "new $i"); Move-FileOver $tmp $file -WaitMs 5 }
+                }
+            }
+            finally { [IO.File]::WriteAllText($stop, ''); $missing = Receive-Job $look -Wait -AutoRemoveJob }
+            $missing | Should -Be 0
+            [IO.File]::ReadAllText($file) | Should -Be 'new 299'
+        }
+        It 'fills nothing while the config names a source that cannot be used' {
+            $a = New-EvalArchive
+            Write-Summary $a.results $script:Rel (ConvertTo-Sealed (New-Summary))
+            $original = Get-Content -Raw -LiteralPath $a.block
+            # A week filled from some of its sources would be marked as filled for good.
+            { Update-SealedEvals -ArchiveDir $a.archive -Roots @(New-FolderRoot $a.results) -Named 2 -Now $script:Now -Days 7 } | Should -Throw '*names 2 sources of eval runs and 1 can be used*'
+            Get-Content -Raw -LiteralPath $a.block | Should -Be $original
+            # As the tool: a folder that is gone, which the collector's own reading leaves out without a word.
+            [ordered]@{ timeline = [ordered]@{ days = 7; evalRuns = @(@{ path = $a.results }, @{ path = (Join-Path $a.dir 'gone') }) } } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $a.dir 'config.json')
+            $tool = Join-Path $PSScriptRoot '../../tools/fill-sealed-evals.ps1'
+            $out = (& pwsh -NoProfile -File $tool -ConfigDir $a.dir -ArchiveDir $a.archive 2>&1 | Out-String)
+            $LASTEXITCODE | Should -Not -Be 0
+            $out | Should -Match 'names 2 sources of eval runs and 1 can be used'
+            $out.Contains($a.dir) | Should -Be $false
+            Get-Content -Raw -LiteralPath $a.block | Should -Be $original
+            Test-Path -LiteralPath (Join-Path $a.archive 'before-eval-fill') | Should -Be $false
+        }
+        It 'gives a session the week did not have the entry another sealed week holds for it' {
+            # The page lets a later week's entry for a session stand for an earlier week's: a bare one would take the
+            # session's name away wherever the two weeks are shown together.
+            $dir = New-Dir; $archive = Join-Path $dir 'archive'; $logs = New-Dir; $other = 'cse_SAMPLE0000000002'
+            Write-Lines (Join-Path $logs "$other.jsonl") (New-Call -Session $other -Time '2026-09-08T10:01:00Z')
+            Write-Lines (Join-Path $logs "$script:Sid.jsonl") (New-Call -Session $script:Sid -Time '2026-09-15T10:01:00Z' -Request 'req_2')
+            $st = New-TimelineState
+            foreach ($log in Get-ChildItem -LiteralPath $logs -Filter '*.jsonl') { Update-FromTranscript -State $st -Path $log.FullName -Root 'windows' }
+            Save-TimelineBlocks -State $st -ArchiveDir $archive -Weights (Get-TimelineWeights) -Clone '' -Now $script:Now -Days 7
+            $earlier = Join-Path $archive 'block-2026-09-07.json'; $block = Join-Path $archive 'block-2026-09-14.json'
+            $o = Get-Content -Raw -LiteralPath $earlier | ConvertFrom-Json -AsHashtable -Depth 20
+            $o['sessions'].Count | Should -Be 1
+            $o['sessions'][0]['title'] = 'Sample earlier work'
+            $o | ConvertTo-Json -Depth 20 -Compress | Set-Content -LiteralPath $earlier -Encoding utf8
+            $kept = Get-Content -Raw -LiteralPath $earlier
+            $results = Join-Path $dir 'results'
+            Write-Summary $results $script:Rel (ConvertTo-Sealed (New-Summary -Session $other))
+            $r = Update-SealedEvals -ArchiveDir $archive -Roots @(New-FolderRoot $results) -Now $script:Now -Days 7
+            Get-Line $r.weeks[0] | Should -Be '2026-09-14 filled added 2 left 0 calls 5 sessions 1'
+            $doc = Get-Content -Raw -LiteralPath $block | ConvertFrom-Json
+            $doc.sessions.Count | Should -Be 2
+            $doc.sessions[1].title | Should -Be 'Sample earlier work'
+            ($doc.sessions[1] | ConvertTo-Json -Depth 5 -Compress) | Should -Be (($kept | ConvertFrom-Json).sessions[0] | ConvertTo-Json -Depth 5 -Compress)
+            (@($doc.rows | ForEach-Object { $_[1] }) -join ',') | Should -Be '0,1,1'
+            # The week it was taken from is as it was.
+            Get-Content -Raw -LiteralPath $earlier | Should -Be $kept
+        }
+        It 'leaves a week alone while a copy an earlier run kept is not the week as it is, and keeps the copy byte for byte' {
+            $a = New-EvalArchive
+            Write-Summary $a.results $script:Rel (ConvertTo-Sealed (New-Summary))
+            $original = [Convert]::ToHexString([IO.File]::ReadAllBytes($a.block))
+            $keep = Join-Path $a.archive 'before-eval-fill'; $null = New-Item -ItemType Directory -Path $keep
+            $copy = Join-Path $keep 'block-2026-09-14.json'
+            [IO.File]::WriteAllText($copy, 'another week')
+            $r = Invoke-EvalFill $a
+            Get-Line $r.weeks[0] | Should -Be '2026-09-14 an earlier copy differs added 0 left 2 calls 0 sessions 0'
+            [Convert]::ToHexString([IO.File]::ReadAllBytes($a.block)) | Should -Be $original
+            [IO.File]::ReadAllText($copy) | Should -Be 'another week'
+            # With that copy out of the way the week is filled, and the copy is the week as it was.
+            Remove-Item -LiteralPath $copy
+            (Invoke-EvalFill $a).weeks_filled | Should -Be 1
+            [Convert]::ToHexString([IO.File]::ReadAllBytes($copy)) | Should -Be $original
+            (@(Get-ChildItem -LiteralPath $keep -File | ForEach-Object Name) -join ' ') | Should -Be 'block-2026-09-14.json'
+            # A copy that is the week as it is (the fill undone by copying it back) is in nobody's way.
+            Copy-Item -LiteralPath $copy -Destination $a.block -Force
+            (Invoke-EvalFill $a).weeks_filled | Should -Be 1
+            [Convert]::ToHexString([IO.File]::ReadAllBytes($copy)) | Should -Be $original
+        }
+        It 'leaves a week that changed while it was read for another run, and keeps no copy of it' {
+            $a = New-EvalArchive
+            Write-Summary $a.results $script:Rel (ConvertTo-Sealed (New-Summary))
+            $original = Get-Content -Raw -LiteralPath $a.block
+            # Something else writes the week between the fill's reading of it and its writing: here, as the copy's folder is made.
+            $script:Block = $a.block
+            Mock -ModuleName Timeline New-Item { if ("$Path" -like '*before-eval-fill') { [IO.File]::AppendAllText($script:Block, ' ') }; Microsoft.PowerShell.Management\New-Item @PesterBoundParameters }
+            $r = Invoke-EvalFill $a
+            Get-Line $r.weeks[0] | Should -Be '2026-09-14 changed while it was read added 0 left 2 calls 0 sessions 0'
+            Get-Content -Raw -LiteralPath $a.block | Should -Be ($original + ' ')
+            # The copy would be of a week that is no longer the one on disk, and in the way of the next run.
+            Test-Path -LiteralPath (Join-Path $a.archive 'before-eval-fill/block-2026-09-14.json') | Should -Be $false
+        }
+        It 'has a filled week sent again under a new name' {
+            $a = New-EvalArchive
+            Write-Summary $a.results $script:Rel (ConvertTo-Sealed (New-Summary))
+            $st = New-TimelineState
+            $key = [Convert]::ToBase64String([byte[]]::new(32)).TrimEnd('=')
+            $sent = [Collections.Generic.List[string]]::new()
+            $publish = { param($id, $files) $sent.AddRange([string[]]@($files.Keys)) }.GetNewClosure()
+            $to = @{ gist = 'example-gist'; owner = 'example' }
+            $null = Send-TimelineArchive -State $st -ArchiveDir $a.archive -Key $key -Archive $to -Publish $publish
+            $null = Send-TimelineArchive -State $st -ArchiveDir $a.archive -Key $key -Archive $to -Publish $publish
+            $sent.Count | Should -Be 1
+            $null = Invoke-EvalFill $a
+            $second = Send-TimelineArchive -State $st -ArchiveDir $a.archive -Key $key -Archive $to -Publish $publish
+            $sent.Count | Should -Be 2
+            $sent[1] | Should -Not -Be $sent[0]
+            $second.blocks[0].name | Should -Be $sent[1]
+            # What the fill keeps beside the weeks is no week.
+            @($second.blocks).Count | Should -Be 1
+        }
+        It 'draws the line where the collector does, from the same setting' {
+            Get-TimelineDays $null | Should -Be 21
+            Get-TimelineDays ([pscustomobject]@{ days = 7 }) | Should -Be 7
+            Get-TimelineDays @{ days = '14' } | Should -Be 14
+            Get-TimelineDays @{ days = 400 } | Should -Be 28
+            Get-TimelineDays @{ days = 0 } | Should -Be 21
+            Get-TimelineDays @{ days = 'many' } | Should -Be 21
+        }
+        It 'runs as the tool, from the sources the config names, on the archive it is given' {
+            $a = New-EvalArchive
+            Write-Summary $a.results $script:Rel (ConvertTo-Sealed (New-Summary))
+            [ordered]@{ timeline = [ordered]@{ days = 7; evalRuns = @(@{ path = $a.results }) } } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $a.dir 'config.json')
+            $tool = Join-Path $PSScriptRoot '../../tools/fill-sealed-evals.ps1'
+            $out = & pwsh -NoProfile -File $tool -ConfigDir $a.dir -ArchiveDir $a.archive
+            $LASTEXITCODE | Should -Be 0
+            $r = ($out -join "`n") | ConvertFrom-Json
+            $r.weeks_filled | Should -Be 1
+            Get-Line $r.weeks[0] | Should -Be '2026-09-14 filled added 2 left 0 calls 5 sessions 0'
+            (($out -join "`n") -match 'cse_|SAMPLE|sample-skill') | Should -Be $false
+        }
     }
 }
