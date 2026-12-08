@@ -1,0 +1,6 @@
+{
+  "case": "limit-span-ends-before-start",
+  "is_feed": false,
+  "reason": "A span's end must not precede its start; the schema cannot compare two values.",
+  "rule": "span-order"
+}

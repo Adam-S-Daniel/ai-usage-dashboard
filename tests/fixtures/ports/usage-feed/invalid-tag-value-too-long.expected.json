@@ -1,0 +1,6 @@
+{
+  "case": "invalid-tag-value-too-long",
+  "is_feed": false,
+  "reason": "A tag value is at most 96 characters.",
+  "fails_at": "usage_feed.tags.subject"
+}

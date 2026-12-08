@@ -1,0 +1,6 @@
+{
+  "case": "limit-over-size-cap",
+  "is_feed": false,
+  "reason": "The block is 16385 bytes as compact JSON, one over the cap; the schema cannot measure it.",
+  "rule": "size"
+}

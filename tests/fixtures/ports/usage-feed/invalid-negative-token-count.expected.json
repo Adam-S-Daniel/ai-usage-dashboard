@@ -1,0 +1,6 @@
+{
+  "case": "invalid-negative-token-count",
+  "is_feed": false,
+  "reason": "A token count is a whole number from 0.",
+  "fails_at": "usage_feed.records[0].usage[0].tokens.output"
+}

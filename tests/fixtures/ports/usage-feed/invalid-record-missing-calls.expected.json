@@ -1,0 +1,6 @@
+{
+  "case": "invalid-record-missing-calls",
+  "is_feed": false,
+  "reason": "calls is required.",
+  "fails_at": "usage_feed.records[0]"
+}

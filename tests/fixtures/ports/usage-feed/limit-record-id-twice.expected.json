@@ -1,0 +1,6 @@
+{
+  "case": "limit-record-id-twice",
+  "is_feed": false,
+  "reason": "A record id is used once in a block.",
+  "rule": "record-id-twice"
+}

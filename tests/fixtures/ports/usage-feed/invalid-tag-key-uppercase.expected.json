@@ -1,0 +1,6 @@
+{
+  "case": "invalid-tag-key-uppercase",
+  "is_feed": false,
+  "reason": "A tag key must match ^[a-z][a-z0-9_]{0,23}$.",
+  "fails_at": "usage_feed.tags"
+}

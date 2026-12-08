@@ -1,0 +1,6 @@
+{
+  "case": "invalid-too-many-tags",
+  "is_feed": false,
+  "reason": "More than 8 tags at one level is over the cap.",
+  "fails_at": "usage_feed.tags"
+}

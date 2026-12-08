@@ -1,0 +1,6 @@
+{
+  "case": "invalid-unknown-version",
+  "is_feed": false,
+  "reason": "A reader ignores a block whose v it does not know, and a file with one is not a feed file.",
+  "fails_at": "usage_feed.v"
+}
