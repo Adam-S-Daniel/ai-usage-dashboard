@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-otHct2SK6zMAr8X/Kt7ZIY/6c9++3b81riT7JPdnTlk=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wuMyObq2/lWsO5zF3GpWIuu8H44awXva2wwgn9MzEXg=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -1672,7 +1672,7 @@ function skillUseBlock(m) {
   const shown = u.rows.filter((g) => !g.out).concat(out);
   const note = all ? "Everything counted: scheduled work, harness runs and skills that only start or pace other work."
     : `Left out of the rates: ${out.length ? out.map((g) => `${g.label.toLowerCase()} (${g.sessions} session${g.sessions === 1 ? "" : "s"})`).join(", ") : "no scheduled work or harness runs this week"}` +
-      `${orch ? `; ${orch} session${orch === 1 ? "" : "s"} whose only skills start or pace other work (${[...ORCHESTRATION].join(", ")}) count as using none` : ""}.`;
+      `${orch ? `; ${orch} session${orch === 1 ? "" : "s"} whose only skills start or pace other work (${[...ORCHESTRATION].join(", ")}) count${orch === 1 ? "s" : ""} as using none` : ""}.`;
   const max = u.skills.length ? u.skills[0][1] : 1, top = u.skills.slice(0, 12);
   const list = top.length ? `<h2>Skills used <span class="sub">sessions, week</span></h2><ul class="uses">${top.map(([k, n]) => `<li title="${esc(`${k}: used in ${n} session${n === 1 ? "" : "s"}`)}"><span class="what">${esc(k)}</span><span class="share" aria-hidden="true"><i style="width:${(n / max) * 100}%"></i></span><span class="num">${n}</span></li>`).join("")}</ul>${u.skills.length > top.length ? `<p class="sub">+${u.skills.length - top.length} more, each in fewer sessions</p>` : ""}` : "";
   return `<div class="usehead"><h2>Skill use <span class="sub">sessions, week${filtered() ? ", filtered" : ""}</span></h2><button data-skillall="1" aria-pressed="${all}">Count everything</button></div>
