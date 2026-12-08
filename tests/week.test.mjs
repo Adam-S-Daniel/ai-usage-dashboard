@@ -2436,6 +2436,33 @@ test("a run known from its saved stream is the surface Experiments, not an infer
   assert.deepEqual(plain(p.run("[...new Set(state.all.filter((e) => !e.inferred).map((e) => surfaceLabel(keyOf(e, 'surface'))))]")), ["Experiments"]);
 });
 
+// An eval harness's calls keep no log: the collector reads them from each run's summary and files them under the session
+// that ran them as agent entries marked `harness`, named by the summary's own word for the role.
+test("an eval harness's calls stand under Experiments, count with the session that ran them and say their role", async () => {
+  const d = doc({
+    sessions: [{ id: "cse1", title: "Sample eval session", surface: "cloud", kind: "Routine", repo: null, root: "cloud", remote: false, prs: [] }],
+    agents: [{ id: "h0", type: "judge", desc: "judge sample-run-1", harness: true }, { id: "a1", type: "Explore", desc: "Sample search" }],
+  });
+  d.rows = [row(T - 2 * H + 300, 2), row(T - 2 * H + 300, 1, { agent: 0 }), row(T - 2 * H + 300, 1, { agent: 1 })];
+  const p = await boot({ file: seal(d) });
+  const by = (dim) => plain(p.run("state.all.filter((e) => !e.inferred).map((e) => surfaceLabel(keyOf(e, input)))", dim));
+  assert.deepEqual(by("surface"), ["Routines", "Experiments", "Subagents"]);
+  assert.deepEqual(by("parent"), ["Routines", "Routines", "Routines"], "with their session, as subagents are");
+  const card = p.run("card(state.all.find((e) => e.agent && e.agent.harness))");
+  assert.match(card, /Routine · harness call/);
+  assert.match(card, /judge of “Sample eval session”/);
+  assert.match(card, /judge sample-run-1/);
+  assert.doesNotMatch(card, /subagent/);
+  assert.match(p.run("card(state.all.find((e) => e.agent && !e.agent.harness))"), /Routine · subagent/);
+});
+
+test("an agent's harness mark must be a boolean", async () => {
+  const bad = doc({ agents: [{ id: "h0", type: "judge", desc: "judge sample-run-1", harness: "yes" }] });
+  bad.rows = [row(T - 2 * H + 300, 2, { agent: 0 })];
+  const p = await boot({ file: seal(bad) });
+  assert.match(p.app(), /timeline\.json is malformed: agents\[0\]/);
+});
+
 test("skill use is counted per session and surface, leaving out scheduled work, harness runs and orchestration", async () => {
   const s = (over) => ({ id: "x", title: "Sample", surface: "cli", entry: "cli", repo: "sample-repo", root: "wsl", remote: false, prs: [], ...over });
   const sessions = [
