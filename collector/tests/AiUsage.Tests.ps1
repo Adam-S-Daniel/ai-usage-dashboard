@@ -571,6 +571,8 @@ Describe 'CI workflow' {
 
         $pesterDetect = @($ci.jobs.pester.steps | Where-Object { $_.name -eq 'Detect salient changes' })
         $pesterDetect[0].run | Should -Match '(?m)^\s*[^)]*\|\.github/workflows/\*\|\.github/actions/\*\) run=true; break ;;$'
+        # The one tool these tests run as a script (Timeline.Tests.ps1, "runs as the tool"): a change to it alone must run them.
+        $pesterDetect[0].run | Should -Match '(?m)^\s*[^)]*\|tools/fill-sealed-evals\.ps1\|[^)]*\) run=true; break ;;$'
         $nodeDetect = @($ci.jobs['node-test'].steps | Where-Object { $_.name -eq 'Detect salient changes' })
         $nodeDetect[0].run | Should -Match '(?m)^\s*[^)]*\|\.github/workflows/actions\.lock[|)][^\n]*run=true; break ;;$'
 
