@@ -2696,12 +2696,12 @@ const priced = (r, usd) => [...r, null, null, null, null, null, null, usd];
 
 test("a card that sums calls priced from dollars with other calls says how much of each, and what nothing could price", async () => {
   const at = T - 2 * H + 300;
-  const merged = async (rows) => {
+  const merged = async (rows, id = "h0") => {
     const d = evalDoc();
     d.rows = [row(at, 2), ...rows];
     const p = await boot({ file: seal(d) });
-    const of = "merge(state.all, input, input + 3600).find((r) => r.agent && r.agent.id === 'h0')";
-    return { m: plain(p.run(of, T - 2 * H)), card: p.run(`card(${of})`, T - 2 * H) };
+    const of = "merge(state.all, input.from, input.from + 3600).find((r) => r.agent && r.agent.id === input.id)", input = { from: T - 2 * H, id };
+    return { m: plain(p.run(of, input)), card: p.run(`card(${of})`, input) };
   };
   // Half from dollars (medium) and half at a family's weights, all of that assumed (low): by the points, low.
   let { m, card } = await merged([priced(row(at, 0.5, { agent: 0, assumed: 1 }), 5), row(at + 300, 0.5, { agent: 0, assumed: 1 })]);
@@ -2710,6 +2710,11 @@ test("a card that sums calls priced from dollars with other calls says how much 
   assert.match(card, /the \$5\.00 its run recorded priced the calls the weights could not/);
   assert.match(card, /class="conf low"/);
   assert.doesNotMatch(card, /Estimated from the run’s dollar cost|not from tokens/);
+  // Nine tenths from dollars and the rest all assumed: medium by the points, where the assumed share alone would say low.
+  ({ m, card } = await merged([priced(row(at, 0.9, { agent: 0, assumed: 1 }), 9), row(at + 300, 0.1, { agent: 0, assumed: 1 })]));
+  assert.deepEqual([m.usd, m.confidence, m.assumed], [9, "medium", 1]);
+  assert.match(card, /90% of this estimate comes from the run’s dollar cost; of the rest, 100% rests on assumed weights/);
+  assert.match(card, /class="conf medium"/);
   // A quarter from dollars and the rest at measured weights: high, and both parts are said. The order does not matter.
   for (const rows of [[priced(row(at, 0.25, { agent: 0, assumed: 1 }), 2.5), row(at + 300, 0.75, { agent: 0 })], [row(at, 0.75, { agent: 0 }), priced(row(at + 300, 0.25, { agent: 0, assumed: 1 }), 2.5)]]) {
     ({ m, card } = await merged(rows));
@@ -2728,16 +2733,26 @@ test("a card that sums calls priced from dollars with other calls says how much 
     assert.match(card, /class="conf medium"/);
     assert.doesNotMatch(card, /No weight for this model|>no weight</);
   }
+  // Any card, not only a harness call's: a subagent's lane with a call the weights could not price shows the rest.
+  for (const rows of [[row(at, null, { agent: 5 }), row(at + 300, 0.5, { agent: 5 })], [row(at, 0.5, { agent: 5 }), row(at + 300, null, { agent: 5 })]]) {
+    ({ m, card } = await merged(rows, "a5"));
+    assert.deepEqual([m.usd, m.confidence, +m.assumed.toFixed(9), m.weighted, m.bare, m.calls], [null, "high", 0.1, true, 1, 2]);
+    assert.match(card, /≈[\d.]+% of week/);
+    assert.match(card, /10% of this estimate rests on assumed weights/);
+    assert.match(card, /not priced, and counted as nothing: 1 of its 2 calls/);
+    assert.doesNotMatch(card, /dollar|No weight for this model|>no weight</);
+  }
 });
 
 test("only a harness row that has a price can have been priced from dollars: place 20 anywhere else means nothing", async () => {
   const d = evalDoc(), at = T - 2 * H + 300;
-  // On the session's own row, on a subagent's, as zero on a harness row, and on a harness row the weights gave no price.
-  d.rows = [priced(row(at, 2), 5), priced(row(at, 0.375, { agent: 5 }), 5), priced(row(at, 0.5, { agent: 0 }), 0), priced(row(at, null, { agent: 1 }), 9)];
+  // On the session's own row, on a subagent's, as zero on a harness row, on a harness row the weights gave no price,
+  // and on a harness row whose price is zero.
+  d.rows = [priced(row(at, 2), 5), priced(row(at, 0.375, { agent: 5 }), 5), priced(row(at, 0.5, { agent: 0 }), 0), priced(row(at, null, { agent: 1 }), 9), priced(row(at + 300, 0, { agent: 2 }), 9)];
   const p = await boot({ file: seal(d) });
   assert.doesNotMatch(p.app(), /malformed/);
   assert.deepEqual(plain(p.run("state.all.filter((e) => !e.inferred).map((e) => [e.usd, e.confidence, e.assumed, e.weighted])")),
-    [[null, "high", 0.1, true], [null, "high", 0.1, true], [null, "high", 0.1, true], [null, "low", null, false]]);
+    [[null, "high", 0.1, true], [null, "high", 0.1, true], [null, "high", 0.1, true], [null, "low", null, false], [null, "high", 0.1, true]]);
   const cards = plain(p.run("state.all.filter((e) => !e.inferred).map(card)"));
   for (const card of cards) assert.doesNotMatch(card, /dollar|priced from|\$\d/);
   assert.match(cards[3], /No weight for this model/);

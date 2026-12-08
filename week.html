@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-D/zW9iBxeyNdATYfMutmLtoLE3RCqGz1tIKJ76qvYWs=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-N1LeksGHMrqKSh5S82NPp+pJwYNtNiH/Kfh2UeQbDDY=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -720,15 +720,15 @@ function rowConfidence(points, assumed) {
 // (spread evenly over the buckets they ran in, priced from their dollar cost). An eval harness's row that the weights
 // could not price from tokens carries the dollars its run's summary recorded (place 20) and was priced from those:
 // like a routine's, it is an estimate of medium confidence, and no share of it is said to rest on assumed weights.
-// Only such a row can have been priced that way: place 20 on any other row, on a row with no price, or as zero means
-// nothing, and the row reads by its weights like any other.
+// Only such a row can have been priced that way: place 20 on any other row, on a row with no price or a price of
+// zero, or as zero means nothing, and the row reads by its weights like any other.
 function entries(doc) {
   // A row Claude Duet's credit paid for (its dollars in place 19) never touched the plan meter, so it is no part of
   // anything measured in percent of the week, the scaling included. duetWeek() shows it in dollars.
   const out = doc.rows.filter((r) => !doc.duet_credit || r[19] == null).map((r) => {
     const s = doc.sessions[r[1]], a = r[2] < 0 ? null : doc.agents[r[2]];
     const parent = surfaceOf(s);
-    const usd = a && a.harness && r[11] != null && r[20] > 0 ? r[20] : null;
+    const usd = a && a.harness && r[11] > 0 && r[20] > 0 ? r[20] : null;
     return { t: r[0], surface: a ? (a.harness ? "evals" : "subagent") : parent, parent, session: s, agent: a, lane: `${r[1]}/${r[2]}`,
       model: doc.models[r[3]], effort: doc.efforts[r[4]], calls: r[5], input: r[6], write: r[7] + r[8], read: r[9], output: r[10], usd,
       points: r[11] ?? 0, weighted: r[11] != null, confidence: usd != null ? "medium" : rowConfidence(r[11], r[12] ?? 1), assumed: r[11] == null || usd != null ? null : r[12] ?? 1, tools: r[13], skills: r[14] || [], client: r[15] || "", trigger: r[16] || "", ctx: r[17] || 0, ctxLast: r[18] || 0,
