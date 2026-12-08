@@ -742,14 +742,22 @@ function Update-FromStream {
 # run names, as that role's own line (an agent entry marked `harness`), so the session's routine, project and title are
 # the run's. A run that names no session is a piece of work of its own, named by its run id. A summary is known by its
 # run id and its path below the run's folder, so one written again replaces what it counted before, and a copy under
-# another root counts once. One first seen when all its calls are older than the daily files is left out: its week is
-# sealed, and sealed weeks are never made again.
+# another root counts once; one that stops being a plan-billed trial gives back what it counted, and one whose file is
+# deleted keeps it, since its run still happened. One first seen when all its calls are older than the daily files is
+# left out: its week is sealed, and sealed weeks are never made again.
 
-$script:EvalRole = '^[a-z][a-z0-9_-]{0,23}$'
-$script:EvalRunId = '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$'
-$script:EvalSession = '^cse_[A-Za-z0-9]{8,80}$'
-$script:EvalModel = '^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,79}$'
-$script:EvalMaxBytes = 2MB
+$script:EvalRole = '^[a-z][a-z0-9_-]{0,23}\z'
+$script:EvalRunId = '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z'
+$script:EvalSession = '^cse_[A-Za-z0-9]{8,80}\z'
+$script:EvalModel = '^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,79}\z'
+# The harness writes three roles, at most 32 calls and under 64 KiB a summary (its USAGE_ROLES, USAGE_MAX_CALLS and
+# ingest cap). A file far beyond that is not one of its summaries and is left out whole, so no one file can fill the
+# document with names or rows.
+$script:EvalMaxBytes = 256KB
+$script:EvalMaxRoles = 8
+$script:EvalMaxModels = 8
+$script:EvalMaxCalls = 64
+$script:EvalMaxRows = 200
 
 # config.json "timeline" "evalRuns": [{"repo": "https://...", "branch": "<branch>"}, {"path": "<folder>"} or
 # {"wsl": "<folder in WSL>"}], as sources to read. A repository is read over https only, from a clone in $ConfigDir that
@@ -766,7 +774,7 @@ function Get-EvalRunRoots {
         if ($repo) {
             $branch = [string](Get-Key $entry 'branch')
             # Both become arguments of git: nothing that could be read as an option, another transport or a path.
-            if ($repo -cnotmatch '^https://[A-Za-z0-9][A-Za-z0-9._~/-]{0,300}$' -or $branch -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._/-]{0,120}$' -or $branch.Contains('..')) {
+            if ($repo -cnotmatch '^https://[A-Za-z0-9][A-Za-z0-9._~/-]{0,300}\z' -or $branch -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._/-]{0,120}\z' -or $branch.Contains('..')) {
                 Write-Warning 'timeline: an "evalRuns" repository needs an https address and a "branch"'; continue
             }
             $every = 0
@@ -818,10 +826,12 @@ function Split-EvalCount([long]$Total, [long[]]$Weights) {
 # never both above zero; with several models they added up either to all the models' writes or to exactly one model's.
 # So: when they are one model's sum, they are that model's and the others' writes are taken as 5-minute ones (as
 # Update-FromStream does where a kind is not given); otherwise the 1-hour writes go to the models with most writes first.
+# The names in a summary are data: a dictionary's own Keys and Count are asked for as methods throughout, since a key
+# named "Keys" or "Count" would answer for the property.
 function Get-EvalRoleTokens($Block) {
     $use = [ordered]@{}; $writes = @{}; $total = 0L
     $models = Get-Key $Block 'models'
-    foreach ($name in @($models.Keys | Sort-Object)) {
+    foreach ($name in @($models.get_Keys() | Sort-Object)) {
         $u = $models[$name]
         if ([string]$name -cnotmatch $script:EvalModel -or $u -isnot [Collections.IDictionary]) { return $null }
         $in = Get-EvalCount (Get-Key $u 'input_tokens'); $w = Get-EvalCount (Get-Key $u 'cache_creation_input_tokens')
@@ -835,7 +845,7 @@ function Get-EvalRoleTokens($Block) {
     $kinds = Get-Key $Block 'cache_creation'
     $five = Get-EvalCount (Get-Key $kinds 'ephemeral_5m_input_tokens'); $hour = Get-EvalCount (Get-Key $kinds 'ephemeral_1h_input_tokens')
     if ($kinds -isnot [Collections.IDictionary] -or $null -eq $five -or $null -eq $hour) { $five = $total; $hour = 0L }
-    $order = @($use.Keys | Sort-Object @{ e = { $writes[$_] }; Descending = $true }, @{ e = { $_ } })
+    $order = @($use.get_Keys() | Sort-Object @{ e = { $writes[$_] }; Descending = $true }, @{ e = { $_ } })
     $one = if ($five + $hour -lt $total) { $order | Where-Object { $writes[$_] -eq $five + $hour } | Select-Object -First 1 }
     $left = $hour
     foreach ($model in $order) {
@@ -853,7 +863,7 @@ function Get-EvalRoleTokens($Block) {
 # reports: each model beside the one with most tokens is given one, and that one the rest.
 function ConvertFrom-EvalSummary {
     param([string]$Text)
-    # Cheap test first: most summaries on the results branch were billed to an API key.
+    # Cheap test first: a summary billed to an API key need not be parsed.
     if ($Text -notmatch '"billing"\s*:\s*"subscription"') { return }
     try { $s = $Text | ConvertFrom-Json -AsHashtable -Depth 64 }
     catch { Write-Verbose 'skipped an unreadable run summary'; return }
@@ -865,12 +875,12 @@ function ConvertFrom-EvalSummary {
     $sid = [string](Get-Key $about 'session_id')
     if ($sid -cnotmatch $script:EvalSession) { $sid = $null }
     $effort = [string](Get-Key (Get-Key $s 'harness') 'effort')
-    if ($effort -cnotmatch '^[a-z]{1,12}$') { $effort = '' }
+    if ($effort -cnotmatch '^[a-z]{1,12}\z') { $effort = '' }
     # When each role's calls ended, and how long each ran.
     $spans = @{}; $seen = 0
     foreach ($c in @(Get-Key $m 'calls')) {
         if ($c -isnot [Collections.IDictionary]) { continue }
-        if (++$seen -gt 500) { break }
+        if (++$seen -gt $script:EvalMaxCalls) { return }
         $role = [string](Get-Key $c 'role')
         $at = ConvertTo-Epoch ((Get-Key $c 'ended_at') ?? (Get-Key $c 'started_at'))
         if ($role -cnotmatch $script:EvalRole -or $null -eq $at) { continue }
@@ -878,20 +888,21 @@ function ConvertFrom-EvalSummary {
         $spans[$role].Add(@([long]$at, [Math]::Max(1L, [long]((Get-EvalCount (Get-Key $c 'duration_ms')) ?? 0))))
     }
     $end = ConvertTo-Epoch ((Get-Key $m 'ended_at') ?? (Get-Key (Get-Key $s 'usage') 'ended_at'))
-    $rows = [ordered]@{}; $latest = $null
-    foreach ($role in @($m.Keys | Sort-Object)) {
+    $rows = [ordered]@{}; $latest = $null; $roles = 0
+    foreach ($role in @($m.get_Keys() | Sort-Object)) {
         $block = $m[$role]
         if ([string]$role -cnotmatch $script:EvalRole -or $block -isnot [Collections.IDictionary]) { continue }
         $models = Get-Key $block 'models'
-        if ($models -isnot [Collections.IDictionary] -or -not $models.Count -or $models.Count -gt 20) { continue }
+        if ($models -isnot [Collections.IDictionary] -or -not $models.get_Count()) { continue }
+        if (++$roles -gt $script:EvalMaxRoles -or $models.get_Count() -gt $script:EvalMaxModels) { return }
         $use = Get-EvalRoleTokens $block
         if (-not $use) { continue }
         $at = [Collections.Generic.List[object]]::new()
         if ($spans.Contains([string]$role)) { foreach ($span in $spans[[string]$role]) { $at.Add($span) } }
         elseif ($null -ne $end) { $at.Add(@([long]$end, 1L)) }
         $size = @{}
-        foreach ($model in $use.Keys) { $size[$model] = [long]($use[$model] | Measure-Object -Sum).Sum }
-        $names = @($use.Keys | Where-Object { $size[$_] -gt 0 } | Sort-Object @{ e = { $size[$_] }; Descending = $true }, @{ e = { $_ } })
+        foreach ($model in @($use.get_Keys())) { $size[$model] = [long]($use[$model] | Measure-Object -Sum).Sum }
+        $names = @($use.get_Keys() | Where-Object { $size[$_] -gt 0 } | Sort-Object @{ e = { $size[$_] }; Descending = $true }, @{ e = { $_ } })
         if (-not $at.Count -or -not $names.Count) { continue }
         $turns = Get-EvalCount (Get-Key $block 'num_turns')
         if (-not $turns) { $turns = Get-EvalCount (Get-Key $block 'calls') }
@@ -914,7 +925,8 @@ function ConvertFrom-EvalSummary {
             }
         }
     }
-    @{ run = $id; session = $sid; location = [string](Get-Key $about 'location'); latest = $latest; rows = @($rows.Values) }
+    if ($rows.get_Count() -gt $script:EvalMaxRows) { return }
+    @{ run = $id; session = $sid; location = [string](Get-Key $about 'location'); latest = $latest; rows = @($rows.get_Values()) }
 }
 
 # Takes back from the rows what one summary added to them.
@@ -929,12 +941,24 @@ function Remove-EvalRows($State, $Record) {
     }
 }
 
-# One summary's text into the state. $RelPath is its path under its root, with forward slashes; $Place is where a
-# folder root is (windows, wsl, linux), nothing for the clone.
+# One summary's text into the state. $RelPath is its path under its root, with forward slashes; $Source is the root's
+# key; $Place is where a folder root is (windows, wsl, linux), nothing for the clone.
 function Add-EvalSummary {
-    param($State, [string]$Text, [string]$RelPath, [string]$Place, [long]$From, [long]$Now)
+    param($State, [string]$Text, [string]$RelPath, [string]$Source, [string]$Place, [long]$From, [long]$Now)
+    # Which summary each file last counted as, so one that stops counting can be found without its run id.
+    $where = (Get-ShortHash "$Source|$RelPath").ToLowerInvariant()
     $sum = ConvertFrom-EvalSummary $Text
-    if (-not $sum) { return }
+    if (-not $sum) {
+        # Counted before, and no longer a plan-billed trial as it now reads (billed otherwise, an aggregate, or half
+        # written): what it added is taken back. A file that is deleted is another matter: its run still happened.
+        $was = [string](Get-Key $State.evals.paths $where)
+        if ($was) {
+            $known = $State.evals.runs[$was]
+            if ($known) { Remove-EvalRows $State $known; $State.evals.runs.Remove($was) }
+            $State.evals.paths.Remove($where)
+        }
+        return
+    }
     # The same summary under any root: its run and where it sits below the folder the run is named by.
     $parts = $RelPath.Split('/')
     $at = [Array]::IndexOf($parts, $sum.run)
@@ -942,23 +966,25 @@ function Add-EvalSummary {
     $id = (Get-ShortHash "$($sum.run)|$below").ToLowerInvariant()
     $v = (Get-ShortHash $Text).ToLowerInvariant()
     $known = $State.evals.runs[$id]
-    if ($known -and $known.v -ceq $v) { return }
+    if ($known -and $known.v -ceq $v) { $State.evals.paths[$where] = $id; return }
     # Nothing to add, or a time no run can have.
     $none = -not $sum.rows.Count -or $sum.latest -gt $Now + 86400
     if (-not $known -and ($none -or $sum.latest -lt $From)) { return }
     if ($known) {
         Remove-EvalRows $State $known
-        if ($none) { $State.evals.runs.Remove($id); return }
+        if ($none) { $State.evals.runs.Remove($id); $State.evals.paths.Remove($where); return }
     }
     $sid = $sum.session
     if ($sid) {
-        # A session no log has named yet still needs a record to be named by; the session list fills it in.
-        if (-not $State.sessions.Contains($sid)) { (Get-SessionRecord $State $sid).root = 'cloud' }
+        # A session no log has named yet still needs a record to be named by; the session list fills it in
+        # (Update-ServiceGaps, for a record marked `bare`).
+        if (-not $State.sessions.Contains($sid)) { $s = Get-SessionRecord $State $sid; $s.root = 'cloud'; $s['bare'] = $true }
     }
     else {
         $sid = 'evalrun-' + (Get-ShortHash $sum.run).ToLowerInvariant()
         $s = Get-SessionRecord $State $sid
-        $s.title = $sum.run; $s.title_rank = 4; $s.entrypoint = 'sdk-cli'; $s['experiment'] = $true
+        Set-SessionTitle $s $sum.run 4
+        $s.entrypoint = 'sdk-cli'; $s['experiment'] = $true
         if (-not $s.root) { $s.root = if ($Place) { $Place } elseif ($sum.location -ceq 'cloud') { 'cloud' } else { $null } }
     }
     $record = @{ v = $v; t = [long]$sum.latest; r = @{} }
@@ -970,10 +996,13 @@ function Add-EvalSummary {
         $record.r[$key] = @([long]$row.n) + $row.k
     }
     $State.evals.runs[$id] = $record
+    $State.evals.paths[$where] = $id
 }
 
 # The results branch: fetched into the clone when it is time, then the summaries that changed since the commit read
-# last (all of them the first time, or when that commit is no longer in the clone). Returns how many are still unread.
+# last (all of them the first time, or when that commit is no longer in the clone). Returns how many are still unread;
+# -1 when the branch could not be fetched the last time it was asked for and it is not yet time to ask again; -2 when
+# it is time to ask and the run has no time left to.
 function Read-EvalRunRepo {
     param($State, $Root, [long]$Now, [long]$From, [Diagnostics.Stopwatch]$Watch, [double]$BudgetSeconds)
     $memo = $State.evals.roots[[string]$Root.key]
@@ -983,97 +1012,149 @@ function Read-EvalRunRepo {
     # Every git command ends with the time this read has, like the guidance reader's.
     $git = { param([string[]]$Arguments, [string]$Given) Invoke-GuidanceGit -Arguments $Arguments -Deadline ([datetime]::UtcNow.AddSeconds([Math]::Max(1, (& $room)))) -Given $Given }
     $had = Test-Path -LiteralPath (Join-Path $clone 'HEAD')
-    if (-not $had -or $Now - [long]$memo.at -ge 60 * [int]$Root.every) {
-        # No time to ask: what was unread stays counted as unread.
-        if ((& $room) -lt 5) { return [int]$memo.left }
+    # `fails` counts tries in a row that did not end in a read; `stale` says the last fetch itself failed.
+    $fails = [int](Get-Key $memo 'fails')
+    $due = $Now - [long]$memo.at -ge 60 * [int]$Root.every
+    # Time to ask, and none to ask in: what the branch holds by now is not known, so the run must not say it is read.
+    if ($due -and (& $room) -lt 5) { if ([int]$memo.left -gt 0) { return [int]$memo.left } else { return -2 } }
+    if ($due) {
+        # Stamped before asking: a source that fails is asked again when it is next due, not on every run.
         $memo.at = $Now
-        if ($had) { $null = & $git @('-C', $clone, 'fetch', '--quiet', '--depth', '1', 'origin', "+${branch}:$branch") }
-        else {
-            try {
+        try {
+            if ($had) {
+                # Nothing else uses this clone. One that keeps failing is made again, and a lock that a git killed at its
+                # deadline left behind is in the way of every later one.
+                if ($fails -ge 6) { Remove-Item -LiteralPath $clone -Recurse -Force; $had = $false }
+                else {
+                    foreach ($lock in @(Get-ChildItem -LiteralPath $clone -Filter '*.lock' -File -Recurse -ErrorAction SilentlyContinue)) {
+                        if ($lock.LastWriteTimeUtc -lt [datetime]::UtcNow.AddMinutes(-10)) { Remove-Item -LiteralPath $lock.FullName -Force -ErrorAction SilentlyContinue }
+                    }
+                }
+            }
+            if ($had) { $null = & $git @('-C', $clone, 'fetch', '--quiet', '--depth', '1', 'origin', "+${branch}:$branch") }
+            else {
                 if (Test-Path -LiteralPath $clone) { Remove-Item -LiteralPath $clone -Recurse -Force }
                 $null = & $git @('clone', '--quiet', '--bare', '--depth', '1', '--single-branch', '--branch', [string]$Root.branch, '--', [string]$Root.repo, $clone)
+                $had = $true
             }
-            catch {
-                # A clone that never finished would be in the way of the next one.
-                if (Test-Path -LiteralPath $clone) { Remove-Item -LiteralPath $clone -Recurse -Force -ErrorAction SilentlyContinue }
-                throw
-            }
+            $memo.Remove('stale')
+        }
+        catch {
+            $memo['fails'] = $fails + 1; $memo['stale'] = $true
+            # A clone that never finished would be in the way of the next one.
+            if (-not $had -and (Test-Path -LiteralPath $clone)) { Remove-Item -LiteralPath $clone -Recurse -Force -ErrorAction SilentlyContinue }
+            throw
         }
     }
-    $head = [Text.Encoding]::ASCII.GetString((& $git @('-C', $clone, 'rev-parse', '--verify', '--quiet', "$branch^{commit}"))).Trim()
-    if ($head -cnotmatch '^[0-9a-f]{40,64}$') { throw 'timeline: the eval results clone has no commit' }
-    if ($memo.head -ceq $head) { $memo.left = 0; return 0 }
-    # git's -z output: one field after another, each closed by a zero byte.
-    $fields = { param([byte[]]$Bytes) [Text.Encoding]::UTF8.GetString($Bytes).Split([char]0, [StringSplitOptions]::RemoveEmptyEntries) }
-    $todo = $null
-    if ([string]$memo.head -cmatch '^[0-9a-f]{40,64}$') {
-        try {
-            $f = @(& $fields (& $git @('-C', $clone, 'diff-tree', '-r', '-z', '--raw', '--no-abbrev', '--no-renames', [string]$memo.head, $head)))
-            $todo = @(for ($i = 0; $i + 1 -lt $f.Count; $i += 2) { if ($f[$i] -cmatch '^:\d+ \d+ [0-9a-f]+ ([0-9a-f]{40,64}) [AMT]$') { @{ blob = $Matches[1]; path = $f[$i + 1] } } })
-        }
-        catch [TimeoutException] { throw }
-        catch { $todo = $null }
-    }
-    if ($null -eq $todo) {
-        $todo = @(foreach ($line in & $fields (& $git @('-C', $clone, 'ls-tree', '-r', '-z', '--full-tree', $head))) { if ($line -cmatch '^\d+ blob ([0-9a-f]{40,64})\t(.+)$') { @{ blob = $Matches[1]; path = $Matches[2] } } })
-    }
-    # Newest run folders first, where their names begin with their time.
-    $todo = @($todo | Where-Object { $_.path -ceq 'summary.json' -or $_.path.EndsWith('/summary.json', [StringComparison]::Ordinal) } | Sort-Object { $_.path } -Descending)
-    # A read the time cut short goes on where it stopped, while the same two commits are being compared.
-    $part = "$($memo.head)>$head"
-    $done = if ((Get-Key $memo 'part') -ceq $part) { [int](Get-Key $memo 'done') } else { 0 }
-    $memo['part'] = $part
-    for ($i = $done; $i -lt $todo.Count; $i += 200) {
-        if ((& $room) -le 0) { $memo['done'] = $i; $memo.left = $todo.Count - $i; return [int]$memo.left }
-        $chunk = @($todo[$i..([Math]::Min($todo.Count, $i + 200) - 1)])
-        # All of them from one process: "<id> blob <size>", the bytes, a newline.
-        $all = & $git @('-C', $clone, 'cat-file', '--batch') ((@($chunk | ForEach-Object { $_.blob }) -join "`n") + "`n")
-        $pos = 0
-        foreach ($item in $chunk) {
-            $end = [Array]::IndexOf($all, [byte]10, $pos)
-            if ($end -lt 0) { break }
-            $about = [Text.Encoding]::ASCII.GetString($all, $pos, $end - $pos).Split(' ')
-            $pos = $end + 1
-            if ($about.Count -ne 3) { continue }
-            $size = [int]$about[2]
-            if ($about[1] -ceq 'blob' -and $size -le $script:EvalMaxBytes) {
-                Add-EvalSummary -State $State -Text ([Text.Encoding]::UTF8.GetString($all, $pos, $size)) -RelPath ([string]$item.path) -From $From -Now $Now
+    # Not asked this run. A branch that could not be fetched the last time, or was never cloned, has not been read.
+    elseif ((Get-Key $memo 'stale') -or -not $had) { return -1 }
+    try {
+        $head = [Text.Encoding]::ASCII.GetString((& $git @('-C', $clone, 'rev-parse', '--verify', '--quiet', "$branch^{commit}"))).Trim()
+        if ($head -cnotmatch '^[0-9a-f]{40,64}\z') { throw 'timeline: the eval results clone has no commit' }
+        if ($memo.head -ceq $head) { $memo.left = 0; $memo.Remove('fails'); return 0 }
+        # git's -z output: one field after another, each closed by a zero byte.
+        $fields = { param([byte[]]$Bytes) [Text.Encoding]::UTF8.GetString($Bytes).Split([char]0, [StringSplitOptions]::RemoveEmptyEntries) }
+        $todo = $null
+        if ([string]$memo.head -cmatch '^[0-9a-f]{40,64}\z') {
+            # A file the later commit no longer has is not in this list: its run still happened, and stays counted.
+            try {
+                $f = @(& $fields (& $git @('-C', $clone, 'diff-tree', '-r', '-z', '--raw', '--no-abbrev', '--no-renames', [string]$memo.head, $head)))
+                $todo = @(for ($i = 0; $i + 1 -lt $f.Count; $i += 2) { if ($f[$i] -cmatch '^:\d+ \d+ [0-9a-f]+ ([0-9a-f]{40,64}) [AMT]\z') { @{ blob = $Matches[1]; path = $f[$i + 1] } } })
             }
-            $pos += $size + 1
+            catch [TimeoutException] { throw }
+            catch { $todo = $null }
         }
-        $memo['done'] = [Math]::Min($todo.Count, $i + 200)
+        if ($null -eq $todo) {
+            $todo = @(foreach ($line in & $fields (& $git @('-C', $clone, 'ls-tree', '-r', '-z', '--full-tree', $head))) { if ($line -cmatch '^\d+ blob ([0-9a-f]{40,64})\t(.+)\z') { @{ blob = $Matches[1]; path = $Matches[2] } } })
+        }
+        # Newest run folders first, where their names begin with their time.
+        $todo = @($todo | Where-Object { $_.path -ceq 'summary.json' -or $_.path.EndsWith('/summary.json', [StringComparison]::Ordinal) } | Sort-Object { $_.path } -Descending)
+        # Each one's size, asked for before any is read: one too large to be a summary is never loaded.
+        $sizes = @{}
+        if ($todo.Count) {
+            $asked = (@($todo | ForEach-Object { $_.blob } | Select-Object -Unique) -join "`n") + "`n"
+            foreach ($line in [Text.Encoding]::ASCII.GetString((& $git @('-C', $clone, 'cat-file', '--batch-check') $asked)).Split("`n")) {
+                if ($line -cmatch '^([0-9a-f]{40,64}) blob (\d{1,12})\z') { $sizes[$Matches[1]] = [long]$Matches[2] }
+            }
+            $todo = @($todo | Where-Object { $sizes.ContainsKey($_.blob) -and $sizes[$_.blob] -le $script:EvalMaxBytes })
+        }
+        # A read the time cut short goes on where it stopped, while the same two commits are being compared.
+        $part = "$($memo.head)>$head"
+        $i = if ((Get-Key $memo 'part') -ceq $part) { [int](Get-Key $memo 'done') } else { 0 }
+        $memo['part'] = $part
+        $bad = 0
+        while ($i -lt $todo.Count) {
+            if ((& $room) -le 0) { $memo['done'] = $i; $memo.left = $todo.Count - $i; return [int]$memo.left }
+            # Up to 200 at a time and 8 MB, all from one process: "<id> blob <size>", the bytes, a newline.
+            $chunk = [Collections.Generic.List[object]]::new(); $bytes = 0L
+            while ($i + $chunk.Count -lt $todo.Count -and $chunk.Count -lt 200) {
+                $next = $todo[$i + $chunk.Count]; $bytes += $sizes[$next.blob]
+                if ($chunk.Count -and $bytes -gt 8MB) { break }
+                $chunk.Add($next)
+            }
+            $all = & $git @('-C', $clone, 'cat-file', '--batch') ((@($chunk | ForEach-Object { $_.blob }) -join "`n") + "`n")
+            $pos = 0
+            foreach ($item in $chunk) {
+                $end = [Array]::IndexOf($all, [byte]10, $pos)
+                $about = if ($end -ge 0) { [Text.Encoding]::ASCII.GetString($all, $pos, $end - $pos).Split(' ') } else { @() }
+                $size = 0L
+                if ($about.Count -ne 3 -or $about[1] -cne 'blob' -or -not [long]::TryParse($about[2], [ref]$size) -or $size -ne $sizes[$item.blob] -or $end + 1 + $size -gt $all.Length) {
+                    throw 'timeline: git did not give the files it was asked for'
+                }
+                $pos = $end + 1
+                # One summary that cannot be taken in is left out; the rest are still read.
+                try { Add-EvalSummary -State $State -Text ([Text.Encoding]::UTF8.GetString($all, $pos, [int]$size)) -RelPath ([string]$item.path) -Source ([string]$Root.key) -From $From -Now $Now }
+                catch { $bad++ }
+                $pos += [int]$size + 1
+            }
+            $i += $chunk.Count
+            $memo['done'] = $i
+        }
+        if ($bad) { Write-Warning "timeline: $bad run summaries could not be taken in" }
+        $memo.head = $head; $memo.left = 0
+        $memo.Remove('part'); $memo.Remove('done'); $memo.Remove('fails')
+        0
     }
-    $memo.head = $head; $memo.left = 0
-    $memo.Remove('part'); $memo.Remove('done')
-    0
+    catch [TimeoutException] { throw }
+    catch {
+        # A clone that cannot be read is counted like a fetch that failed, so it is made again in the end.
+        $memo['fails'] = [int](Get-Key $memo 'fails') + 1
+        throw
+    }
 }
 
-# A folder of results: the summaries written since $Cut that were not read as they now are (by size and time written),
-# newest first. Returns how many are still unread.
+# A folder of results: the summaries written since the open weeks began that were not read as they now are (by size
+# and time written), newest first. Returns how many are still unread.
 function Read-EvalRunFolder {
-    param($State, $Root, [long]$Now, [long]$From, [datetime]$Cut, [Diagnostics.Stopwatch]$Watch, [double]$BudgetSeconds)
+    param($State, $Root, [long]$Now, [long]$From, [Diagnostics.Stopwatch]$Watch, [double]$BudgetSeconds)
     $base = ([string]$Root.path).TrimEnd('\', '/')
-    $todo = @(foreach ($file in Get-TranscriptFiles $Root $Cut 'summary.json') {
+    # From where the daily files begin: a summary written before then has no call that could still be counted.
+    $cut = [datetimeoffset]::FromUnixTimeSeconds($From).UtcDateTime
+    $todo = @(foreach ($file in Get-TranscriptFiles $Root $cut 'summary.json') {
             $at = [datetimeoffset]::new([datetime]::SpecifyKind($file.written, [DateTimeKind]::Utc)).ToUnixTimeSeconds()
             $f = $State.files[$file.path]
             if ($f -and [long]$f.off -eq $file.length -and [long]$f.at -eq $at) { continue }
             [pscustomobject]@{ path = $file.path; length = $file.length; at = $at }
         }) | Sort-Object at -Descending
     $todo = @($todo)
-    $failed = 0
+    $failed = 0; $bad = 0
     for ($i = 0; $i -lt $todo.Count; $i++) {
         if ($Watch.Elapsed.TotalSeconds -ge $BudgetSeconds) { return $todo.Count - $i + $failed }
         $t = $todo[$i]
-        try {
-            if ($t.length -le $script:EvalMaxBytes) {
-                $rel = $t.path.Substring($base.Length).TrimStart('\', '/') -replace '\\', '/'
-                Add-EvalSummary -State $State -Text ([IO.File]::ReadAllText($t.path)) -RelPath $rel -Place ([string](Get-Key $Root 'place')) -From $From -Now $Now
-            }
-            $f = Get-FileRecord $State $t.path
-            $f.off = $t.length; $f.at = $t.at
+        $text = $null
+        # A file that cannot be opened may be readable next time, so it stays unread.
+        try { if ($t.length -le $script:EvalMaxBytes) { $text = [IO.File]::ReadAllText($t.path) } }
+        catch { $failed++; Write-Warning "timeline: one run summary could not be read ($($_.Exception.GetType().Name))"; continue }
+        if ($null -ne $text) {
+            $rel = $t.path.Substring($base.Length).TrimStart('\', '/') -replace '\\', '/'
+            # One whose content cannot be taken in will not read better later: it is left out, and not asked for again.
+            try { Add-EvalSummary -State $State -Text $text -RelPath $rel -Source ([string]$Root.key) -Place ([string](Get-Key $Root 'place')) -From $From -Now $Now }
+            catch { $bad++ }
         }
-        catch { $failed++; Write-Warning "timeline: one run summary could not be read ($($_.Exception.GetType().Name))" }
+        $f = Get-FileRecord $State $t.path
+        $f.off = $t.length; $f.at = $t.at
     }
+    if ($bad) { Write-Warning "timeline: $bad run summaries could not be taken in" }
     $failed
 }
 
@@ -1083,15 +1164,19 @@ function Update-EvalRuns {
     param($State, [object[]]$Roots, [datetimeoffset]$Now, [int]$Days, [double]$BudgetSeconds = 20)
     if (-not @($Roots).Count) { return $true }
     $watch = [Diagnostics.Stopwatch]::StartNew()
-    if ((Get-Key $State 'evals') -isnot [Collections.IDictionary]) { $State['evals'] = @{ roots = @{}; runs = @{} } }
+    if ((Get-Key $State 'evals') -isnot [Collections.IDictionary]) { $State['evals'] = @{ roots = @{}; runs = @{}; paths = @{} } }
+    if ((Get-Key $State.evals 'paths') -isnot [Collections.IDictionary]) { $State.evals['paths'] = @{} }
     $from = Get-PublishFrom $Now $Days
     $complete = $true; $unread = 0
     foreach ($root in $Roots) {
         if (-not $root.ok) { $complete = $false; continue }
         try {
             $left = if ($root.kind -eq 'git') { Read-EvalRunRepo -State $State -Root $root -Now $Now.ToUnixTimeSeconds() -From $from -Watch $watch -BudgetSeconds $BudgetSeconds }
-            else { Read-EvalRunFolder -State $State -Root $root -Now $Now.ToUnixTimeSeconds() -From $from -Cut $Now.UtcDateTime.AddDays(-$Days) -Watch $watch -BudgetSeconds $BudgetSeconds }
-            if ($left) { $unread += [int]$left; $complete = $false }
+            else { Read-EvalRunFolder -State $State -Root $root -Now $Now.ToUnixTimeSeconds() -From $from -Watch $watch -BudgetSeconds $BudgetSeconds }
+            # -1: a source that could not be reached the last time and is not asked again yet. -2: no time to ask.
+            if ($left -eq -1) { $root.ok = $false; $complete = $false }
+            elseif ($left -lt 0) { $complete = $false }
+            elseif ($left) { $unread += [int]$left; $complete = $false }
         }
         catch {
             $root.ok = $false; $complete = $false
@@ -1896,6 +1981,9 @@ function Update-ServiceGaps {
     $oldest = $Now - ($script:KeepDays - 1) * 86400
     foreach ($session in $Listed) {
         $id = $session.id; $item = $session.item
+        # A record an eval run's summary made before any log named the session (see Add-EvalSummary) is named from the list.
+        $named = $State.sessions[$id]
+        if ($named -and (Get-Key $named 'bare')) { Set-CloudSessionFacts $named $session; $named.Remove('bare') }
         if ($Here.Contains($id) -or ([string](Get-Key $item 'environment_kind')) -match 'bridge') { continue }
         $service = Get-ServiceUsage $item
         $created = ConvertTo-Epoch (Get-Key $item 'created_at')
@@ -2243,6 +2331,8 @@ function Remove-OldTimelineData($State, [datetimeoffset]$Now, [Parameter(Mandato
     # What a run summary added is remembered only while its rows are here (see Add-EvalSummary).
     $runs = Get-Key (Get-Key $State 'evals') 'runs'
     if ($runs) { foreach ($id in @($runs.Keys)) { if ([long]$runs[$id].t -lt $cut) { $runs.Remove($id) } } }
+    $paths = Get-Key (Get-Key $State 'evals') 'paths'
+    if ($paths) { foreach ($where in @($paths.Keys)) { if (-not $runs -or -not $runs.Contains([string]$paths[$where])) { $paths.Remove($where) } } }
 }
 
 # ---------- meter ----------
