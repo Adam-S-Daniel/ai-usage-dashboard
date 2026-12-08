@@ -2684,6 +2684,15 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
             ConvertFrom-EvalSummary ((New-Summary -Run 'r1') -replace '"id":\s*"r1"', "`"id`": $odd") | Should -BeNullOrEmpty
         }
         (ConvertFrom-EvalSummary ((New-Summary) -replace '"session_id":\s*"[^"]+"', '"session_id": [ "cse_SAMPLE0000000001" ]')).session | Should -BeNullOrEmpty
+        # How the run was billed and what the summary covers, each as a list of one word. The word itself stands
+        # elsewhere in the file as a string, so the list is what decides.
+        $odd = New-Summary -Run 'r1' | ConvertFrom-Json -AsHashtable -Depth 12
+        $odd['agent']['billing'] = 'subscription'
+        ConvertFrom-EvalSummary ($odd | ConvertTo-Json -Depth 12) | Should -Not -BeNullOrEmpty
+        $odd['run']['billing'] = @('subscription')
+        ConvertFrom-EvalSummary ($odd | ConvertTo-Json -Depth 12) | Should -BeNullOrEmpty
+        $odd['run']['billing'] = 'subscription'; $odd['usage']['measured']['scope'] = @('trial')
+        ConvertFrom-EvalSummary ($odd | ConvertTo-Json -Depth 12) | Should -BeNullOrEmpty
         # Whatever zone this machine is in. Linux takes one for the length of the check, so that a machine on UTC, as
         # the one that runs these on every change is, would notice; Windows has no such setting and is tested as it is.
         $zone = $env:TZ
@@ -2763,6 +2772,24 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
         Get-Sum $st | Should -Be '10,0,20,1000,100'
         $st.evals.runs.Count | Should -Be 1
     }
+    It 'lets a file that another run has written over hold the first run''s summary no longer' {
+        # Two folders hold one summary. Another run writes over the file in the first, billed to an API key (the second
+        # time round, with nothing that can be counted): the first run still happened. Then that run says, in the
+        # second folder, that it was billed to an API key: no file holds its summary any longer, so its count goes.
+        foreach ($over in (New-Summary -Run 'other-run' -Billing 'api'), ((New-Summary -Run 'other-run') -replace '2026-10-04T', '2026-12-25T')) {
+            $dir = New-Dir; $other = New-Dir; $rel = 'routine-results/r1/a/summary.json'
+            Write-Summary $dir $rel (New-Summary -Run 'r1'); Write-Summary $other $rel (New-Summary -Run 'r1')
+            $st = New-TimelineState; $first = New-FolderRoot $dir; $second = New-FolderRoot $other; $second.key = 'k2'
+            Read-Runs $st $first, $second | Should -Be $true
+            Write-Summary $dir $rel $over; Set-WrittenAt (Join-Path $dir $rel) 10
+            Read-Runs $st $first, $second | Should -Be $true
+            Get-Sum $st | Should -Be $script:One
+            Write-Summary $other $rel (New-Summary -Run 'r1' -Billing 'api'); Set-WrittenAt (Join-Path $other $rel) 20
+            Read-Runs $st $first, $second | Should -Be $true
+            $st.rows.Count | Should -Be 0
+            "$($st.evals.runs.Count) $($st.evals.paths.Count) $($st.evals.slots.Count)" | Should -Be '0 0 0'
+        }
+    }
     It 'counts both of two files that changed places, and every trial when a copy of the newest moves on' {
         $one = New-Summary -Run 'r1'; $two = New-Summary -Run 'r1' -Agent @{ 'claude-sonnet-5-5' = @(700, 20, 1000, 100) } -Judge $null
         $p1 = 'routine-results/r1/s/with/trial-1/summary.json'; $p2 = 'routine-results/r1/s/with/trial-2/summary.json'
@@ -2795,6 +2822,35 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
             Read-Runs $st (New-GitRoot $repo $clone) $script:Now.AddMinutes(20) | Should -Be $true
             Get-Sum $st | Should -Be '715,0,40,2000,207'
         }
+    }
+    It 'keeps a trial whose file is gone when a copy of it moves on, and so counts a moved file twice once its run writes it again' {
+        # A branch keeps each trial and, beside them, a copy of the newest. The first trial's file is dropped, and then
+        # the copy moves on to the second trial: the first trial still happened, and stays counted.
+        $one = New-Summary -Run 'r1'; $two = New-Summary -Run 'r1' -Agent @{ 'claude-sonnet-5-5' = @(700, 20, 1000, 100) } -Judge $null
+        $p1 = 'routine-results/r1/s/with/trial-1/summary.json'; $p2 = 'routine-results/r1/s/with/trial-2/summary.json'; $copy = 'routine-results/r1/s/with/latest/summary.json'
+        $repo = New-ResultsRepo; $clone = New-Dir
+        Add-Commit $repo @{ $p1 = $one; $copy = $one }
+        $st = New-TimelineState
+        Read-Runs $st (New-GitRoot $repo $clone) | Should -Be $true
+        Add-Commit $repo -Remove $p1
+        Read-Runs $st (New-GitRoot $repo $clone) $script:Now.AddMinutes(20) | Should -Be $true
+        Add-Commit $repo @{ $p2 = $two; $copy = $two }
+        Read-Runs $st (New-GitRoot $repo $clone) $script:Now.AddMinutes(40) | Should -Be $true
+        Get-Sum $st | Should -Be '715,0,40,2000,207'
+        # The same steps are a file that moved to another place among its run's files and was then written again by
+        # its run. The reader cannot tell the two apart, and counts both versions (docs/eval-runs.md, "What it does not
+        # cover"): a rule that let the file that is gone stand for nothing would lose the trial above.
+        $was = 'routine-results/r1/s/with/summary.json'; $now = 'routine-results/r1/s/moved/summary.json'
+        $repo = New-ResultsRepo; $clone = New-Dir
+        Add-Commit $repo @{ $was = $one }
+        $st = New-TimelineState
+        Read-Runs $st (New-GitRoot $repo $clone) | Should -Be $true
+        Add-Commit $repo @{ $now = $one } -Remove $was
+        Read-Runs $st (New-GitRoot $repo $clone) $script:Now.AddMinutes(20) | Should -Be $true
+        Get-Sum $st | Should -Be $script:One
+        Add-Commit $repo @{ $now = (New-Summary -Run 'r1' -Judge $null) }
+        Read-Runs $st (New-GitRoot $repo $clone) $script:Now.AddMinutes(40) | Should -Be $true
+        Get-Sum $st | Should -Be '25,0,40,2000,207'
     }
     It 'takes a summary with other line ends for the same summary' {
         $local = 'sample-skill/20261004T100000Z/with/summary.json'
@@ -2939,12 +2995,21 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
         Write-Summary $repo 'routine-results/r2/a/summary.json' (New-Summary -Run 'r2' -Judge $null)
         Invoke-FixtureGit $repo add -A
         Invoke-FixtureGit $repo update-index --add --cacheinfo '160000,1111111111111111111111111111111111111111,vendor/thing/summary.json'
+        # And a link's entry, whose content (where it points) is the text of a third run's summary.
+        $text = Join-Path (New-Dir) 'text'; [IO.File]::WriteAllText($text, (New-Summary -Run 'r3'))
+        $blob = [string](git -C $repo hash-object -w -- $text)
+        $blob | Should -Match '^[0-9a-f]{40,64}$'
+        Invoke-FixtureGit $repo update-index --add --cacheinfo "120000,$blob,links/r3/a/summary.json"
         Invoke-FixtureGit $repo commit --quiet -m sample
         $root = New-GitRoot $repo $clone
         Read-Runs $st $root $script:Now.AddMinutes(20) | Should -Be $true
         $root.ok | Should -Be $true
         Get-Sum $st | Should -Be '25,0,40,2000,207'
         $st.evals.roots['k1'].Contains('fails') | Should -Be $false
+        # A first read, which lists every file, leaves both out as well.
+        $st = New-TimelineState
+        Read-Runs $st (New-GitRoot $repo (New-Dir)) | Should -Be $true
+        Get-Sum $st | Should -Be '25,0,40,2000,207'
     }
     It 'reads a clone that holds only the branch''s latest commit, as one fetched over the network does' {
         # A file:// address has --depth kept, as https does; a plain path is copied whole.
@@ -3178,6 +3243,16 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
         $again.rows.Count | Should -Be 0
         $null = Read-Runs $again (New-FolderRoot $dir)
         Get-Sum $again | Should -Be '15,0,20,1000,107'
+        # Of two runs, one from before what the state keeps: only it goes, with the file and the place that stood for it.
+        Write-Summary $dir 'routine-results/r2/a/summary.json' (New-Summary -Run 'r2' -Judge $null)
+        $two = New-TimelineState
+        $null = Read-Runs $two (New-FolderRoot $dir)
+        $two.evals.runs.Count | Should -Be 2
+        $old = @($two.evals.runs.Keys)[0]; $two.evals.runs[$old].t = 0
+        Remove-OldTimelineData $two $script:Now -ArchiveDir (Join-Path $dir 'archive')
+        "$($two.evals.runs.Count) $($two.evals.paths.Count) $($two.evals.slots.Count)" | Should -Be '1 1 1'
+        $two.evals.runs.Contains($old) | Should -Be $false
+        (@($two.evals.paths.Values | ForEach-Object { $_.v }) + @($two.evals.slots.Values)) | Should -Not -Contain $old
     }
     It 'reads the folders the config names on a collector run, and names the source among what was read' {
         $dir = New-Dir; $folder = Join-Path $dir 'results'

@@ -882,9 +882,10 @@ function ConvertFrom-EvalSummary {
     catch { Write-Verbose 'skipped an unreadable run summary'; return }
     $about = Get-Key $s 'run'; $m = Get-Key (Get-Key $s 'usage') 'measured'
     if ($about -isnot [Collections.IDictionary] -or $m -isnot [Collections.IDictionary]) { return }
-    if ([string](Get-Key $about 'billing') -cne 'subscription' -or [string](Get-Key $m 'scope') -cne 'trial') { return }
     # A name is a string: a number, a list or an object in its place is not turned into one. Each is read from the
-    # dictionary itself, since what a function returns has a list of one item unwrapped into that item.
+    # dictionary itself, since what a function returns has a list of one item unwrapped into that item. How the run
+    # was billed and what the summary covers are read so too: a list that holds the word is not the word.
+    if ($about['billing'] -isnot [string] -or $about['billing'] -cne 'subscription' -or $m['scope'] -isnot [string] -or $m['scope'] -cne 'trial') { return }
     $id = $about['id']
     if ($id -isnot [string] -or $id -cnotmatch $script:EvalRunId) { return }
     $sid = $about['session_id']
@@ -1018,7 +1019,8 @@ function Add-EvalSummary {
     if (-not $sum) {
         # No plan-billed trial as it now reads. Its own run's word takes back what the file stood for (billed
         # otherwise, an aggregate); another run's file here leaves the earlier run counted, and so does a text that
-        # names no run (cut off half way, not JSON): nothing says the earlier run did not happen.
+        # names no run (cut off half way, not JSON): nothing says the earlier run did not happen. A file that was not
+        # counted at this path has nothing to take back, even where its run was counted from a path it has since left.
         if (-not $was) { return }
         $run = Get-EvalRunId $Text
         if (-not $run) { return }
@@ -1159,7 +1161,10 @@ function Read-EvalRunRepo {
         $todo = $null; $kind = 'changed'
         if ([string]$memo.head -cmatch '^[0-9a-f]{40,64}\z') {
             # A file the later commit no longer has is not in this list: its run still happened, and stays counted.
-            # Only an entry that is a file now (mode 100...) is one: a submodule's has no content in this clone.
+            # It goes on standing for its summary too. A trial whose file was dropped must not go when a copy of it
+            # moves on to the next trial, and that cannot be told from a file that moved and was then written again.
+            # Only an entry that is a file now (mode 100...) is one, here and where every file is listed below: a
+            # submodule's has no content in this clone, and a link's content is where it points.
             try {
                 $f = @(& $fields (& $git @($in, 'diff-tree', '-r', '-z', '--raw', '--no-abbrev', '--no-renames', [string]$memo.head, $head)))
                 $todo = @(for ($i = 0; $i + 1 -lt $f.Count; $i += 2) { if ($f[$i] -cmatch '^:\d+ 100\d{3} [0-9a-f]+ ([0-9a-f]{40,64}) [AMT]\z') { @{ blob = $Matches[1]; path = $f[$i + 1] } } })
@@ -1169,7 +1174,7 @@ function Read-EvalRunRepo {
         }
         if ($null -eq $todo) {
             $kind = 'all'
-            $todo = @(foreach ($line in & $fields (& $git @($in, 'ls-tree', '-r', '-z', '--full-tree', $head))) { if ($line -cmatch '^\d+ blob ([0-9a-f]{40,64})\t(.+)\z') { @{ blob = $Matches[1]; path = $Matches[2] } } })
+            $todo = @(foreach ($line in & $fields (& $git @($in, 'ls-tree', '-r', '-z', '--full-tree', $head))) { if ($line -cmatch '^100\d{3} blob ([0-9a-f]{40,64})\t(.+)\z') { @{ blob = $Matches[1]; path = $Matches[2] } } })
         }
         # Newest run folders first, where their names begin with their time.
         $todo = @($todo | Where-Object { $_.path -ceq 'summary.json' -or $_.path.EndsWith('/summary.json', [StringComparison]::Ordinal) } | Sort-Object { $_.path } -Descending)
