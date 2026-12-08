@@ -57,7 +57,7 @@ def read_estimator(clone):
     sys.path.insert(0, str(clone))
     from usage_weights import estimate, load_table  # noqa: E402
     from usage_weights.records import resolve_model  # noqa: E402
-    commit = subprocess.run(["git", "-C", str(clone), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    commit = subprocess.run(["git", "-C", str(clone), "rev-parse", "HEAD"], capture_output=True, text=True, check=False).stdout.strip()
     return estimate, load_table(TABLE_ID), resolve_model, commit
 
 
