@@ -19,6 +19,11 @@
 // runs call `claude -p` without keeping a session log, so a routine that runs them shows in the logs as a cloud session
 // with few or no tokens of its own while the meter rises (found 2026-12-07: 14 routine eval sessions, 6:58 to 9:38 AM
 // Eastern on 2026-11-10, were the one stretch that made the first everyday fit infeasible).
+// The collector now counts those runs' tokens from the same summaries (config.json timeline.evalRuns), and their spans
+// are still left out here, on purpose: this tool cannot tell from a document whether a run's tokens are in it (a week
+// sealed before, a run that does not say its billing and an arm with only an aggregate summary are not), and the
+// tokens that are in it sit at the end of each call rather than at each request. Leaving a span out costs the fit a
+// little coverage; letting in use the rows lack, or have at the wrong time, would bend it.
 import fs from "node:fs";
 import path from "node:path";
 import { args as readArgs, page, loadDoc } from "./page.mjs";
