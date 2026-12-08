@@ -2073,7 +2073,8 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
             $list = [Collections.Generic.List[object]]::new()
             if ($Agent) { $measured.agent = & $block $Agent $Split $Turns; $list.Add([ordered]@{ role = 'agent'; index = 0; started_at = '2026-10-04T10:01:00Z'; ended_at = $AgentEnd; duration_ms = 30000; outcome = 'ok' }) }
             if ($Judge) { $measured.judge = & $block $Judge @(0, 0) 1; $list.Add([ordered]@{ role = 'judge'; index = 0; started_at = '2026-10-04T10:07:00Z'; ended_at = $JudgeEnd; duration_ms = 10000; outcome = 'ok' }) }
-            $measured.calls = if ($PSBoundParameters.ContainsKey('Calls')) { $Calls } else { $list.ToArray() }
+            # A list, as the harness writes it, with one call as with several.
+            if ($PSBoundParameters.ContainsKey('Calls')) { $measured.calls = $Calls } else { $measured.calls = $list.ToArray() }
             $about = [ordered]@{ schema_version = 1; runner = 'routine'; location = 'cloud'; id = $Run }
             if ($Billing) { $about.billing = $Billing }
             if ($Session) { $about.session_id = $Session }
@@ -2096,6 +2097,9 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
         # stopping the test where a command fails rather than leaving a commit out unseen.
         $script:NoGitConfig = Join-Path (New-Dir) 'gitconfig'
         [IO.File]::WriteAllText($script:NoGitConfig, '')
+        # The reader's own git is kept apart from them too, for as long as these tests run.
+        $script:GitEnvWas = $env:GIT_CONFIG_GLOBAL, $env:GIT_CONFIG_NOSYSTEM
+        $env:GIT_CONFIG_GLOBAL = $script:NoGitConfig; $env:GIT_CONFIG_NOSYSTEM = '1'
         function Invoke-FixtureGit {
             $repo = $args[0]; $rest = @($args | Select-Object -Skip 1)
             $was = $env:GIT_CONFIG_GLOBAL, $env:GIT_CONFIG_NOSYSTEM
@@ -2116,7 +2120,9 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
         }
         function New-GitRoot([string]$Repo, [string]$Dir) { @{ name = 'eval runs'; kind = 'git'; key = 'k1'; repo = $Repo; branch = 'results'; clone = (Join-Path $Dir 'eval-runs-k1.git'); every = 15; ok = $true } }
         $script:One = '15,0,20,1000,107'
+        function Set-WrittenAt([string]$Path, [int]$Minute) { [IO.File]::SetLastWriteTimeUtc($Path, [datetime]::new(2026, 10, 4, 11, $Minute, 0, [DateTimeKind]::Utc)) }
     }
+    AfterAll { $env:GIT_CONFIG_GLOBAL = $script:GitEnvWas[0]; $env:GIT_CONFIG_NOSYSTEM = $script:GitEnvWas[1] }
     It 'counts each role''s tokens at its own call''s time, with the session the run names, marked as harness calls' {
         $dir = New-Dir; Write-Summary $dir $script:Rel (New-Summary)
         $st = New-TimelineState
@@ -2287,7 +2293,7 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
         Get-Sum $st | Should -Be '20,0,40,2000,200'
         $path = Join-Path $dir 'state.json'; Save-TimelineState $st $path; $st = Read-TimelineState $path
         # With everything counted so far forgotten, a file the commit did not touch is not opened again: only the two it did.
-        $st.rows.Clear(); $st.evals.runs.Clear(); $st.evals.paths.Clear()
+        $st.rows.Clear(); $st.evals.runs.Clear(); $st.evals.paths.Clear(); $st.evals.same.Clear()
         Read-Runs $st $root $script:Now.AddMinutes(20) | Should -Be $true
         Get-Sum $st | Should -Be '30,0,40,2000,214'
         $st.sessions.Count | Should -Be 2
@@ -2325,35 +2331,149 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
         Read-Runs $st $root $script:Now.AddMinutes(25) | Should -Be $false
         $root.ok | Should -Be $false
         Get-Sum $st | Should -Be $script:One
+        # Nor when it is time to ask again and the run has no time to.
+        $root = New-GitRoot $repo $dir
+        Read-Runs $st $root $script:Now.AddMinutes(36) -Budget 0 | Should -Be $false
+        $root.ok | Should -Be $false
         Rename-Item -LiteralPath $away -NewName (Split-Path $repo -Leaf)
         $root = New-GitRoot $repo $dir
         Read-Runs $st $root $script:Now.AddMinutes(40) | Should -Be $true
         $root.ok | Should -Be $true
         Get-Sum $st | Should -Be '30,0,40,2000,214'
         $st.evals.roots['k1'].Contains('fails') | Should -Be $false
+        # Read now, on the runs between fetches too.
+        $root = New-GitRoot $repo $dir
+        Read-Runs $st $root $script:Now.AddMinutes(45) | Should -Be $true
+        $root.ok | Should -Be $true
+        # A fetch that fails, then one that brings nothing new: the count of failures starts over.
+        Rename-Item -LiteralPath $repo -NewName (Split-Path $away -Leaf)
+        Read-Runs $st (New-GitRoot $repo $dir) $script:Now.AddMinutes(60) 3>$null | Should -Be $false
+        $st.evals.roots['k1'].fails | Should -Be 1
+        Rename-Item -LiteralPath $away -NewName (Split-Path $repo -Leaf)
+        Read-Runs $st (New-GitRoot $repo $dir) $script:Now.AddMinutes(80) | Should -Be $true
+        $st.evals.roots['k1'].Contains('fails') | Should -Be $false
     }
-    It 'clears a lock a killed git left in its clone, and makes a clone that keeps failing again' {
+    It 'clears a lock a killed git left in its clone, and leaves one that a git may still hold' {
         $repo = New-ResultsRepo; $dir = New-Dir
         Add-Commit $repo @{ 'routine-results/r1/a/summary.json' = (New-Summary -Run 'r1') }
         $st = New-TimelineState; $root = New-GitRoot $repo $dir
         Read-Runs $st $root | Should -Be $true
         $lock = Join-Path $root.clone 'refs/heads/results.lock'
         $null = New-Item -ItemType Directory -Force -Path (Split-Path $lock)
+        # Written just now, it may be a running git's: the fetch cannot take the branch, and the lock stays.
         [IO.File]::WriteAllText($lock, '')
-        [IO.File]::SetLastWriteTimeUtc($lock, [datetime]::UtcNow.AddHours(-1))
         Add-Commit $repo @{ 'routine-results/r2/a/summary.json' = (New-Summary -Run 'r2') }
-        Read-Runs $st $root $script:Now.AddMinutes(20) | Should -Be $true
+        Read-Runs $st $root $script:Now.AddMinutes(20) 3>$null | Should -Be $false
+        Test-Path -LiteralPath $lock | Should -Be $true
+        $st.evals.roots['k1'].fails | Should -Be 1
+        # An hour old, it is what a git killed at its deadline left behind.
+        [IO.File]::SetLastWriteTimeUtc($lock, [datetime]::UtcNow.AddHours(-1))
+        $root.ok = $true
+        Read-Runs $st $root $script:Now.AddMinutes(40) | Should -Be $true
         Test-Path -LiteralPath $lock | Should -Be $false
         Get-Sum $st | Should -Be '30,0,40,2000,214'
-        # A clone nothing can be fetched into: after enough tries in a row it is thrown away and cloned afresh.
+    }
+    It 'makes a clone that keeps failing again beside the old one, once a day at most, and keeps the old one through an outage' {
+        $repo = New-ResultsRepo; $dir = New-Dir; $away = "$repo-away"
+        Add-Commit $repo @{ 'routine-results/r1/a/summary.json' = (New-Summary -Run 'r1') }
+        $st = New-TimelineState; $root = New-GitRoot $repo $dir
+        Read-Runs $st $root | Should -Be $true
+        $memo = $st.evals.roots['k1']
+        # A file of no meaning to git, to tell this clone from one made later.
+        $mark = Join-Path $root.clone 'sample-mark'
+        [IO.File]::WriteAllText($mark, '')
+        $read = { param([int]$Minute) $root.ok = $true; Read-Runs $st $root $script:Now.AddMinutes($Minute) 3>$null }
+        # The source is away for seven fetches. At the seventh a new clone is tried beside the old one, which stays.
+        Rename-Item -LiteralPath $repo -NewName (Split-Path $away -Leaf)
+        foreach ($n in 1..7) { & $read (20 * $n) | Should -Be $false }
+        $memo.fails | Should -Be 7
+        $memo.remade | Should -Be $script:Now.AddMinutes(140).ToUnixTimeSeconds()
+        Test-Path -LiteralPath $mark | Should -Be $true
+        Test-Path -LiteralPath "$($root.clone).new" | Should -Be $false
+        # Back again: the old clone is fetched into, and none is made.
+        Rename-Item -LiteralPath $away -NewName (Split-Path $repo -Leaf)
+        Add-Commit $repo @{ 'routine-results/r2/a/summary.json' = (New-Summary -Run 'r2') }
+        & $read 160 | Should -Be $true
+        Test-Path -LiteralPath $mark | Should -Be $true
+        Get-Sum $st | Should -Be '30,0,40,2000,214'
+        $memo.Contains('fails') | Should -Be $false
+        # A clone nothing can be fetched into. Five failures leave it; after the sixth the next fetch makes it again.
         Remove-Item -LiteralPath (Join-Path $root.clone 'objects') -Recurse -Force
         Add-Commit $repo @{ 'routine-results/r3/a/summary.json' = (New-Summary -Run 'r3') }
-        Read-Runs $st $root $script:Now.AddMinutes(40) 3>$null | Should -Be $false
-        $st.evals.roots['k1'].fails | Should -Be 1
-        $st.evals.roots['k1'].fails = 6; $root.ok = $true
-        Read-Runs $st $root $script:Now.AddMinutes(60) | Should -Be $true
-        Test-Path -LiteralPath (Join-Path $root.clone 'objects') | Should -Be $true
+        $memo.Remove('remade')
+        & $read 180 | Should -Be $false
+        $memo.fails | Should -Be 1
+        $memo.fails = 5
+        & $read 200 | Should -Be $false
+        $memo.fails | Should -Be 6
+        Test-Path -LiteralPath $mark | Should -Be $true
+        & $read 220 | Should -Be $true
+        Test-Path -LiteralPath $mark | Should -Be $false
+        Test-Path -LiteralPath "$($root.clone).old" | Should -Be $false
         Get-Sum $st | Should -Be '45,0,60,3000,321'
+        $memo.Contains('fails') | Should -Be $false
+        # Broken again the same day: it is fetched into as it is, and made again only when a day has gone by.
+        [IO.File]::WriteAllText($mark, '')
+        Remove-Item -LiteralPath (Join-Path $root.clone 'objects') -Recurse -Force
+        Add-Commit $repo @{ 'routine-results/r4/a/summary.json' = (New-Summary -Run 'r4') }
+        $memo.fails = 6
+        & $read 240 | Should -Be $false
+        Test-Path -LiteralPath $mark | Should -Be $true
+        & $read (220 + 1440) | Should -Be $true
+        Test-Path -LiteralPath $mark | Should -Be $false
+        Get-Sum $st | Should -Be '60,0,80,4000,428'
+    }
+    It 'does not take a branch as read while its clone lacks a file the branch names' {
+        $repo = New-ResultsRepo; $dir = New-Dir
+        Add-Commit $repo @{ 'routine-results/r1/a/summary.json' = (New-Summary -Run 'r1') }
+        $st = New-TimelineState; $root = New-GitRoot $repo $dir
+        Read-Runs $st $root | Should -Be $true
+        $first = $st.evals.roots['k1'].head
+        # The next commit is fetched, and then the object of its new summary is lost from the clone.
+        Add-Commit $repo @{ 'routine-results/r2/a/summary.json' = (New-Summary -Run 'r2') }
+        Invoke-FixtureGit $root.clone fetch --quiet --depth 1 origin '+refs/heads/results:refs/heads/results'
+        $blob = ([string](git "--git-dir=$($root.clone)" rev-parse 'refs/heads/results:routine-results/r2/a/summary.json' 2>$null)).Trim()
+        $loose = Join-Path $root.clone "objects/$($blob.Substring(0, 2))/$($blob.Substring(2))"
+        Test-Path -LiteralPath $loose | Should -Be $true
+        Remove-Item -LiteralPath $loose -Force
+        Read-Runs $st $root $script:Now.AddMinutes(5) 3>$null | Should -Be $false
+        $root.ok | Should -Be $false
+        $st.evals.roots['k1'].head | Should -Be $first
+        $st.evals.roots['k1'].fails | Should -Be 1
+        Get-Sum $st | Should -Be $script:One
+    }
+    It 'reads its clone on a machine whose git will not use a bare repository it only happens to be in' {
+        $strict = Join-Path (New-Dir) 'gitconfig'
+        [IO.File]::WriteAllText($strict, "[safe]`n`tbareRepository = explicit`n")
+        $repo = New-ResultsRepo; $dir = New-Dir
+        Add-Commit $repo @{ 'routine-results/r1/a/summary.json' = (New-Summary -Run 'r1') }
+        $was = $env:GIT_CONFIG_GLOBAL; $env:GIT_CONFIG_GLOBAL = $strict
+        try {
+            $st = New-TimelineState
+            Read-Runs $st (New-GitRoot $repo $dir) | Should -Be $true
+            Get-Sum $st | Should -Be $script:One
+            Add-Commit $repo @{ 'routine-results/r2/a/summary.json' = (New-Summary -Run 'r2') }
+            Read-Runs $st (New-GitRoot $repo $dir) $script:Now.AddMinutes(20) | Should -Be $true
+            Get-Sum $st | Should -Be '30,0,40,2000,214'
+        }
+        finally { $env:GIT_CONFIG_GLOBAL = $was }
+    }
+    It 'reads a branch of many summaries a batch at a time, by count and by size' {
+        # One mock for every git call, which hands each to the real one: only to count the batches asked for.
+        $script:RealGit = InModuleScope Timeline { Get-Command Invoke-GuidanceGit -CommandType Function }
+        Mock -ModuleName Timeline Invoke-GuidanceGit { , (& $script:RealGit -Arguments $Arguments -Deadline $Deadline -Given $Given) }
+        # 34 of a quarter megabyte each, more than one batch of 8 MB holds, and 203 small ones, more than 200.
+        $files = @{}; $pad = 'x' * 250KB
+        foreach ($n in 1..34) { $id = 'zbig-{0:d2}' -f $n; $files["routine-results/$id/a/summary.json"] = (New-Summary -Run $id) -replace '"skill":\s*"sample-skill"', ('"skill": "' + $pad + '"') }
+        foreach ($n in 1..203) { $id = 'r-{0:d3}' -f $n; $files["routine-results/$id/a/summary.json"] = New-Summary -Run $id }
+        $repo = New-ResultsRepo; $dir = New-Dir
+        Add-Commit $repo $files
+        $st = New-TimelineState
+        Read-Runs $st (New-GitRoot $repo $dir) $script:Now -Budget 120 | Should -Be $true
+        $st.evals.runs.Count | Should -Be 237
+        Get-Sum $st | Should -Be '3555,0,4740,237000,25359'
+        # The first 32 large ones; the other two with 198 small ones; the last five.
+        Should -Invoke -ModuleName Timeline Invoke-GuidanceGit -Times 3 -Exactly -ParameterFilter { $Arguments -contains '--batch' }
     }
     It 'goes on where a read of the branch that ran out of time stopped, and does not say a branch it had no time to ask for is read' {
         $repo = New-ResultsRepo; $dir = New-Dir
@@ -2372,7 +2492,7 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
         Read-Runs $cut (New-GitRoot $repo $dir) $script:Now.AddMinutes(21) -Budget 0 | Should -Be $false
         $cut.files_pending | Should -Be 5
         $cut.rows.Count | Should -Be 0
-        $cut.evals.roots['k1'].part | Should -Be "$first>$second"
+        $cut.evals.roots['k1'].part | Should -Be "$first>$second changed"
         # As if two had been read when the time ran out: the next run reads the other three, and the read is done.
         $cut.evals.roots['k1'].done = 2; $cut['files_pending'] = 0
         $path = Join-Path $dir 'cut.json'; Save-TimelineState $cut $path; $cut = Read-TimelineState $path
@@ -2387,6 +2507,14 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
         Read-Runs $cut $root $script:Now.AddMinutes(60) -Budget 0 | Should -Be $false
         $root.ok | Should -Be $true
         $cut.files_pending | Should -Be 0
+        # What a cut-short read left unread is unread still while the branch cannot be reached.
+        $none = New-Dir
+        $lost = New-TimelineState
+        $lost['evals'] = @{ roots = @{ k1 = @{ at = 0; head = $first; left = 5 } }; runs = @{}; paths = @{} }
+        $gone = New-GitRoot (Join-Path $none 'no-such-repo') $none
+        Read-Runs $lost $gone 3>$null | Should -Be $false
+        $gone.ok | Should -Be $false
+        $lost.files_pending | Should -Be 5
     }
     It 'takes in the rest when one summary cannot be taken in, and does not ask for that one again' {
         # One mock for every call, which hands all but the marked summary to the real reader: what a mock does with a
@@ -2421,12 +2549,20 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
         $st = New-TimelineState
         Read-Runs $st (New-GitRoot $repo $dir) | Should -Be $true
         Get-Sum $st | Should -Be $script:One
+        # One that was counted and is written again too large no longer counts.
+        Add-Commit $repo @{ 'routine-results/r1/a/summary.json' = ($big -replace 'big1', 'r1') }
+        Read-Runs $st (New-GitRoot $repo $dir) $script:Now.AddMinutes(20) | Should -Be $true
+        $st.rows.Count | Should -Be 0
         $folder = New-Dir
         Write-Summary $folder 'routine-results/big1/a/summary.json' $big
         Write-Summary $folder 'routine-results/r1/a/summary.json' (New-Summary -Run 'r1')
         $st = New-TimelineState
         Read-Runs $st (New-FolderRoot $folder) | Should -Be $true
         Get-Sum $st | Should -Be $script:One
+        Write-Summary $folder 'routine-results/r1/a/summary.json' ($big -replace 'big1', 'r1')
+        Set-WrittenAt (Join-Path $folder 'routine-results/r1/a/summary.json') 30
+        Read-Runs $st (New-FolderRoot $folder) | Should -Be $true
+        $st.rows.Count | Should -Be 0
     }
     It 'takes back what a summary added once it no longer counts, and keeps what a deleted one added' {
         $dir = New-Dir; $st = New-TimelineState; $root = New-FolderRoot $dir; $minute = 0
@@ -2463,6 +2599,8 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
         # A role may be named so too.
         $more = { param([string[]]$Roles) $o = New-Summary -Judge $null | ConvertFrom-Json -AsHashtable -Depth 12; foreach ($r in $Roles) { $o['usage']['measured'][$r] = $o['usage']['measured']['agent'] }; $o | ConvertTo-Json -Depth 12 }
         & $sum (& $more 'keys', 'count') | Should -Be '30,0,60,3000,300'
+        # "Keys" and "Count" are no role's name, which is lower case, and do not stand in for the list of roles.
+        & $sum (& $more 'Keys', 'Count') | Should -Be '10,0,20,1000,100'
         # Nine roles, nine models in a role, or 65 calls: not a harness's summary.
         & $sum (& $more (1..7 | ForEach-Object { "role$_" })) | Should -Be '80,0,160,8000,800'
         & $sum (& $more (1..8 | ForEach-Object { "role$_" })) | Should -Be 'none'
@@ -2472,6 +2610,12 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
         $calls = @(1..65 | ForEach-Object { [ordered]@{ role = 'agent'; index = $_; started_at = '2026-10-04T10:01:00Z'; ended_at = '2026-10-04T10:02:00Z'; duration_ms = 1000 } })
         & $sum (New-Summary -Judge $null -Calls $calls) | Should -Be 'none'
         & $sum (New-Summary -Judge $null -Calls $calls[0..63]) | Should -Be '10,0,20,1000,100'
+        # More rows than a harness's summary makes: 32 calls in as many five minutes, by six models and then by eight.
+        $start = [datetime]::new(2026, 10, 4, 10, 0, 0, [DateTimeKind]::Utc)
+        $spread = @(1..32 | ForEach-Object { [ordered]@{ role = 'agent'; index = $_; started_at = $start.AddMinutes(5 * $_ - 1).ToString('s') + 'Z'; ended_at = $start.AddMinutes(5 * $_).ToString('s') + 'Z'; duration_ms = 1000 } })
+        $models = { param([int]$Count) $o = [ordered]@{}; foreach ($n in 1..$Count) { $o["claude-sample-$n"] = @(32, 0, 0, 32) }; $o }
+        & $sum (New-Summary -Judge $null -Agent (& $models 6) -Split @(0, 0) -Calls $spread) | Should -Be '192,0,0,0,192'
+        & $sum (New-Summary -Judge $null -Agent (& $models 8) -Split @(0, 0) -Calls $spread) | Should -Be 'none'
     }
     It 'takes a run id as long as the harness allows, and no name that ends in a newline' {
         (ConvertFrom-EvalSummary (New-Summary -Run ('r' * 128))).run.Length | Should -Be 128
@@ -2480,10 +2624,115 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
         (ConvertFrom-EvalSummary (New-Summary -Session "cse_SAMPLE0000000001`n")).session | Should -BeNullOrEmpty
         $s = ConvertFrom-EvalSummary (New-Summary -Agent @{ "claude-sonnet-5-5`n" = @(10, 20, 1000, 100) })
         (@($s.rows | ForEach-Object { $_.model }) -join ' ') | Should -Be 'claude-haiku-5-5'
+        # A role or an effort that ends in one is not a role or an effort.
+        $odd = New-Summary | ConvertFrom-Json -AsHashtable -Depth 12
+        $odd['usage']['measured']["extra`n"] = $odd['usage']['measured']['judge']
+        $odd['harness']['effort'] = "high`n"
+        $s = ConvertFrom-EvalSummary ($odd | ConvertTo-Json -Depth 12)
+        (@($s.rows | ForEach-Object { $_.role } | Sort-Object) -join ' ') | Should -Be 'agent judge'
+        (@($s.rows | ForEach-Object { $_.effort } | Select-Object -Unique) -join '|') | Should -Be ''
+        $odd['harness']['effort'] = 'high'
+        (ConvertFrom-EvalSummary ($odd | ConvertTo-Json -Depth 12)).rows[0].effort | Should -Be 'high'
         $settings = [pscustomobject]@{ evalRuns = @(
                 [pscustomobject]@{ repo = "https://example.com/sample/results.git`n"; branch = 'results' },
                 [pscustomobject]@{ repo = 'https://example.com/sample/results.git'; branch = "results`n" }) }
         @(Get-EvalRunRoots -Settings $settings -ConfigDir (New-Dir) 3>$null).Count | Should -Be 0
+    }
+    It 'takes a name only from a string, and a time that names no zone as UTC' {
+        foreach ($odd in '5', 'true', '[ "r1" ]', '{ "a": "r1" }') {
+            ConvertFrom-EvalSummary ((New-Summary -Run 'r1') -replace '"id":\s*"r1"', "`"id`": $odd") | Should -BeNullOrEmpty
+        }
+        (ConvertFrom-EvalSummary ((New-Summary) -replace '"session_id":\s*"[^"]+"', '"session_id": [ "cse_SAMPLE0000000001" ]')).session | Should -BeNullOrEmpty
+        $plain = ConvertFrom-EvalSummary ((New-Summary) -replace '(T\d\d:\d\d:\d\d)Z"', '$1"')
+        (@($plain.rows | ForEach-Object { $_.bucket } | Sort-Object) -join ' ') | Should -Be "$(ConvertTo-Epoch '2026-10-04T10:00:00Z') $(ConvertTo-Epoch '2026-10-04T10:05:00Z')"
+    }
+    It 'takes a summary that begins with a byte-order mark, from the branch as from a folder' {
+        $marked = "$([char]0xFEFF)" + (New-Summary -Run 'r1')
+        $repo = New-ResultsRepo; $dir = New-Dir
+        Add-Commit $repo @{ 'routine-results/r1/a/summary.json' = $marked }
+        $st = New-TimelineState
+        Read-Runs $st (New-GitRoot $repo $dir) | Should -Be $true
+        Get-Sum $st | Should -Be $script:One
+        $folder = New-Dir; Write-Summary $folder 'routine-results/r1/a/summary.json' $marked
+        $st = New-TimelineState
+        Read-Runs $st (New-FolderRoot $folder) | Should -Be $true
+        Get-Sum $st | Should -Be $script:One
+    }
+    It 'keeps a summary counted while any file still holds it, and counts once one that moved or is kept in two places' {
+        # Two folders hold the same summary. One copy is cut off half way: the other still holds it.
+        $dir = New-Dir; $other = New-Dir; $rel = 'routine-results/r1/a/summary.json'
+        Write-Summary $dir $rel (New-Summary -Run 'r1'); Write-Summary $other $rel (New-Summary -Run 'r1')
+        $st = New-TimelineState; $first = New-FolderRoot $dir; $second = New-FolderRoot $other; $second.key = 'k2'
+        Read-Runs $st $first, $second | Should -Be $true
+        Get-Sum $st | Should -Be $script:One
+        Write-Summary $dir $rel 'not a summary'; Set-WrittenAt (Join-Path $dir $rel) 10
+        Read-Runs $st $first, $second | Should -Be $true
+        Get-Sum $st | Should -Be $script:One
+        Write-Summary $other $rel 'not a summary'; Set-WrittenAt (Join-Path $other $rel) 20
+        Read-Runs $st $first, $second | Should -Be $true
+        $st.rows.Count | Should -Be 0
+        $st.evals.runs.Count | Should -Be 0
+        # No folder on its path is named by its run, as with a run of the harness on this machine. On the branch its
+        # top folder is renamed: the same file in a new place.
+        $local = 'sample-skill/20261004T100000Z/with/summary.json'
+        $json = New-Summary -Run 'local-a' -Session ''
+        $repo = New-ResultsRepo; $clone = New-Dir
+        Add-Commit $repo @{ "results/$local" = $json }
+        $st = New-TimelineState
+        Read-Runs $st (New-GitRoot $repo $clone) | Should -Be $true
+        Add-Commit $repo @{ "archive/$local" = $json } -Remove "results/$local"
+        Read-Runs $st (New-GitRoot $repo $clone) $script:Now.AddMinutes(20) | Should -Be $true
+        Get-Sum $st | Should -Be $script:One
+        $st.evals.runs.Count | Should -Be 1
+        # Kept in two folders at different depths, then written again in one of them: one summary, as it now reads.
+        $a = New-Dir; $b = New-Dir
+        Write-Summary $a "t1/$local" $json; Write-Summary $b $local $json
+        $st = New-TimelineState; $first = New-FolderRoot $a; $second = New-FolderRoot $b; $second.key = 'k2'
+        Read-Runs $st $first, $second | Should -Be $true
+        Get-Sum $st | Should -Be $script:One
+        Write-Summary $b $local (New-Summary -Run 'local-a' -Session '' -Judge $null); Set-WrittenAt (Join-Path $b $local) 30
+        Read-Runs $st $first, $second | Should -Be $true
+        Get-Sum $st | Should -Be '10,0,20,1000,100'
+        $st.evals.runs.Count | Should -Be 1
+    }
+    It 'tells two folders'' files apart by folder as well as by path, in a state that kept no such record yet' {
+        $a = New-Dir; $b = New-Dir; $rel = 'results/shared/a/summary.json'
+        Write-Summary $a $rel (New-Summary -Run 'ra'); Write-Summary $b $rel (New-Summary -Run 'rb' -Judge $null)
+        $st = New-TimelineState; $st['evals'] = @{ roots = @{}; runs = @{} }
+        $first = New-FolderRoot $a; $second = New-FolderRoot $b; $second.key = 'k2'
+        Read-Runs $st $first, $second | Should -Be $true
+        Get-Sum $st | Should -Be '25,0,40,2000,207'
+        $st.evals.paths.Count | Should -Be 2
+        Write-Summary $a $rel (New-Summary -Run 'ra' -Billing 'api'); Set-WrittenAt (Join-Path $a $rel) 30
+        Read-Runs $st $first, $second | Should -Be $true
+        Get-Sum $st | Should -Be '10,0,20,1000,100'
+    }
+    It 'files no call in a week that is sealed, and leaves a row of one as it was' {
+        # The daily files begin on Monday the 21st of September. One call ended the evening before, the other today.
+        $calls = @(
+            [ordered]@{ role = 'agent'; index = 0; started_at = '2026-09-20T23:40:00Z'; ended_at = '2026-09-20T23:50:00Z'; duration_ms = 60000 },
+            [ordered]@{ role = 'agent'; index = 1; started_at = '2026-10-04T10:01:00Z'; ended_at = '2026-10-04T10:02:00Z'; duration_ms = 60000 })
+        $dir = New-Dir; Write-Summary $dir $script:Rel (New-Summary -Judge $null -Calls $calls)
+        $st = New-TimelineState
+        Read-Runs $st (New-FolderRoot $dir) | Should -Be $true
+        Get-Sum $st | Should -Be '5,0,10,500,50'
+        $from = ConvertTo-Epoch '2026-09-21T00:00:00Z'
+        @($st.rows.Keys | Where-Object { [long]$_.Split('|')[0] -lt $from }).Count | Should -Be 0
+        # Counted a week earlier, when both of its calls were in the open weeks: the evening of the 20th, and the 22nd.
+        $calls[1].started_at = '2026-09-22T10:01:00Z'; $calls[1].ended_at = '2026-09-22T10:02:00Z'
+        $dir = New-Dir; $path = Join-Path $dir $script:Rel; $root = New-FolderRoot $dir
+        Write-Summary $dir $script:Rel (New-Summary -Judge $null -Calls $calls)
+        $st = New-TimelineState
+        Read-Runs $st $root ([datetimeoffset]'2026-09-27T12:00:00Z') | Should -Be $true
+        Get-Sum $st | Should -Be '10,0,20,1000,100'
+        # Written again once the 20th is in a sealed week: that call's row stays as it was, and the other is replaced.
+        Write-Summary $dir $script:Rel (New-Summary -Judge $null -Calls $calls -Agent @{ 'claude-sonnet-5-5' = @(30, 20, 1000, 100) }); Set-WrittenAt $path 30
+        Read-Runs $st $root | Should -Be $true
+        Get-Sum $st | Should -Be '20,0,20,1000,100'
+        # No longer counting at all: the open week's row goes, the sealed week's stays.
+        Write-Summary $dir $script:Rel (New-Summary -Billing 'api'); Set-WrittenAt $path 40
+        Read-Runs $st $root | Should -Be $true
+        Get-Sum $st | Should -Be '5,0,10,500,50'
     }
     It 'lists a folder from where the open weeks begin, not only the last days' {
         # Seven days back from the tests' "now" is a Sunday; the daily files begin the Monday before it, the 21st.
@@ -2565,8 +2814,10 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
         $st.evals.runs.Count | Should -Be 1
         Remove-OldTimelineData $st $script:Now -ArchiveDir (Join-Path $dir 'archive')
         $st.evals.runs.Count | Should -Be 1
+        "$($st.evals.paths.Count) $($st.evals.same.Count)" | Should -Be '1 1'
         Remove-OldTimelineData $st $script:Now.AddDays(60) -ArchiveDir (Join-Path $dir 'archive')
         $st.evals.runs.Count | Should -Be 0
+        "$($st.evals.paths.Count) $($st.evals.same.Count)" | Should -Be '0 0'
         $st.rows.Count | Should -Be 0
         $again = New-TimelineState
         $null = Read-Runs $again (New-FolderRoot $dir)
