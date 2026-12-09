@@ -167,9 +167,15 @@ svg text.what{font:italic 12px var(--text);paint-order:stroke;stroke:var(--sheet
 .share i[class*="pt-"]{background-position:left center}
 .tree .l2 .share i[class*="pt-"]{background-size:6px 6px}
 .tree .l3 .share i[class*="pt-"]{background-size:4px 4px}
-/* Shimmer: off unless asked for, and never under Reduce Motion. Every color turns together, so they stay apart. */
-@media (prefers-reduced-motion:no-preference){:root.shimmer :is(.sw,.share i,.plot > svg,#cube canvas,.lane svg:not(.fill)){animation:shimmer 1.8s ease-in-out infinite alternate}}
-@keyframes shimmer{from{filter:hue-rotate(-45deg) brightness(.85)}to{filter:hue-rotate(45deg) brightness(1.35)}}
+/* Shimmer: off unless asked for, and never under Reduce Motion. A band of light crosses the swatches, bars and charts;
+   no color changes. Over a chart it is blended so that it shows on the colors and barely on the sheet. */
+@media (prefers-reduced-motion:no-preference){
+  :root.shimmer :is(.sw,.share i){position:relative;overflow:hidden}
+  :root.shimmer .plot{position:relative;isolation:isolate}
+  :root.shimmer :is(.sw,.share i,.plot)::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(105deg,transparent 30%,#fffc 50%,transparent 70%);transform:translateX(-100%);animation:gleam 2.4s ease-in-out infinite}
+  :root.shimmer .plot::after{background:linear-gradient(105deg,transparent 38%,#fffd 50%,transparent 62%);mix-blend-mode:overlay;animation-duration:3.6s}
+}
+@keyframes gleam{0%{transform:translateX(-100%)}70%,100%{transform:translateX(100%)}}
 .bars{list-style:none;margin:0;padding:0}
 /* Skill use: one table of sessions by surface, one list of skills by the sessions that used them. One series each, so one color. */
 .use{width:100%;border-collapse:collapse}

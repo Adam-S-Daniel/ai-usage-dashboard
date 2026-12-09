@@ -2947,7 +2947,10 @@ test("looks: patterns and vivid color start on and shimmer off, and each switch 
   click(p, { look: "constructor" });
   assert.deepEqual(JSON.parse(p.store.get("look")), { patterns: false, vivid: true, shimmer: true });
   assert.match(p.app(), /<button data-look="shimmer" aria-pressed="true">Shimmer<\/button>/);
-  assert.match(html, /@media \(prefers-reduced-motion:no-preference\)\{:root\.shimmer/);
+  assert.match(html, /@media \(prefers-reduced-motion:no-preference\)\{\s*:root\.shimmer/);
+  // The shimmer is light passing over: it never turns one color into another.
+  assert.match(html, /@keyframes gleam\{0%\{transform:/);
+  assert.doesNotMatch(html, /hue-rotate/);
   assert.match(html, /@media \(color-gamut:p3\)\{:root\.vivid\{/);
 });
 
