@@ -2465,6 +2465,13 @@ test("the re-fit script checks what it needs before it builds or reads anything"
   assert.match(r.stderr, /no claude-plan-usage-estimator clone/);
 });
 
+test("shell scripts stay LF on every checkout, since bash rejects CRLF", () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const r = spawnSync("git", ["check-attr", "eol", "--", "tools/refit-weights.sh"], { cwd: root, encoding: "utf8" });
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /: eol: lf\s*$/);
+});
+
 test("a run known from its saved stream is the surface Experiments, not an inferred group", async () => {
   const d = doc();
   d.sessions[0] = { id: "exp", title: "Sample experiment", surface: "experiment", entry: "sdk-cli", repo: null, root: "wsl", remote: false, prs: [] };

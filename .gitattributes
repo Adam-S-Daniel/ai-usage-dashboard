@@ -12,4 +12,5 @@ week.html text eol=lf
 vendor/** -text linguist-vendored
 # the vendored usage core is kept byte for byte as pinned, so the lock's sha256 values hold on every checkout
 tests/fixtures/usage-core/** -text
+# bash fails on CRLF, so every shell script stays LF on a Windows checkout
 *.sh text eol=lf
