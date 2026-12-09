@@ -1401,13 +1401,13 @@ Describe 'Collector self-update' {
             $t0 = [datetimeoffset]'2026-12-09T12:00:00Z'
             $try = { param($At) Invoke-CollectorSelfUpdate -ConfigDir $s.Config -Config $config -Now $At -RepoDir $s.Checkout }
             (& $try $t0) | Should -Be 'up to date'
-            (Get-Content -Raw (Join-Path $s.Config 'self-update.json') | ConvertFrom-Json).last_attempt | Should -Be '2026-12-09T12:00:00Z'
+            ConvertTo-IsoUtc (Get-Content -Raw (Join-Path $s.Config 'self-update.json') | ConvertFrom-Json).last_attempt | Should -Be '2026-12-09T12:00:00Z'
             & $script:SuAdvance $s "two`n"
             $before = & $script:SuHead $s.Checkout
             $early = & $try $t0.AddMinutes(14).AddSeconds(59)
             $null -eq $early | Should -Be $true
             (& $script:SuHead $s.Checkout) | Should -Be $before
-            (Get-Content -Raw (Join-Path $s.Config 'self-update.json') | ConvertFrom-Json).last_attempt | Should -Be '2026-12-09T12:00:00Z'
+            ConvertTo-IsoUtc (Get-Content -Raw (Join-Path $s.Config 'self-update.json') | ConvertFrom-Json).last_attempt | Should -Be '2026-12-09T12:00:00Z'
             (& $try $t0.AddMinutes(15)) -like 'updated *' | Should -Be $true
             (& $script:SuHead $s.Checkout) | Should -Be (& $script:SuHead $s.Work)
             # A stored time in the future (the clock moved back) does not hold the next try off.
