@@ -1,0 +1,6 @@
+{
+  "case": "invalid-location-value",
+  "is_feed": false,
+  "reason": "location is cloud or local.",
+  "fails_at": "usage_feed.location"
+}

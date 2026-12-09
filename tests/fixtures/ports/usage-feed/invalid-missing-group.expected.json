@@ -1,0 +1,6 @@
+{
+  "case": "invalid-missing-group",
+  "is_feed": false,
+  "reason": "group is required.",
+  "fails_at": "usage_feed"
+}

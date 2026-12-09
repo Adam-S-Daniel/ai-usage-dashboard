@@ -1,0 +1,6 @@
+{
+  "case": "invalid-too-many-spans",
+  "is_feed": false,
+  "reason": "More than 64 spans in a record is over the cap.",
+  "fails_at": "usage_feed.records[0].spans"
+}

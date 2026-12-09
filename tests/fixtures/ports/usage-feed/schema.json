@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "usage-feed.schema.json",
+  "title": "Usage feed, version 1",
+  "description": "A JSON file that may carry a top-level `usage_feed` block (see docs/ports/usage-feed.md). Other top-level keys are not read and are not constrained. This schema holds what a schema can hold: the keys, the types and the per-item caps. Rules it cannot state (the 16 KB size cap, a span that ends before it starts, a model named twice in a record, a record id used twice, a time that is not a real date) are in docs/ports/usage-feed.md, 'Checks beyond the schema'.",
+  "type": "object",
+  "required": ["usage_feed"],
+  "properties": {
+    "usage_feed": { "$ref": "#/$defs/block" }
+  },
+  "$defs": {
+    "block": {
+      "type": "object",
+      "required": ["v", "group", "records"],
+      "additionalProperties": false,
+      "properties": {
+        "v": { "const": 1 },
+        "group": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" },
+        "session": { "type": "string", "pattern": "^cse_[A-Za-z0-9]{8,80}$" },
+        "billing": { "type": "string", "maxLength": 32 },
+        "location": { "enum": ["cloud", "local"] },
+        "tags": { "$ref": "#/$defs/tags" },
+        "publisher": {
+          "type": "object",
+          "required": ["table", "token_points"],
+          "additionalProperties": false,
+          "properties": {
+            "table": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+            "token_points": { "type": "number", "minimum": 0, "maximum": 1000000000 }
+          }
+        },
+        "records": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/record" } },
+        "readings": { "type": "array", "items": { "$ref": "#/$defs/reading" } }
+      }
+    },
+    "record": {
+      "type": "object",
+      "required": ["id", "calls", "spans"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,23}$" },
+        "calls": { "type": "integer", "minimum": 0, "maximum": 100000 },
+        "tags": { "$ref": "#/$defs/tags" },
+        "spans": { "type": "array", "minItems": 1, "maxItems": 64, "items": { "$ref": "#/$defs/span" } },
+        "usage": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/$defs/usage" } },
+        "cost_usd": { "$ref": "#/$defs/dollars" }
+      }
+    },
+    "usage": {
+      "type": "object",
+      "required": ["model", "tokens"],
+      "additionalProperties": false,
+      "properties": {
+        "model": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\[\\]-]{0,79}$" },
+        "tokens": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "input": { "$ref": "#/$defs/count" },
+            "output": { "$ref": "#/$defs/count" },
+            "cache_read": { "$ref": "#/$defs/count" },
+            "cache_write_5m": { "$ref": "#/$defs/count" },
+            "cache_write_1h": { "$ref": "#/$defs/count" },
+            "cache_write": { "$ref": "#/$defs/count" }
+          }
+        },
+        "cost_usd": { "$ref": "#/$defs/dollars" }
+      }
+    },
+    "reading": {
+      "type": "object",
+      "required": ["at", "meter", "reader", "percent"],
+      "additionalProperties": false,
+      "properties": {
+        "at": { "$ref": "#/$defs/time" },
+        "meter": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,23}$" },
+        "reader": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,23}$" },
+        "percent": { "type": "number", "minimum": 0, "maximum": 100 }
+      }
+    },
+    "span": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "$ref": "#/$defs/time" } },
+    "tags": {
+      "type": "object",
+      "maxProperties": 8,
+      "patternProperties": {
+        "^[a-z][a-z0-9_]{0,23}$": { "type": "string", "maxLength": 96, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*$" }
+      },
+      "additionalProperties": false
+    },
+    "time": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,3})?Z$"
+    },
+    "count": { "type": "integer", "minimum": 0, "maximum": 1000000000000 },
+    "dollars": { "type": "number", "minimum": 0, "maximum": 10000 }
+  }
+}

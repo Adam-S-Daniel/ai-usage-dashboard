@@ -1,0 +1,1321 @@
+{
+  "case": "valid-caps-at-limit",
+  "is_feed": true,
+  "counted": true,
+  "group": "20261208T170000Z-ff12ab",
+  "session": "cse_01ExampleSessionJJ",
+  "place": "cloud",
+  "table": "2026-11-20",
+  "usd_per_point": 12.35,
+  "rows": [
+    {
+      "record": "role-0",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "claude-fable-5-2",
+      "tokens": {
+        "input": 103,
+        "output": 203,
+        "cache_read": 3003,
+        "cache_write_5m": 43,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "max",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.0009383232060491787
+    },
+    {
+      "record": "role-0",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "claude-haiku-5-5",
+      "tokens": {
+        "input": 102,
+        "output": 202,
+        "cache_read": 3002,
+        "cache_write_5m": 42,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "max",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 7.336997287452529e-05
+    },
+    {
+      "record": "role-0",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "claude-opus-5-5",
+      "tokens": {
+        "input": 100,
+        "output": 200,
+        "cache_read": 3000,
+        "cache_write_5m": 40,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "max",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.0004280347222420695
+    },
+    {
+      "record": "role-0",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "claude-sonnet-5-5",
+      "tokens": {
+        "input": 101,
+        "output": 201,
+        "cache_read": 3001,
+        "cache_write_5m": 41,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "max",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.0003123048562228332
+    },
+    {
+      "record": "role-0",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "example-model-a",
+      "tokens": {
+        "input": 104,
+        "output": 204,
+        "cache_read": 3004,
+        "cache_write_5m": 44,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "max",
+      "calls": 1,
+      "usd": 0.25,
+      "basis": "dollars",
+      "points": 0.020242914979757085,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-0",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "example-model-b",
+      "tokens": {
+        "input": 105,
+        "output": 205,
+        "cache_read": 3005,
+        "cache_write_5m": 45,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "max",
+      "calls": 1,
+      "usd": 0.30000000000000004,
+      "basis": "dollars",
+      "points": 0.024291497975708506,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-0",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "example-model-c",
+      "tokens": {
+        "input": 106,
+        "output": 206,
+        "cache_read": 3006,
+        "cache_write_5m": 46,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "max",
+      "calls": 1,
+      "usd": 0.35000000000000003,
+      "basis": "dollars",
+      "points": 0.028340080971659923,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-0",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "example-model-d",
+      "tokens": {
+        "input": 107,
+        "output": 207,
+        "cache_read": 3007,
+        "cache_write_5m": 47,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "max",
+      "calls": 3,
+      "usd": 0.4,
+      "basis": "dollars",
+      "points": 0.032388663967611336,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-1",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "claude-fable-5-2",
+      "tokens": {
+        "input": 103,
+        "output": 203,
+        "cache_read": 3003,
+        "cache_write_5m": 43,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.0009383232060491787
+    },
+    {
+      "record": "role-1",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "claude-haiku-5-5",
+      "tokens": {
+        "input": 102,
+        "output": 202,
+        "cache_read": 3002,
+        "cache_write_5m": 42,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 7.336997287452529e-05
+    },
+    {
+      "record": "role-1",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "claude-opus-5-5",
+      "tokens": {
+        "input": 100,
+        "output": 200,
+        "cache_read": 3000,
+        "cache_write_5m": 40,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.0004280347222420695
+    },
+    {
+      "record": "role-1",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "claude-sonnet-5-5",
+      "tokens": {
+        "input": 101,
+        "output": 201,
+        "cache_read": 3001,
+        "cache_write_5m": 41,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.0003123048562228332
+    },
+    {
+      "record": "role-1",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "example-model-a",
+      "tokens": {
+        "input": 104,
+        "output": 204,
+        "cache_read": 3004,
+        "cache_write_5m": 44,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": 0.25,
+      "basis": "dollars",
+      "points": 0.020242914979757085,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-1",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "example-model-b",
+      "tokens": {
+        "input": 105,
+        "output": 205,
+        "cache_read": 3005,
+        "cache_write_5m": 45,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": 0.30000000000000004,
+      "basis": "dollars",
+      "points": 0.024291497975708506,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-1",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "example-model-c",
+      "tokens": {
+        "input": 106,
+        "output": 206,
+        "cache_read": 3006,
+        "cache_write_5m": 46,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": 0.35000000000000003,
+      "basis": "dollars",
+      "points": 0.028340080971659923,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-1",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "example-model-d",
+      "tokens": {
+        "input": 107,
+        "output": 207,
+        "cache_read": 3007,
+        "cache_write_5m": 47,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 4,
+      "usd": 0.4,
+      "basis": "dollars",
+      "points": 0.032388663967611336,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-2",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "claude-fable-5-2",
+      "tokens": {
+        "input": 103,
+        "output": 203,
+        "cache_read": 3003,
+        "cache_write_5m": 43,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.0009383232060491787
+    },
+    {
+      "record": "role-2",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "claude-haiku-5-5",
+      "tokens": {
+        "input": 102,
+        "output": 202,
+        "cache_read": 3002,
+        "cache_write_5m": 42,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 7.336997287452529e-05
+    },
+    {
+      "record": "role-2",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "claude-opus-5-5",
+      "tokens": {
+        "input": 100,
+        "output": 200,
+        "cache_read": 3000,
+        "cache_write_5m": 40,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.0004280347222420695
+    },
+    {
+      "record": "role-2",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "claude-sonnet-5-5",
+      "tokens": {
+        "input": 101,
+        "output": 201,
+        "cache_read": 3001,
+        "cache_write_5m": 41,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.0003123048562228332
+    },
+    {
+      "record": "role-2",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "example-model-a",
+      "tokens": {
+        "input": 104,
+        "output": 204,
+        "cache_read": 3004,
+        "cache_write_5m": 44,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": 0.25,
+      "basis": "dollars",
+      "points": 0.020242914979757085,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-2",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "example-model-b",
+      "tokens": {
+        "input": 105,
+        "output": 205,
+        "cache_read": 3005,
+        "cache_write_5m": 45,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": 0.30000000000000004,
+      "basis": "dollars",
+      "points": 0.024291497975708506,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-2",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "example-model-c",
+      "tokens": {
+        "input": 106,
+        "output": 206,
+        "cache_read": 3006,
+        "cache_write_5m": 46,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": 0.35000000000000003,
+      "basis": "dollars",
+      "points": 0.028340080971659923,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-2",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "example-model-d",
+      "tokens": {
+        "input": 107,
+        "output": 207,
+        "cache_read": 3007,
+        "cache_write_5m": 47,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 5,
+      "usd": 0.4,
+      "basis": "dollars",
+      "points": 0.032388663967611336,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-3",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "claude-fable-5-2",
+      "tokens": {
+        "input": 103,
+        "output": 203,
+        "cache_read": 3003,
+        "cache_write_5m": 43,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.0009383232060491787
+    },
+    {
+      "record": "role-3",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "claude-haiku-5-5",
+      "tokens": {
+        "input": 102,
+        "output": 202,
+        "cache_read": 3002,
+        "cache_write_5m": 42,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 7.336997287452529e-05
+    },
+    {
+      "record": "role-3",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "claude-opus-5-5",
+      "tokens": {
+        "input": 100,
+        "output": 200,
+        "cache_read": 3000,
+        "cache_write_5m": 40,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.0004280347222420695
+    },
+    {
+      "record": "role-3",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "claude-sonnet-5-5",
+      "tokens": {
+        "input": 101,
+        "output": 201,
+        "cache_read": 3001,
+        "cache_write_5m": 41,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.0003123048562228332
+    },
+    {
+      "record": "role-3",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "example-model-a",
+      "tokens": {
+        "input": 104,
+        "output": 204,
+        "cache_read": 3004,
+        "cache_write_5m": 44,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": 0.25,
+      "basis": "dollars",
+      "points": 0.020242914979757085,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-3",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "example-model-b",
+      "tokens": {
+        "input": 105,
+        "output": 205,
+        "cache_read": 3005,
+        "cache_write_5m": 45,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": 0.30000000000000004,
+      "basis": "dollars",
+      "points": 0.024291497975708506,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-3",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "example-model-c",
+      "tokens": {
+        "input": 106,
+        "output": 206,
+        "cache_read": 3006,
+        "cache_write_5m": 46,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": 0.35000000000000003,
+      "basis": "dollars",
+      "points": 0.028340080971659923,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-3",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "example-model-d",
+      "tokens": {
+        "input": 107,
+        "output": 207,
+        "cache_read": 3007,
+        "cache_write_5m": 47,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 6,
+      "usd": 0.4,
+      "basis": "dollars",
+      "points": 0.032388663967611336,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-4",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "claude-fable-5-2",
+      "tokens": {
+        "input": 103,
+        "output": 203,
+        "cache_read": 3003,
+        "cache_write_5m": 43,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.0009383232060491787
+    },
+    {
+      "record": "role-4",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "claude-haiku-5-5",
+      "tokens": {
+        "input": 102,
+        "output": 202,
+        "cache_read": 3002,
+        "cache_write_5m": 42,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 7.336997287452529e-05
+    },
+    {
+      "record": "role-4",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "claude-opus-5-5",
+      "tokens": {
+        "input": 100,
+        "output": 200,
+        "cache_read": 3000,
+        "cache_write_5m": 40,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.0004280347222420695
+    },
+    {
+      "record": "role-4",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "claude-sonnet-5-5",
+      "tokens": {
+        "input": 101,
+        "output": 201,
+        "cache_read": 3001,
+        "cache_write_5m": 41,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.0003123048562228332
+    },
+    {
+      "record": "role-4",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "example-model-a",
+      "tokens": {
+        "input": 104,
+        "output": 204,
+        "cache_read": 3004,
+        "cache_write_5m": 44,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": 0.25,
+      "basis": "dollars",
+      "points": 0.020242914979757085,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-4",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "example-model-b",
+      "tokens": {
+        "input": 105,
+        "output": 205,
+        "cache_read": 3005,
+        "cache_write_5m": 45,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": 0.30000000000000004,
+      "basis": "dollars",
+      "points": 0.024291497975708506,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-4",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "example-model-c",
+      "tokens": {
+        "input": 106,
+        "output": 206,
+        "cache_read": 3006,
+        "cache_write_5m": 46,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": 0.35000000000000003,
+      "basis": "dollars",
+      "points": 0.028340080971659923,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-4",
+      "bucket": "2026-12-08T17:00:00Z",
+      "model": "example-model-d",
+      "tokens": {
+        "input": 107,
+        "output": 207,
+        "cache_read": 3007,
+        "cache_write_5m": 47,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 7,
+      "usd": 0.4,
+      "basis": "dollars",
+      "points": 0.032388663967611336,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-5",
+      "bucket": "2026-12-08T17:05:00Z",
+      "model": "claude-fable-5-2",
+      "tokens": {
+        "input": 103,
+        "output": 203,
+        "cache_read": 3003,
+        "cache_write_5m": 43,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.0009383232060491787
+    },
+    {
+      "record": "role-5",
+      "bucket": "2026-12-08T17:05:00Z",
+      "model": "claude-haiku-5-5",
+      "tokens": {
+        "input": 102,
+        "output": 202,
+        "cache_read": 3002,
+        "cache_write_5m": 42,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 7.336997287452529e-05
+    },
+    {
+      "record": "role-5",
+      "bucket": "2026-12-08T17:05:00Z",
+      "model": "claude-opus-5-5",
+      "tokens": {
+        "input": 100,
+        "output": 200,
+        "cache_read": 3000,
+        "cache_write_5m": 40,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.0004280347222420695
+    },
+    {
+      "record": "role-5",
+      "bucket": "2026-12-08T17:05:00Z",
+      "model": "claude-sonnet-5-5",
+      "tokens": {
+        "input": 101,
+        "output": 201,
+        "cache_read": 3001,
+        "cache_write_5m": 41,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.0003123048562228332
+    },
+    {
+      "record": "role-5",
+      "bucket": "2026-12-08T17:05:00Z",
+      "model": "example-model-a",
+      "tokens": {
+        "input": 104,
+        "output": 204,
+        "cache_read": 3004,
+        "cache_write_5m": 44,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": 0.25,
+      "basis": "dollars",
+      "points": 0.020242914979757085,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-5",
+      "bucket": "2026-12-08T17:05:00Z",
+      "model": "example-model-b",
+      "tokens": {
+        "input": 105,
+        "output": 205,
+        "cache_read": 3005,
+        "cache_write_5m": 45,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": 0.30000000000000004,
+      "basis": "dollars",
+      "points": 0.024291497975708506,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-5",
+      "bucket": "2026-12-08T17:05:00Z",
+      "model": "example-model-c",
+      "tokens": {
+        "input": 106,
+        "output": 206,
+        "cache_read": 3006,
+        "cache_write_5m": 46,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": 0.35000000000000003,
+      "basis": "dollars",
+      "points": 0.028340080971659923,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-5",
+      "bucket": "2026-12-08T17:05:00Z",
+      "model": "example-model-d",
+      "tokens": {
+        "input": 107,
+        "output": 207,
+        "cache_read": 3007,
+        "cache_write_5m": 47,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 8,
+      "usd": 0.4,
+      "basis": "dollars",
+      "points": 0.032388663967611336,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-6",
+      "bucket": "2026-12-08T17:05:00Z",
+      "model": "claude-fable-5-2",
+      "tokens": {
+        "input": 103,
+        "output": 203,
+        "cache_read": 3003,
+        "cache_write_5m": 43,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.0009383232060491787
+    },
+    {
+      "record": "role-6",
+      "bucket": "2026-12-08T17:05:00Z",
+      "model": "claude-haiku-5-5",
+      "tokens": {
+        "input": 102,
+        "output": 202,
+        "cache_read": 3002,
+        "cache_write_5m": 42,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 7.336997287452529e-05
+    },
+    {
+      "record": "role-6",
+      "bucket": "2026-12-08T17:05:00Z",
+      "model": "claude-opus-5-5",
+      "tokens": {
+        "input": 100,
+        "output": 200,
+        "cache_read": 3000,
+        "cache_write_5m": 40,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.0004280347222420695
+    },
+    {
+      "record": "role-6",
+      "bucket": "2026-12-08T17:05:00Z",
+      "model": "claude-sonnet-5-5",
+      "tokens": {
+        "input": 101,
+        "output": 201,
+        "cache_read": 3001,
+        "cache_write_5m": 41,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.0003123048562228332
+    },
+    {
+      "record": "role-6",
+      "bucket": "2026-12-08T17:05:00Z",
+      "model": "example-model-a",
+      "tokens": {
+        "input": 104,
+        "output": 204,
+        "cache_read": 3004,
+        "cache_write_5m": 44,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": 0.25,
+      "basis": "dollars",
+      "points": 0.020242914979757085,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-6",
+      "bucket": "2026-12-08T17:05:00Z",
+      "model": "example-model-b",
+      "tokens": {
+        "input": 105,
+        "output": 205,
+        "cache_read": 3005,
+        "cache_write_5m": 45,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": 0.30000000000000004,
+      "basis": "dollars",
+      "points": 0.024291497975708506,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-6",
+      "bucket": "2026-12-08T17:05:00Z",
+      "model": "example-model-c",
+      "tokens": {
+        "input": 106,
+        "output": 206,
+        "cache_read": 3006,
+        "cache_write_5m": 46,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 1,
+      "usd": 0.35000000000000003,
+      "basis": "dollars",
+      "points": 0.028340080971659923,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-6",
+      "bucket": "2026-12-08T17:05:00Z",
+      "model": "example-model-d",
+      "tokens": {
+        "input": 107,
+        "output": 207,
+        "cache_read": 3007,
+        "cache_write_5m": 47,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 9,
+      "usd": 0.4,
+      "basis": "dollars",
+      "points": 0.032388663967611336,
+      "assumed": 1.0
+    },
+    {
+      "record": "role-7",
+      "bucket": "2026-12-08T18:00:00Z",
+      "model": "claude-opus-5-5",
+      "tokens": {
+        "input": 156,
+        "output": 1928,
+        "cache_read": 156250,
+        "cache_write_5m": 12152,
+        "cache_write_1h": 1388
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "max",
+      "calls": 10,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.008531192051362525
+    },
+    {
+      "record": "role-7",
+      "bucket": "2026-12-08T18:05:00Z",
+      "model": "claude-opus-5-5",
+      "tokens": {
+        "input": 156,
+        "output": 1929,
+        "cache_read": 156250,
+        "cache_write_5m": 12153,
+        "cache_write_1h": 1389
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "max",
+      "calls": 10,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.008533462956469992
+    },
+    {
+      "record": "role-7",
+      "bucket": "2026-12-08T18:10:00Z",
+      "model": "claude-opus-5-5",
+      "tokens": {
+        "input": 156,
+        "output": 1929,
+        "cache_read": 156251,
+        "cache_write_5m": 12152,
+        "cache_write_1h": 1389
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "max",
+      "calls": 10,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.00853322033572201
+    },
+    {
+      "record": "role-7",
+      "bucket": "2026-12-08T18:15:00Z",
+      "model": "claude-opus-5-5",
+      "tokens": {
+        "input": 156,
+        "output": 1929,
+        "cache_read": 156250,
+        "cache_write_5m": 12153,
+        "cache_write_1h": 1389
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "max",
+      "calls": 10,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.008533462956469992
+    },
+    {
+      "record": "role-7",
+      "bucket": "2026-12-08T18:20:00Z",
+      "model": "claude-opus-5-5",
+      "tokens": {
+        "input": 156,
+        "output": 1929,
+        "cache_read": 156251,
+        "cache_write_5m": 12153,
+        "cache_write_1h": 1388
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "max",
+      "calls": 10,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.008533220335722012
+    },
+    {
+      "record": "role-7",
+      "bucket": "2026-12-08T18:25:00Z",
+      "model": "claude-opus-5-5",
+      "tokens": {
+        "input": 156,
+        "output": 1929,
+        "cache_read": 156250,
+        "cache_write_5m": 12152,
+        "cache_write_1h": 1389
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "max",
+      "calls": 10,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.008533209781238416
+    },
+    {
+      "record": "role-7",
+      "bucket": "2026-12-08T18:30:00Z",
+      "model": "claude-opus-5-5",
+      "tokens": {
+        "input": 63,
+        "output": 772,
+        "cache_read": 62501,
+        "cache_write_5m": 4862,
+        "cache_write_1h": 556
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "max",
+      "calls": 4,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.003414605369207209
+    }
+  ],
+  "hourly": [
+    {
+      "hour": "2026-12-08T17:00:00Z",
+      "points_tokens": 0.01226422930172025,
+      "points_dollars": 0.7368421052631579,
+      "points": 0.7491063345648781,
+      "unpriced_calls": 0
+    },
+    {
+      "hour": "2026-12-08T18:00:00Z",
+      "points_tokens": 0.05461237378619215,
+      "points_dollars": 0.0,
+      "points": 0.05461237378619215,
+      "unpriced_calls": 0
+    }
+  ],
+  "compare": {
+    "result": "not_compared",
+    "reader_token_points": null,
+    "publisher_token_points": 0.0668766030879124
+  }
+}

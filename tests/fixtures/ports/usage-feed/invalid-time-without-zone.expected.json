@@ -1,0 +1,6 @@
+{
+  "case": "invalid-time-without-zone",
+  "is_feed": false,
+  "reason": "A time is UTC with a Z.",
+  "fails_at": "usage_feed.records[0].spans[0][0]"
+}

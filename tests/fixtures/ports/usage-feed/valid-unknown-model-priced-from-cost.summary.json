@@ -1,0 +1,58 @@
+{
+  "title": "Example summary",
+  "billing": "api",
+  "counts": {
+    "trials": 3,
+    "passed": 2
+  },
+  "note": "Keys outside usage_feed are not read.",
+  "usage_feed": {
+    "v": 1,
+    "group": "20261208T150000Z-dd78cd",
+    "billing": "subscription",
+    "tags": {
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "without",
+      "effort": "medium"
+    },
+    "records": [
+      {
+        "id": "agent",
+        "calls": 4,
+        "spans": [
+          [
+            "2026-12-08T15:00:00Z",
+            "2026-12-08T15:02:00Z"
+          ]
+        ],
+        "usage": [
+          {
+            "model": "claude-opus-4-8",
+            "cost_usd": 1.25,
+            "tokens": {
+              "input": 800,
+              "output": 2600,
+              "cache_read": 100000,
+              "cache_write_5m": 9000
+            }
+          },
+          {
+            "model": "claude-opus-5-5",
+            "cost_usd": 0.9,
+            "tokens": {
+              "input": 100,
+              "output": 300,
+              "cache_read": 20000,
+              "cache_write_1h": 1000
+            }
+          }
+        ]
+      }
+    ],
+    "publisher": {
+      "table": "2026-11-20",
+      "token_points": 0.0010269646300867987
+    }
+  }
+}

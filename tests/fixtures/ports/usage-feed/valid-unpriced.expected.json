@@ -1,0 +1,62 @@
+{
+  "case": "valid-unpriced",
+  "is_feed": true,
+  "counted": true,
+  "group": "20261208T160000Z-ee90ef",
+  "session": null,
+  "place": null,
+  "table": "2026-11-20",
+  "usd_per_point": 12.35,
+  "rows": [
+    {
+      "record": "agent",
+      "bucket": "2026-12-08T16:00:00Z",
+      "model": "claude-opus-5-5",
+      "tokens": {
+        "input": 10,
+        "output": 2000,
+        "cache_read": 5000,
+        "cache_write_5m": 0,
+        "cache_write_1h": 0
+      },
+      "subject": "",
+      "target": "",
+      "arm": "",
+      "effort": "",
+      "calls": 2,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.0035852150399370273
+    },
+    {
+      "record": "agent",
+      "bucket": "2026-12-08T16:00:00Z",
+      "model": "example-model-x",
+      "tokens": {
+        "input": 700,
+        "output": 1500,
+        "cache_read": 100,
+        "cache_write_5m": 0,
+        "cache_write_1h": 0
+      },
+      "subject": "",
+      "target": "",
+      "arm": "",
+      "effort": "",
+      "calls": 1,
+      "usd": null,
+      "basis": "none",
+      "points": null
+    }
+  ],
+  "hourly": [
+    {
+      "hour": "2026-12-08T16:00:00Z",
+      "points_tokens": 0.0035852150399370273,
+      "points_dollars": 0.0,
+      "points": 0.0035852150399370273,
+      "unpriced_calls": 1
+    }
+  ],
+  "compare": null
+}

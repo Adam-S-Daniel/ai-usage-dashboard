@@ -1,0 +1,6 @@
+{
+  "case": "limit-model-named-twice",
+  "is_feed": false,
+  "reason": "claude-opus-5-5[1m] and claude-opus-5-5 are one model once the bracket suffix is removed; a record names a model once.",
+  "rule": "model-twice"
+}

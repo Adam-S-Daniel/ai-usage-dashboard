@@ -1,0 +1,133 @@
+{
+  "case": "valid-multi-span-sharing",
+  "is_feed": true,
+  "counted": true,
+  "group": "20261208T130000Z-bb34ef",
+  "session": null,
+  "place": null,
+  "table": "2026-11-20",
+  "usd_per_point": 12.35,
+  "rows": [
+    {
+      "record": "agent",
+      "bucket": "2026-12-08T11:55:00Z",
+      "model": "claude-opus-5-5",
+      "tokens": {
+        "input": 601,
+        "output": 4670,
+        "cache_read": 547905,
+        "cache_write_5m": 24623,
+        "cache_write_1h": 3004
+      },
+      "subject": "guidance",
+      "target": "example-section",
+      "arm": "without",
+      "effort": "xhigh",
+      "calls": 3,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.021218129978680937
+    },
+    {
+      "record": "agent",
+      "bucket": "2026-12-08T11:55:00Z",
+      "model": "claude-sonnet-5-5",
+      "tokens": {
+        "input": 199,
+        "output": 1200,
+        "cache_read": 12612,
+        "cache_write_5m": 1501,
+        "cache_write_1h": 0
+      },
+      "subject": "guidance",
+      "target": "example-section",
+      "arm": "without",
+      "effort": "xhigh",
+      "calls": 0,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.0019969795539274697
+    },
+    {
+      "record": "agent",
+      "bucket": "2026-12-08T12:00:00Z",
+      "model": "claude-opus-5-5",
+      "tokens": {
+        "input": 400,
+        "output": 3107,
+        "cache_read": 364440,
+        "cache_write_5m": 16379,
+        "cache_write_1h": 1999
+      },
+      "subject": "guidance",
+      "target": "example-section",
+      "arm": "without",
+      "effort": "xhigh",
+      "calls": 3,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.014115135020171565
+    },
+    {
+      "record": "agent",
+      "bucket": "2026-12-08T12:00:00Z",
+      "model": "claude-sonnet-5-5",
+      "tokens": {
+        "input": 134,
+        "output": 799,
+        "cache_read": 8389,
+        "cache_write_5m": 1000,
+        "cache_write_1h": 0
+      },
+      "subject": "guidance",
+      "target": "example-section",
+      "arm": "without",
+      "effort": "xhigh",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.001330023980738769
+    },
+    {
+      "record": "judge",
+      "bucket": "2026-12-08T12:05:00Z",
+      "model": "claude-haiku-5-5",
+      "tokens": {
+        "input": 4000,
+        "output": 900,
+        "cache_read": 30000,
+        "cache_write_5m": 2000,
+        "cache_write_1h": 0
+      },
+      "subject": "guidance",
+      "target": "example-section",
+      "arm": "without",
+      "effort": "low",
+      "calls": 2,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.0006616445787801286
+    }
+  ],
+  "hourly": [
+    {
+      "hour": "2026-12-08T11:00:00Z",
+      "points_tokens": 0.023215109532608406,
+      "points_dollars": 0.0,
+      "points": 0.023215109532608406,
+      "unpriced_calls": 0
+    },
+    {
+      "hour": "2026-12-08T12:00:00Z",
+      "points_tokens": 0.01610680357969046,
+      "points_dollars": 0.0,
+      "points": 0.01610680357969046,
+      "unpriced_calls": 0
+    }
+  ],
+  "compare": {
+    "result": "match",
+    "reader_token_points": 0.03932191311229886,
+    "publisher_token_points": 0.03932191311229886
+  }
+}

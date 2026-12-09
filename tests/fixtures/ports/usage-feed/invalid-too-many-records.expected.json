@@ -1,0 +1,6 @@
+{
+  "case": "invalid-too-many-records",
+  "is_feed": false,
+  "reason": "More than 8 records is over the cap.",
+  "fails_at": "usage_feed.records"
+}

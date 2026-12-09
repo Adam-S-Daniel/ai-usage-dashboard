@@ -1,0 +1,952 @@
+{
+  "title": "Example summary",
+  "billing": "api",
+  "counts": {
+    "trials": 3,
+    "passed": 2
+  },
+  "note": "Keys outside usage_feed are not read.",
+  "usage_feed": {
+    "v": 1,
+    "group": "20261208T170000Z-ff12ab",
+    "session": "cse_01ExampleSessionJJ",
+    "billing": "subscription",
+    "tags": {
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "max",
+      "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+      "t1": "value 1",
+      "t2": "value 2",
+      "t3": "value 3"
+    },
+    "records": [
+      {
+        "id": "role-0",
+        "calls": 10,
+        "tags": {
+          "r0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+          "r1": "value 1",
+          "r2": "value 2",
+          "r3": "value 3",
+          "r4": "value 4",
+          "r5": "value 5",
+          "r6": "value 6",
+          "r7": "value 7"
+        },
+        "spans": [
+          [
+            "2026-12-08T17:00:00Z",
+            "2026-12-08T17:00:30Z"
+          ]
+        ],
+        "usage": [
+          {
+            "model": "claude-opus-5-5",
+            "tokens": {
+              "input": 100,
+              "output": 200,
+              "cache_read": 3000,
+              "cache_write_5m": 40
+            }
+          },
+          {
+            "model": "claude-sonnet-5-5",
+            "tokens": {
+              "input": 101,
+              "output": 201,
+              "cache_read": 3001,
+              "cache_write_5m": 41
+            }
+          },
+          {
+            "model": "claude-haiku-5-5",
+            "tokens": {
+              "input": 102,
+              "output": 202,
+              "cache_read": 3002,
+              "cache_write_5m": 42
+            }
+          },
+          {
+            "model": "claude-fable-5-2",
+            "tokens": {
+              "input": 103,
+              "output": 203,
+              "cache_read": 3003,
+              "cache_write_5m": 43
+            }
+          },
+          {
+            "model": "example-model-a",
+            "tokens": {
+              "input": 104,
+              "output": 204,
+              "cache_read": 3004,
+              "cache_write_5m": 44
+            },
+            "cost_usd": 0.25
+          },
+          {
+            "model": "example-model-b",
+            "tokens": {
+              "input": 105,
+              "output": 205,
+              "cache_read": 3005,
+              "cache_write_5m": 45
+            },
+            "cost_usd": 0.30000000000000004
+          },
+          {
+            "model": "example-model-c",
+            "tokens": {
+              "input": 106,
+              "output": 206,
+              "cache_read": 3006,
+              "cache_write_5m": 46
+            },
+            "cost_usd": 0.35000000000000003
+          },
+          {
+            "model": "example-model-d",
+            "tokens": {
+              "input": 107,
+              "output": 207,
+              "cache_read": 3007,
+              "cache_write_5m": 47
+            },
+            "cost_usd": 0.4
+          }
+        ]
+      },
+      {
+        "id": "role-1",
+        "calls": 11,
+        "tags": {
+          "effort": "high"
+        },
+        "spans": [
+          [
+            "2026-12-08T17:01:00Z",
+            "2026-12-08T17:01:30Z"
+          ]
+        ],
+        "usage": [
+          {
+            "model": "claude-opus-5-5",
+            "tokens": {
+              "input": 100,
+              "output": 200,
+              "cache_read": 3000,
+              "cache_write_5m": 40
+            }
+          },
+          {
+            "model": "claude-sonnet-5-5",
+            "tokens": {
+              "input": 101,
+              "output": 201,
+              "cache_read": 3001,
+              "cache_write_5m": 41
+            }
+          },
+          {
+            "model": "claude-haiku-5-5",
+            "tokens": {
+              "input": 102,
+              "output": 202,
+              "cache_read": 3002,
+              "cache_write_5m": 42
+            }
+          },
+          {
+            "model": "claude-fable-5-2",
+            "tokens": {
+              "input": 103,
+              "output": 203,
+              "cache_read": 3003,
+              "cache_write_5m": 43
+            }
+          },
+          {
+            "model": "example-model-a",
+            "tokens": {
+              "input": 104,
+              "output": 204,
+              "cache_read": 3004,
+              "cache_write_5m": 44
+            },
+            "cost_usd": 0.25
+          },
+          {
+            "model": "example-model-b",
+            "tokens": {
+              "input": 105,
+              "output": 205,
+              "cache_read": 3005,
+              "cache_write_5m": 45
+            },
+            "cost_usd": 0.30000000000000004
+          },
+          {
+            "model": "example-model-c",
+            "tokens": {
+              "input": 106,
+              "output": 206,
+              "cache_read": 3006,
+              "cache_write_5m": 46
+            },
+            "cost_usd": 0.35000000000000003
+          },
+          {
+            "model": "example-model-d",
+            "tokens": {
+              "input": 107,
+              "output": 207,
+              "cache_read": 3007,
+              "cache_write_5m": 47
+            },
+            "cost_usd": 0.4
+          }
+        ]
+      },
+      {
+        "id": "role-2",
+        "calls": 12,
+        "tags": {
+          "effort": "high"
+        },
+        "spans": [
+          [
+            "2026-12-08T17:02:00Z",
+            "2026-12-08T17:02:30Z"
+          ]
+        ],
+        "usage": [
+          {
+            "model": "claude-opus-5-5",
+            "tokens": {
+              "input": 100,
+              "output": 200,
+              "cache_read": 3000,
+              "cache_write_5m": 40
+            }
+          },
+          {
+            "model": "claude-sonnet-5-5",
+            "tokens": {
+              "input": 101,
+              "output": 201,
+              "cache_read": 3001,
+              "cache_write_5m": 41
+            }
+          },
+          {
+            "model": "claude-haiku-5-5",
+            "tokens": {
+              "input": 102,
+              "output": 202,
+              "cache_read": 3002,
+              "cache_write_5m": 42
+            }
+          },
+          {
+            "model": "claude-fable-5-2",
+            "tokens": {
+              "input": 103,
+              "output": 203,
+              "cache_read": 3003,
+              "cache_write_5m": 43
+            }
+          },
+          {
+            "model": "example-model-a",
+            "tokens": {
+              "input": 104,
+              "output": 204,
+              "cache_read": 3004,
+              "cache_write_5m": 44
+            },
+            "cost_usd": 0.25
+          },
+          {
+            "model": "example-model-b",
+            "tokens": {
+              "input": 105,
+              "output": 205,
+              "cache_read": 3005,
+              "cache_write_5m": 45
+            },
+            "cost_usd": 0.30000000000000004
+          },
+          {
+            "model": "example-model-c",
+            "tokens": {
+              "input": 106,
+              "output": 206,
+              "cache_read": 3006,
+              "cache_write_5m": 46
+            },
+            "cost_usd": 0.35000000000000003
+          },
+          {
+            "model": "example-model-d",
+            "tokens": {
+              "input": 107,
+              "output": 207,
+              "cache_read": 3007,
+              "cache_write_5m": 47
+            },
+            "cost_usd": 0.4
+          }
+        ]
+      },
+      {
+        "id": "role-3",
+        "calls": 13,
+        "tags": {
+          "effort": "high"
+        },
+        "spans": [
+          [
+            "2026-12-08T17:03:00Z",
+            "2026-12-08T17:03:30Z"
+          ]
+        ],
+        "usage": [
+          {
+            "model": "claude-opus-5-5",
+            "tokens": {
+              "input": 100,
+              "output": 200,
+              "cache_read": 3000,
+              "cache_write_5m": 40
+            }
+          },
+          {
+            "model": "claude-sonnet-5-5",
+            "tokens": {
+              "input": 101,
+              "output": 201,
+              "cache_read": 3001,
+              "cache_write_5m": 41
+            }
+          },
+          {
+            "model": "claude-haiku-5-5",
+            "tokens": {
+              "input": 102,
+              "output": 202,
+              "cache_read": 3002,
+              "cache_write_5m": 42
+            }
+          },
+          {
+            "model": "claude-fable-5-2",
+            "tokens": {
+              "input": 103,
+              "output": 203,
+              "cache_read": 3003,
+              "cache_write_5m": 43
+            }
+          },
+          {
+            "model": "example-model-a",
+            "tokens": {
+              "input": 104,
+              "output": 204,
+              "cache_read": 3004,
+              "cache_write_5m": 44
+            },
+            "cost_usd": 0.25
+          },
+          {
+            "model": "example-model-b",
+            "tokens": {
+              "input": 105,
+              "output": 205,
+              "cache_read": 3005,
+              "cache_write_5m": 45
+            },
+            "cost_usd": 0.30000000000000004
+          },
+          {
+            "model": "example-model-c",
+            "tokens": {
+              "input": 106,
+              "output": 206,
+              "cache_read": 3006,
+              "cache_write_5m": 46
+            },
+            "cost_usd": 0.35000000000000003
+          },
+          {
+            "model": "example-model-d",
+            "tokens": {
+              "input": 107,
+              "output": 207,
+              "cache_read": 3007,
+              "cache_write_5m": 47
+            },
+            "cost_usd": 0.4
+          }
+        ]
+      },
+      {
+        "id": "role-4",
+        "calls": 14,
+        "tags": {
+          "effort": "high"
+        },
+        "spans": [
+          [
+            "2026-12-08T17:04:00Z",
+            "2026-12-08T17:04:30Z"
+          ]
+        ],
+        "usage": [
+          {
+            "model": "claude-opus-5-5",
+            "tokens": {
+              "input": 100,
+              "output": 200,
+              "cache_read": 3000,
+              "cache_write_5m": 40
+            }
+          },
+          {
+            "model": "claude-sonnet-5-5",
+            "tokens": {
+              "input": 101,
+              "output": 201,
+              "cache_read": 3001,
+              "cache_write_5m": 41
+            }
+          },
+          {
+            "model": "claude-haiku-5-5",
+            "tokens": {
+              "input": 102,
+              "output": 202,
+              "cache_read": 3002,
+              "cache_write_5m": 42
+            }
+          },
+          {
+            "model": "claude-fable-5-2",
+            "tokens": {
+              "input": 103,
+              "output": 203,
+              "cache_read": 3003,
+              "cache_write_5m": 43
+            }
+          },
+          {
+            "model": "example-model-a",
+            "tokens": {
+              "input": 104,
+              "output": 204,
+              "cache_read": 3004,
+              "cache_write_5m": 44
+            },
+            "cost_usd": 0.25
+          },
+          {
+            "model": "example-model-b",
+            "tokens": {
+              "input": 105,
+              "output": 205,
+              "cache_read": 3005,
+              "cache_write_5m": 45
+            },
+            "cost_usd": 0.30000000000000004
+          },
+          {
+            "model": "example-model-c",
+            "tokens": {
+              "input": 106,
+              "output": 206,
+              "cache_read": 3006,
+              "cache_write_5m": 46
+            },
+            "cost_usd": 0.35000000000000003
+          },
+          {
+            "model": "example-model-d",
+            "tokens": {
+              "input": 107,
+              "output": 207,
+              "cache_read": 3007,
+              "cache_write_5m": 47
+            },
+            "cost_usd": 0.4
+          }
+        ]
+      },
+      {
+        "id": "role-5",
+        "calls": 15,
+        "tags": {
+          "effort": "high"
+        },
+        "spans": [
+          [
+            "2026-12-08T17:05:00Z",
+            "2026-12-08T17:05:30Z"
+          ]
+        ],
+        "usage": [
+          {
+            "model": "claude-opus-5-5",
+            "tokens": {
+              "input": 100,
+              "output": 200,
+              "cache_read": 3000,
+              "cache_write_5m": 40
+            }
+          },
+          {
+            "model": "claude-sonnet-5-5",
+            "tokens": {
+              "input": 101,
+              "output": 201,
+              "cache_read": 3001,
+              "cache_write_5m": 41
+            }
+          },
+          {
+            "model": "claude-haiku-5-5",
+            "tokens": {
+              "input": 102,
+              "output": 202,
+              "cache_read": 3002,
+              "cache_write_5m": 42
+            }
+          },
+          {
+            "model": "claude-fable-5-2",
+            "tokens": {
+              "input": 103,
+              "output": 203,
+              "cache_read": 3003,
+              "cache_write_5m": 43
+            }
+          },
+          {
+            "model": "example-model-a",
+            "tokens": {
+              "input": 104,
+              "output": 204,
+              "cache_read": 3004,
+              "cache_write_5m": 44
+            },
+            "cost_usd": 0.25
+          },
+          {
+            "model": "example-model-b",
+            "tokens": {
+              "input": 105,
+              "output": 205,
+              "cache_read": 3005,
+              "cache_write_5m": 45
+            },
+            "cost_usd": 0.30000000000000004
+          },
+          {
+            "model": "example-model-c",
+            "tokens": {
+              "input": 106,
+              "output": 206,
+              "cache_read": 3006,
+              "cache_write_5m": 46
+            },
+            "cost_usd": 0.35000000000000003
+          },
+          {
+            "model": "example-model-d",
+            "tokens": {
+              "input": 107,
+              "output": 207,
+              "cache_read": 3007,
+              "cache_write_5m": 47
+            },
+            "cost_usd": 0.4
+          }
+        ]
+      },
+      {
+        "id": "role-6",
+        "calls": 16,
+        "tags": {
+          "effort": "high"
+        },
+        "spans": [
+          [
+            "2026-12-08T17:06:00Z",
+            "2026-12-08T17:06:30Z"
+          ]
+        ],
+        "usage": [
+          {
+            "model": "claude-opus-5-5",
+            "tokens": {
+              "input": 100,
+              "output": 200,
+              "cache_read": 3000,
+              "cache_write_5m": 40
+            }
+          },
+          {
+            "model": "claude-sonnet-5-5",
+            "tokens": {
+              "input": 101,
+              "output": 201,
+              "cache_read": 3001,
+              "cache_write_5m": 41
+            }
+          },
+          {
+            "model": "claude-haiku-5-5",
+            "tokens": {
+              "input": 102,
+              "output": 202,
+              "cache_read": 3002,
+              "cache_write_5m": 42
+            }
+          },
+          {
+            "model": "claude-fable-5-2",
+            "tokens": {
+              "input": 103,
+              "output": 203,
+              "cache_read": 3003,
+              "cache_write_5m": 43
+            }
+          },
+          {
+            "model": "example-model-a",
+            "tokens": {
+              "input": 104,
+              "output": 204,
+              "cache_read": 3004,
+              "cache_write_5m": 44
+            },
+            "cost_usd": 0.25
+          },
+          {
+            "model": "example-model-b",
+            "tokens": {
+              "input": 105,
+              "output": 205,
+              "cache_read": 3005,
+              "cache_write_5m": 45
+            },
+            "cost_usd": 0.30000000000000004
+          },
+          {
+            "model": "example-model-c",
+            "tokens": {
+              "input": 106,
+              "output": 206,
+              "cache_read": 3006,
+              "cache_write_5m": 46
+            },
+            "cost_usd": 0.35000000000000003
+          },
+          {
+            "model": "example-model-d",
+            "tokens": {
+              "input": 107,
+              "output": 207,
+              "cache_read": 3007,
+              "cache_write_5m": 47
+            },
+            "cost_usd": 0.4
+          }
+        ]
+      },
+      {
+        "id": "role-7",
+        "calls": 64,
+        "tags": {
+          "effort": "max"
+        },
+        "spans": [
+          [
+            "2026-12-08T18:00:00Z",
+            "2026-12-08T18:00:29Z"
+          ],
+          [
+            "2026-12-08T18:00:30Z",
+            "2026-12-08T18:00:59Z"
+          ],
+          [
+            "2026-12-08T18:01:00Z",
+            "2026-12-08T18:01:29Z"
+          ],
+          [
+            "2026-12-08T18:01:30Z",
+            "2026-12-08T18:01:59Z"
+          ],
+          [
+            "2026-12-08T18:02:00Z",
+            "2026-12-08T18:02:29Z"
+          ],
+          [
+            "2026-12-08T18:02:30Z",
+            "2026-12-08T18:02:59Z"
+          ],
+          [
+            "2026-12-08T18:03:00Z",
+            "2026-12-08T18:03:29Z"
+          ],
+          [
+            "2026-12-08T18:03:30Z",
+            "2026-12-08T18:03:59Z"
+          ],
+          [
+            "2026-12-08T18:04:00Z",
+            "2026-12-08T18:04:29Z"
+          ],
+          [
+            "2026-12-08T18:04:30Z",
+            "2026-12-08T18:04:59Z"
+          ],
+          [
+            "2026-12-08T18:05:00Z",
+            "2026-12-08T18:05:29Z"
+          ],
+          [
+            "2026-12-08T18:05:30Z",
+            "2026-12-08T18:05:59Z"
+          ],
+          [
+            "2026-12-08T18:06:00Z",
+            "2026-12-08T18:06:29Z"
+          ],
+          [
+            "2026-12-08T18:06:30Z",
+            "2026-12-08T18:06:59Z"
+          ],
+          [
+            "2026-12-08T18:07:00Z",
+            "2026-12-08T18:07:29Z"
+          ],
+          [
+            "2026-12-08T18:07:30Z",
+            "2026-12-08T18:07:59Z"
+          ],
+          [
+            "2026-12-08T18:08:00Z",
+            "2026-12-08T18:08:29Z"
+          ],
+          [
+            "2026-12-08T18:08:30Z",
+            "2026-12-08T18:08:59Z"
+          ],
+          [
+            "2026-12-08T18:09:00Z",
+            "2026-12-08T18:09:29Z"
+          ],
+          [
+            "2026-12-08T18:09:30Z",
+            "2026-12-08T18:09:59Z"
+          ],
+          [
+            "2026-12-08T18:10:00Z",
+            "2026-12-08T18:10:29Z"
+          ],
+          [
+            "2026-12-08T18:10:30Z",
+            "2026-12-08T18:10:59Z"
+          ],
+          [
+            "2026-12-08T18:11:00Z",
+            "2026-12-08T18:11:29Z"
+          ],
+          [
+            "2026-12-08T18:11:30Z",
+            "2026-12-08T18:11:59Z"
+          ],
+          [
+            "2026-12-08T18:12:00Z",
+            "2026-12-08T18:12:29Z"
+          ],
+          [
+            "2026-12-08T18:12:30Z",
+            "2026-12-08T18:12:59Z"
+          ],
+          [
+            "2026-12-08T18:13:00Z",
+            "2026-12-08T18:13:29Z"
+          ],
+          [
+            "2026-12-08T18:13:30Z",
+            "2026-12-08T18:13:59Z"
+          ],
+          [
+            "2026-12-08T18:14:00Z",
+            "2026-12-08T18:14:29Z"
+          ],
+          [
+            "2026-12-08T18:14:30Z",
+            "2026-12-08T18:14:59Z"
+          ],
+          [
+            "2026-12-08T18:15:00Z",
+            "2026-12-08T18:15:29Z"
+          ],
+          [
+            "2026-12-08T18:15:30Z",
+            "2026-12-08T18:15:59Z"
+          ],
+          [
+            "2026-12-08T18:16:00Z",
+            "2026-12-08T18:16:29Z"
+          ],
+          [
+            "2026-12-08T18:16:30Z",
+            "2026-12-08T18:16:59Z"
+          ],
+          [
+            "2026-12-08T18:17:00Z",
+            "2026-12-08T18:17:29Z"
+          ],
+          [
+            "2026-12-08T18:17:30Z",
+            "2026-12-08T18:17:59Z"
+          ],
+          [
+            "2026-12-08T18:18:00Z",
+            "2026-12-08T18:18:29Z"
+          ],
+          [
+            "2026-12-08T18:18:30Z",
+            "2026-12-08T18:18:59Z"
+          ],
+          [
+            "2026-12-08T18:19:00Z",
+            "2026-12-08T18:19:29Z"
+          ],
+          [
+            "2026-12-08T18:19:30Z",
+            "2026-12-08T18:19:59Z"
+          ],
+          [
+            "2026-12-08T18:20:00Z",
+            "2026-12-08T18:20:29Z"
+          ],
+          [
+            "2026-12-08T18:20:30Z",
+            "2026-12-08T18:20:59Z"
+          ],
+          [
+            "2026-12-08T18:21:00Z",
+            "2026-12-08T18:21:29Z"
+          ],
+          [
+            "2026-12-08T18:21:30Z",
+            "2026-12-08T18:21:59Z"
+          ],
+          [
+            "2026-12-08T18:22:00Z",
+            "2026-12-08T18:22:29Z"
+          ],
+          [
+            "2026-12-08T18:22:30Z",
+            "2026-12-08T18:22:59Z"
+          ],
+          [
+            "2026-12-08T18:23:00Z",
+            "2026-12-08T18:23:29Z"
+          ],
+          [
+            "2026-12-08T18:23:30Z",
+            "2026-12-08T18:23:59Z"
+          ],
+          [
+            "2026-12-08T18:24:00Z",
+            "2026-12-08T18:24:29Z"
+          ],
+          [
+            "2026-12-08T18:24:30Z",
+            "2026-12-08T18:24:59Z"
+          ],
+          [
+            "2026-12-08T18:25:00Z",
+            "2026-12-08T18:25:29Z"
+          ],
+          [
+            "2026-12-08T18:25:30Z",
+            "2026-12-08T18:25:59Z"
+          ],
+          [
+            "2026-12-08T18:26:00Z",
+            "2026-12-08T18:26:29Z"
+          ],
+          [
+            "2026-12-08T18:26:30Z",
+            "2026-12-08T18:26:59Z"
+          ],
+          [
+            "2026-12-08T18:27:00Z",
+            "2026-12-08T18:27:29Z"
+          ],
+          [
+            "2026-12-08T18:27:30Z",
+            "2026-12-08T18:27:59Z"
+          ],
+          [
+            "2026-12-08T18:28:00Z",
+            "2026-12-08T18:28:29Z"
+          ],
+          [
+            "2026-12-08T18:28:30Z",
+            "2026-12-08T18:28:59Z"
+          ],
+          [
+            "2026-12-08T18:29:00Z",
+            "2026-12-08T18:29:29Z"
+          ],
+          [
+            "2026-12-08T18:29:30Z",
+            "2026-12-08T18:29:59Z"
+          ],
+          [
+            "2026-12-08T18:30:00Z",
+            "2026-12-08T18:30:29Z"
+          ],
+          [
+            "2026-12-08T18:30:30Z",
+            "2026-12-08T18:30:59Z"
+          ],
+          [
+            "2026-12-08T18:31:00Z",
+            "2026-12-08T18:31:29Z"
+          ],
+          [
+            "2026-12-08T18:31:30Z",
+            "2026-12-08T18:31:59Z"
+          ]
+        ],
+        "usage": [
+          {
+            "model": "claude-opus-5-5",
+            "tokens": {
+              "input": 999,
+              "output": 12345,
+              "cache_read": 1000003,
+              "cache_write_5m": 77777,
+              "cache_write_1h": 8888
+            }
+          }
+        ]
+      }
+    ],
+    "publisher": {
+      "table": "2026-11-20",
+      "token_points": 0.0668766030879124
+    }
+  }
+}

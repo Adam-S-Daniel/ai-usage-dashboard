@@ -1,0 +1,53 @@
+{
+  "title": "Example summary",
+  "billing": "api",
+  "counts": {
+    "trials": 3,
+    "passed": 2
+  },
+  "note": "Keys outside usage_feed are not read.",
+  "usage_feed": {
+    "v": 1,
+    "group": "20261208T120000Z-ab12cd",
+    "session": "cse_01ExampleSessionAA",
+    "billing": "subscription",
+    "tags": {
+      "k0": "v",
+      "k1": "v",
+      "k2": "v",
+      "k3": "v",
+      "k4": "v",
+      "k5": "v",
+      "k6": "v",
+      "k7": "v",
+      "k8": "v"
+    },
+    "records": [
+      {
+        "id": "agent",
+        "calls": 3,
+        "spans": [
+          [
+            "2026-12-08T12:00:00Z",
+            "2026-12-08T12:03:10Z"
+          ]
+        ],
+        "usage": [
+          {
+            "model": "claude-opus-5-5[1m]",
+            "cost_usd": 0.42,
+            "tokens": {
+              "input": 1200,
+              "output": 3400,
+              "cache_read": 250000,
+              "cache_write_5m": 12000,
+              "cache_write_1h": 0,
+              "cache_write": 0
+            }
+          }
+        ],
+        "cost_usd": 0.42
+      }
+    ]
+  }
+}

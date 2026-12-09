@@ -1,0 +1,46 @@
+{
+  "case": "valid-single-record",
+  "is_feed": true,
+  "counted": true,
+  "group": "20261208T120000Z-ab12cd",
+  "session": "cse_01ExampleSessionAA",
+  "place": "cloud",
+  "table": "2026-11-20",
+  "usd_per_point": 12.35,
+  "rows": [
+    {
+      "record": "agent",
+      "bucket": "2026-12-08T12:00:00Z",
+      "model": "claude-opus-5-5",
+      "tokens": {
+        "input": 1200,
+        "output": 3400,
+        "cache_read": 250000,
+        "cache_write_5m": 12000,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high",
+      "calls": 3,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.012076209468119613
+    }
+  ],
+  "hourly": [
+    {
+      "hour": "2026-12-08T12:00:00Z",
+      "points_tokens": 0.012076209468119613,
+      "points_dollars": 0.0,
+      "points": 0.012076209468119613,
+      "unpriced_calls": 0
+    }
+  ],
+  "compare": {
+    "result": "match",
+    "reader_token_points": 0.012076209468119613,
+    "publisher_token_points": 0.012076209468119613
+  }
+}

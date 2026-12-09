@@ -1,0 +1,123 @@
+{
+  "case": "valid-at-size-cap",
+  "is_feed": true,
+  "counted": true,
+  "group": "20261208T190000Z-aa00bb",
+  "session": null,
+  "place": null,
+  "table": "2026-11-20",
+  "usd_per_point": 12.35,
+  "rows": [
+    {
+      "record": "role-0",
+      "bucket": "2026-12-08T19:00:00Z",
+      "model": "claude-opus-5-5",
+      "tokens": {
+        "input": 5,
+        "output": 7,
+        "cache_read": 0,
+        "cache_write_5m": 0,
+        "cache_write_1h": 0
+      },
+      "subject": "",
+      "target": "",
+      "arm": "",
+      "effort": "",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 1.4018549176882264e-05
+    },
+    {
+      "record": "role-1",
+      "bucket": "2026-12-08T20:00:00Z",
+      "model": "claude-opus-5-5",
+      "tokens": {
+        "input": 5,
+        "output": 7,
+        "cache_read": 0,
+        "cache_write_5m": 0,
+        "cache_write_1h": 0
+      },
+      "subject": "",
+      "target": "",
+      "arm": "",
+      "effort": "",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 1.4018549176882264e-05
+    },
+    {
+      "record": "role-2",
+      "bucket": "2026-12-08T21:00:00Z",
+      "model": "claude-opus-5-5",
+      "tokens": {
+        "input": 5,
+        "output": 7,
+        "cache_read": 0,
+        "cache_write_5m": 0,
+        "cache_write_1h": 0
+      },
+      "subject": "",
+      "target": "",
+      "arm": "",
+      "effort": "",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 1.4018549176882264e-05
+    },
+    {
+      "record": "role-3",
+      "bucket": "2026-12-08T22:00:00Z",
+      "model": "claude-opus-5-5",
+      "tokens": {
+        "input": 5,
+        "output": 7,
+        "cache_read": 0,
+        "cache_write_5m": 0,
+        "cache_write_1h": 0
+      },
+      "subject": "",
+      "target": "",
+      "arm": "",
+      "effort": "",
+      "calls": 1,
+      "usd": null,
+      "basis": "tokens",
+      "points": 1.4018549176882264e-05
+    }
+  ],
+  "hourly": [
+    {
+      "hour": "2026-12-08T19:00:00Z",
+      "points_tokens": 1.4018549176882264e-05,
+      "points_dollars": 0.0,
+      "points": 1.4018549176882264e-05,
+      "unpriced_calls": 0
+    },
+    {
+      "hour": "2026-12-08T20:00:00Z",
+      "points_tokens": 1.4018549176882264e-05,
+      "points_dollars": 0.0,
+      "points": 1.4018549176882264e-05,
+      "unpriced_calls": 0
+    },
+    {
+      "hour": "2026-12-08T21:00:00Z",
+      "points_tokens": 1.4018549176882264e-05,
+      "points_dollars": 0.0,
+      "points": 1.4018549176882264e-05,
+      "unpriced_calls": 0
+    },
+    {
+      "hour": "2026-12-08T22:00:00Z",
+      "points_tokens": 1.4018549176882264e-05,
+      "points_dollars": 0.0,
+      "points": 1.4018549176882264e-05,
+      "unpriced_calls": 0
+    }
+  ],
+  "compare": null
+}

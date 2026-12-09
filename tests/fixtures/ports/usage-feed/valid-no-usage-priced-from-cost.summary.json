@@ -1,0 +1,59 @@
+{
+  "title": "Example summary",
+  "billing": "api",
+  "counts": {
+    "trials": 3,
+    "passed": 2
+  },
+  "note": "Keys outside usage_feed are not read.",
+  "usage_feed": {
+    "v": 1,
+    "group": "20261208T140000Z-cc56ab",
+    "session": "cse_01ExampleSessionCC",
+    "billing": "subscription",
+    "tags": {
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "advisor"
+    },
+    "records": [
+      {
+        "id": "agent",
+        "calls": 5,
+        "spans": [
+          [
+            "2026-12-08T14:00:20Z",
+            "2026-12-08T14:01:20Z"
+          ]
+        ],
+        "usage": [
+          {
+            "model": "claude-sonnet-5-5",
+            "tokens": {
+              "input": 50,
+              "output": 400,
+              "cache_read": 9000,
+              "cache_write_5m": 700
+            }
+          }
+        ]
+      },
+      {
+        "id": "guard",
+        "calls": 2,
+        "spans": [
+          [
+            "2026-12-08T14:02:00Z",
+            "2026-12-08T14:02:40Z"
+          ],
+          [
+            "2026-12-08T14:04:00Z",
+            "2026-12-08T14:07:00Z"
+          ]
+        ],
+        "cost_usd": 0.3
+      }
+    ]
+  }
+}

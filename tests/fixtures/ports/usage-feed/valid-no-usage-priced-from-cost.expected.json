@@ -1,0 +1,84 @@
+{
+  "case": "valid-no-usage-priced-from-cost",
+  "is_feed": true,
+  "counted": true,
+  "group": "20261208T140000Z-cc56ab",
+  "session": "cse_01ExampleSessionCC",
+  "place": "cloud",
+  "table": "2026-11-20",
+  "usd_per_point": 12.35,
+  "rows": [
+    {
+      "record": "agent",
+      "bucket": "2026-12-08T14:00:00Z",
+      "model": "claude-sonnet-5-5",
+      "tokens": {
+        "input": 50,
+        "output": 400,
+        "cache_read": 9000,
+        "cache_write_5m": 700,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "",
+      "calls": 5,
+      "usd": null,
+      "basis": "tokens",
+      "points": 0.0007249198472294577
+    },
+    {
+      "record": "guard",
+      "bucket": "2026-12-08T14:00:00Z",
+      "model": "",
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cache_read": 0,
+        "cache_write_5m": 0,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "",
+      "calls": 0,
+      "usd": 0.05454545454545454,
+      "basis": "dollars",
+      "points": 0.0044166359955833635,
+      "assumed": 1.0
+    },
+    {
+      "record": "guard",
+      "bucket": "2026-12-08T14:05:00Z",
+      "model": "",
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "cache_read": 0,
+        "cache_write_5m": 0,
+        "cache_write_1h": 0
+      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "",
+      "calls": 2,
+      "usd": 0.24545454545454545,
+      "basis": "dollars",
+      "points": 0.019874861980125138,
+      "assumed": 1.0
+    }
+  ],
+  "hourly": [
+    {
+      "hour": "2026-12-08T14:00:00Z",
+      "points_tokens": 0.0007249198472294577,
+      "points_dollars": 0.024291497975708502,
+      "points": 0.02501641782293796,
+      "unpriced_calls": 0
+    }
+  ],
+  "compare": null
+}

@@ -1,0 +1,90 @@
+{
+  "title": "Example summary",
+  "billing": "api",
+  "counts": {
+    "trials": 3,
+    "passed": 2
+  },
+  "note": "Keys outside usage_feed are not read.",
+  "usage_feed": {
+    "v": 1,
+    "group": "20261208T120000Z-ab12cd",
+    "session": "cse_01ExampleSessionAA",
+    "billing": "subscription",
+    "tags": {
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "high"
+    },
+    "records": [
+      {
+        "id": "agent",
+        "calls": 3,
+        "spans": [
+          [
+            "2026-12-08T12:00:00Z",
+            "2026-12-08T12:03:10Z"
+          ]
+        ],
+        "usage": [
+          {
+            "model": "example-model-0",
+            "tokens": {
+              "input": 1
+            }
+          },
+          {
+            "model": "example-model-1",
+            "tokens": {
+              "input": 1
+            }
+          },
+          {
+            "model": "example-model-2",
+            "tokens": {
+              "input": 1
+            }
+          },
+          {
+            "model": "example-model-3",
+            "tokens": {
+              "input": 1
+            }
+          },
+          {
+            "model": "example-model-4",
+            "tokens": {
+              "input": 1
+            }
+          },
+          {
+            "model": "example-model-5",
+            "tokens": {
+              "input": 1
+            }
+          },
+          {
+            "model": "example-model-6",
+            "tokens": {
+              "input": 1
+            }
+          },
+          {
+            "model": "example-model-7",
+            "tokens": {
+              "input": 1
+            }
+          },
+          {
+            "model": "example-model-8",
+            "tokens": {
+              "input": 1
+            }
+          }
+        ],
+        "cost_usd": 0.42
+      }
+    ]
+  }
+}
