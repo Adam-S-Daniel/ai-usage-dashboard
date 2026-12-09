@@ -6,13 +6,20 @@ set -euo pipefail
 
 known=(/snap/bin/pwsh /usr/bin/pwsh /usr/local/bin/pwsh /opt/microsoft/powershell/7/pwsh "$HOME/.local/powershell/pwsh")
 found() {
-  if command -v pwsh >/dev/null 2>&1; then command -v pwsh; return 0; fi
+  if command -v pwsh >/dev/null 2>&1 && timeout 60 pwsh -NoProfile -Command 1 >/dev/null 2>&1; then command -v pwsh; return 0; fi
   local p
-  for p in "${known[@]}"; do [[ -x "$p" ]] && { printf '%s\n' "$p"; return 0; }; done
+  for p in "${known[@]}"; do
+    if [[ -x "$p" ]] && timeout 60 "$p" -NoProfile -Command 1 >/dev/null 2>&1; then printf '%s\n' "$p"; return 0; fi
+  done
   return 1
 }
 
+# Parallel test processes may both get here; one install at a time, and re-check inside the lock.
+mkdir -p "$HOME/.local"
+exec 9>"$HOME/.local/.ensure-pwsh.lock"
+flock -w 600 9
 if found; then exit 0; fi
+
 
 [[ "$(uname -s)" == Linux ]] || { echo "pwsh not found; install PowerShell 7 for this OS" >&2; exit 1; }
 case "$(uname -m)" in
@@ -29,11 +36,13 @@ tag=v$ver
 dest="$HOME/.local/powershell"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-curl -fsSL -o "$tmp/pwsh.tgz" "https://github.com/PowerShell/PowerShell/releases/download/$tag/powershell-${tag#v}-linux-$arch.tar.gz"
+curl -fsSL --connect-timeout 15 --max-time 300 --retry 2 -o "$tmp/pwsh.tgz" "https://github.com/PowerShell/PowerShell/releases/download/$tag/powershell-${tag#v}-linux-$arch.tar.gz"
+staging=$(mktemp -d "$HOME/.local/powershell.XXXXXX")
+trap 'rm -rf "$tmp" "$staging"' EXIT
+tar -xzf "$tmp/pwsh.tgz" -C "$staging"
+chmod +x "$staging/pwsh"
 rm -rf "$dest"
-mkdir -p "$dest"
-tar -xzf "$tmp/pwsh.tgz" -C "$dest"
-chmod +x "$dest/pwsh"
+mv "$staging" "$dest"
 mkdir -p "$HOME/.local/bin"
 ln -sf "$dest/pwsh" "$HOME/.local/bin/pwsh"
 printf '%s\n' "$dest/pwsh"
