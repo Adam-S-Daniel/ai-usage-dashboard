@@ -3359,8 +3359,8 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
             $st.rows.Count | Should -Be 2
             $used = @($st.rows.Keys | ForEach-Object { $st.agents[$_.Split('|')[2]] })
             Get-Tested $used | Should -Be 'agent:skill/sample-skill/with judge:skill/sample-skill/with'
-            (@($st.evals.runs.Values | ForEach-Object { $_.f }) -join ' ') | Should -Be '2'
-            $st.evals.forms['k1'] | Should -Be 2
+            (@($st.evals.runs.Values | ForEach-Object { $_.f }) -join ' ') | Should -Be '3'
+            $st.evals.forms['k1'] | Should -Be 3
             # And not again: the file is as it was read.
             Mock -ModuleName Timeline Add-EvalSummary { }
             Read-Runs $st (New-FolderRoot $dir) | Should -Be $true
@@ -3385,7 +3385,7 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
             Mock -ModuleName Timeline Add-EvalSummary { }
             Read-Runs $st (New-GitRoot $repo $dir) | Should -Be $true
             Should -Invoke -ModuleName Timeline Add-EvalSummary -Times 0 -Exactly
-            $st.evals.forms['k1'] | Should -Be 2
+            $st.evals.forms['k1'] | Should -Be 3
         }
         It 'goes on with a filing-again that a run''s time cut short, and counts nothing twice meanwhile' {
             $dir = New-Dir
@@ -3446,7 +3446,7 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
             Get-Sum $st | Should -Be $script:One
             Get-Tested $st.agents.Values | Should -Be 'agent:// judge://'
             # The source is marked as read in this form all the same, so it is not read from its start on every run.
-            $st.evals.forms['k1'] | Should -Be 2
+            $st.evals.forms['k1'] | Should -Be 3
         }
     }
 
@@ -4252,6 +4252,294 @@ Describe 'Eval runs: the usage feed block, read beside the legacy parser (shadow
             $without = @(Get-EvalRunRoots -Settings ([pscustomobject]@{ evalRuns = @([pscustomobject]@{ path = $dir }) }) -ConfigDir (New-Dir))[0]
             $with.Remove('feed_name')
             ($with | ConvertTo-Json -Compress) | Should -Be ($without | ConvertTo-Json -Compress)
+        }
+    }
+
+    Context 'The counts by a source''s name' {
+        BeforeAll {
+            # One summary read from a named (or unnamed) source into a state.
+            function Read-Named([string]$Json, $State, [string]$Name, [string]$Folder = (New-Dir), [string]$Key = 'k1', [string]$Rel = 'results/r1/a/summary.json', [int]$Minute = 0) {
+                Write-ShadowFile $Folder $Rel $Json $Minute
+                $root = @{ name = 'eval runs'; kind = 'folder'; key = $Key; place = 'windows'; path = $Folder; ok = $true }
+                if ($Name) { $root['feed_name'] = $Name }
+                Update-EvalRuns -State $State -Roots @($root) -Now $script:Now -Days 7 -BudgetSeconds 20 | Should -Be $true
+            }
+            function Get-ByName($State, [string]$Name) { $c = $State.feed_shadow.by_name[$Name]; if ($c) { "$($c.files) $($c.mismatched) $($c.not_compared)" } else { 'none' } }
+        }
+        It 'counts the files a named source read, and how many were mismatched or not compared, apart from every other source' {
+            $st = New-TimelineState
+            Read-Named (New-ShadowSummary -Run 'r1') $st 'public-results' -Key 'k1' -Rel 'results/r1/a/summary.json'
+            Read-Named (New-ShadowSummary -Run 'r2' -PointsScale 1.01) $st 'public-results' -Key 'k1' -Rel 'results/r2/a/summary.json'
+            Read-Named (New-ShadowSummary -Run 'r3' -NoPublisher) $st 'public-results' -Key 'k1' -Rel 'results/r3/a/summary.json'
+            Read-Named (New-ShadowSummary -Run 'r4') $st 'private-results' -Key 'k2' -Rel 'results/r4/a/summary.json'
+            Get-ByName $st 'public-results' | Should -Be '3 1 1'
+            Get-ByName $st 'private-results' | Should -Be '1 0 0'
+            # The counters as a whole still say what they said: the by-name counts are a split of them.
+            Get-Counts $st | Should -Be 'compared 4 differing 0 matched 2 mismatched 1 not_compared 1 no_block 0 invalid 0'
+        }
+        It 'counts nothing by name for a source with none, a summary with no block or one that counts for neither side' {
+            $st = New-TimelineState
+            Read-Named (New-ShadowSummary -Run 'r1') $st '' -Key 'k1' -Rel 'results/r1/a/summary.json'
+            Read-Named (New-ShadowSummary -Run 'r2' -NoBlock) $st 'public-results' -Key 'k2' -Rel 'results/r2/a/summary.json'
+            Read-Named (New-ShadowSummary -Run 'r3' -Mutate { param($s) $s.run.billing = 'api'; $s.usage_feed.billing = 'api' }) $st 'public-results' -Key 'k2' -Rel 'results/r3/a/summary.json'
+            Get-ByName $st 'public-results' | Should -Be 'none'
+            @($st.feed_shadow.by_name.Keys).Count | Should -Be 0
+        }
+        It 'counts a file once, for the source that read it first, however often or wherever it is read again' {
+            $st = New-TimelineState; $one = New-Dir; $two = New-Dir
+            Read-Named (New-ShadowSummary) $st 'first' -Folder $one -Key 'k1'
+            Read-Named (New-ShadowSummary) $st 'second' -Folder $two -Key 'k2'
+            Read-Named (New-ShadowSummary) $st 'first' -Folder $one -Key 'k1' -Minute 30
+            Get-ByName $st 'first' | Should -Be '1 0 0'
+            Get-ByName $st 'second' | Should -Be 'none'
+            # And its agents say which source filed them.
+            @($st.agents.Values | ForEach-Object { $_['feed'] } | Select-Object -Unique) -join ' ' | Should -Be 'first'
+        }
+        It 'leaves a run''s entries unnamed under a source with no name, and names none of them for a second source that reads the same run' {
+            $st = New-TimelineState; $one = New-Dir; $two = New-Dir
+            Read-Named (New-ShadowSummary) $st '' -Folder $one -Key 'k1'
+            Read-Named (New-ShadowSummary) $st 'second' -Folder $two -Key 'k2'
+            @($st.agents.Values | Where-Object { $_.ContainsKey('feed') }).Count | Should -Be 0
+            $st.evals.runs.Count | Should -Be 1
+        }
+        It 'files what was filed before the counters knew a name once more, counts it by name once, and leaves the counters as a whole alone' {
+            $dir = New-Dir
+            $st = New-TimelineState
+            Read-Named (New-ShadowSummary) $st '' -Folder $dir
+            Get-Counts $st | Should -Be 'compared 1 differing 0 matched 1 mismatched 0 not_compared 0 no_block 0 invalid 0'
+            # The state as form 2 left it: no name on an entry, a record that says form 2, the source read in form 2.
+            foreach ($a in $st.agents.Values) { $a.Remove('feed') }
+            foreach ($r in $st.evals.runs.Values) { $r.f = 2 }
+            $st.evals.forms['k1'] = 2
+            Read-Named (New-ShadowSummary) $st 'public-results' -Folder $dir
+            Get-ByName $st 'public-results' | Should -Be '1 0 0'
+            Get-Counts $st | Should -Be 'compared 1 differing 0 matched 1 mismatched 0 not_compared 0 no_block 0 invalid 0'
+            @($st.agents.Values | ForEach-Object { $_['feed'] } | Select-Object -Unique) -join ' ' | Should -Be 'public-results'
+            Get-Sum $st | Should -Be '15,20,0,1000,107'
+            # Read once more in this form, nothing is counted again.
+            $path = Join-Path $dir 'results/r1/a/summary.json'
+            [IO.File]::SetLastWriteTimeUtc($path, [datetime]::new(2026, 10, 4, 11, 20, 0, [DateTimeKind]::Utc))
+            Read-Named (New-ShadowSummary) $st 'public-results' -Folder $dir -Minute 20
+            Get-ByName $st 'public-results' | Should -Be '1 0 0'
+        }
+        It 'keeps the counts by name when the state is saved' {
+            $st = New-TimelineState
+            Read-Named (New-ShadowSummary -PointsScale 1.01) $st 'public-results'
+            $path = Join-Path (New-Dir) 'state.json'
+            Save-TimelineState $st $path
+            Get-ByName (Read-TimelineState $path) 'public-results' | Should -Be '1 1 0'
+        }
+    }
+
+    Context 'usage-hourly.json' {
+        BeforeAll {
+            $script:PortDir = Join-Path $PSScriptRoot '../../tests/fixtures/ports/account-export'
+            $script:HourNow = [datetimeoffset]'2026-10-04T12:00:00Z'
+            # ConvertFrom-Json reads a time as a time: back to the text the file holds.
+            function Get-Iso($Value) { if ($Value -is [datetime]) { $Value.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') } else { $Value } }
+            function ConvertTo-Hour([string]$At) { $t = ConvertTo-Epoch $At; [datetimeoffset]::FromUnixTimeSeconds($t - $t % 3600).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ') }
+            # A summary like New-ShadowSummary's, moved to another day and hour (its agent call ends at :01:30, its judge's at :07:10). With
+            # -DollarJudge the judge kept only what its call cost: priced from dollars, in the block and in the summary alike.
+            # -Scale multiplies the agent's token counts, so that a run holds points worth reading.
+            function New-AtSummary([string]$Run, [string]$Day, [string]$Hour, [long]$Scale = 10000, [switch]$DollarJudge) {
+                $json = (New-ShadowSummary -Run $Run -Mutate {
+                        param($s)
+                        $m = $s.usage.measured.agent.models['claude-sonnet-5-5']
+                        foreach ($k in 'input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens', 'output_tokens') { $m[$k] = [long]$m[$k] * $Scale }
+                        $s.usage.measured.agent.cache_creation.ephemeral_5m_input_tokens = [long]$s.usage.measured.agent.cache_creation.ephemeral_5m_input_tokens * $Scale
+                        $t = $s.usage_feed.records[0].usage[0].tokens
+                        foreach ($k in 'input', 'output', 'cache_read', 'cache_write_5m') { $t[$k] = [long]$t[$k] * $Scale }
+                        $points = (Get-CallPoints -Weights (Get-TimelineWeights) -Model 'claude-sonnet-5-5' -Tokens ([long[]]@($t.input, $t.cache_write_5m, 0, $t.cache_read, $t.output))).points
+                        if ($DollarJudge) {
+                            $s.usage.measured.judge = [ordered]@{ calls = 1; duration_ms = 10000; num_turns = 1; cost_usd = 0.37; models = $null; cache_creation = $null }
+                            $s.usage_feed.records[1] = [ordered]@{ id = 'judge'; calls = 1; spans = @(, @('2026-10-04T10:07:00Z', '2026-10-04T10:07:10Z')); cost_usd = 0.37 }
+                        }
+                        else { $points += (Get-CallPoints -Weights (Get-TimelineWeights) -Model 'claude-haiku-5-5' -Tokens ([long[]]@(5, 0, 0, 0, 7))).points }
+                        $s.usage_feed.publisher.token_points = $points
+                    }.GetNewClosure())
+                $json -replace '2026-10-04T10:', "${Day}T${Hour}:"
+            }
+            # The scenario: two named sources and one without a name; transcripts of the machine's own; a meter that says where
+            # the weeks of the page begin (resets on Monday the 28th and Monday the 5th, 17:00 UTC).
+            function Invoke-HourScenario([string]$Dir, [switch]$NoExport) {
+                $public = Join-Path $Dir 'public'; $other = Join-Path $Dir 'other'; $plain = Join-Path $Dir 'plain'
+                $files = @(
+                    @($public, 'results/r-a/x/a/summary.json', (New-AtSummary 'r-a' '2026-09-24' '14' -Scale 8000)),
+                    @($public, 'results/r-b/x/a/summary.json', (New-AtSummary 'r-b' '2026-09-30' '09' -Scale 12000)),
+                    @($public, 'results/r-c/x/a/summary.json', (New-AtSummary 'r-c' '2026-10-02' '20' -Scale 9000 -DollarJudge)),
+                    @($public, 'results/r-d/x/a/summary.json', (New-AtSummary 'r-d' '2026-10-03' '22' -Scale 15000)),
+                    @($other, 'results/r-g/x/a/summary.json', (New-AtSummary 'r-g' '2026-10-01' '12' -Scale 7000)),
+                    @($plain, 'results/r-e/x/a/summary.json', (New-AtSummary 'r-e' '2026-10-01' '03' -Scale 5000)),
+                    # The same run as r-b, found by the source with no name too: counted once, for the first source to read it.
+                    @($plain, 'results/r-b/x/a/summary.json', (New-AtSummary 'r-b' '2026-09-30' '09' -Scale 12000)))
+                foreach ($f in $files) { Write-ShadowFile $f[0] $f[1] $f[2] }
+                $projects = Join-Path $Dir 'projects'
+                Write-Lines (Join-Path $projects 'p/session-aaaa.jsonl') (New-Call -Request 'q1' -Time '2026-09-24T15:01:00Z' -Read 3000000), (New-Call -Request 'q2' -Time '2026-09-30T10:01:00Z' -Read 2000000), (New-Call -Request 'q3' -Time '2026-10-03T22:30:00Z' -Output 70000 -Read 4000000)
+                $state = New-TimelineState
+                $state.meter[[string](ConvertTo-Epoch '2026-09-25T10:00:00Z')] = @(20.0, $null, (ConvertTo-Epoch '2026-09-28T17:00:00Z'))
+                $state.meter[[string](ConvertTo-Epoch '2026-10-03T10:00:00Z')] = @(50.0, $null, (ConvertTo-Epoch '2026-10-05T17:00:00Z'))
+                Save-TimelineState $state (Join-Path $Dir 'timeline-state.json')
+                $export = Join-Path $Dir 'export'
+                $config = [pscustomobject]@{ key = 'A' * 43; gistId = 'abc'; timeline = [pscustomobject]@{ days = 7; evalRuns = @(
+                            [pscustomobject]@{ path = $public; name = 'public-results' }, [pscustomobject]@{ path = $other; name = 'other-results' }, [pscustomobject]@{ path = $plain }) } }
+                if (-not $NoExport) { $config | Add-Member export ([pscustomobject]@{ dir = $export }) }
+                $roots = @(@{ name = 'windows'; path = $projects; ok = $true })
+                $sent = [Collections.Generic.List[object]]::new()
+                $publish = { param($Id, $Files) $sent.Add($Files) }.GetNewClosure()
+                Invoke-AiUsageTimeline -ConfigDir $Dir -Config $config -Now $script:HourNow -Roots $roots -Publish $publish
+                @{ export = $export; sent = $sent.Count; config = $config; roots = $roots; publish = $publish }
+            }
+            function Get-DocRows($Doc) { @($Doc.rows | Where-Object { $null -ne $_[11] -and -not ($_.Count -gt 19 -and $null -ne $_[19]) }) }
+            $script:Close = { param($A, $B) [Math]::Abs([double]$A - [double]$B) -le 1e-9 * [Math]::Max(1.0, [Math]::Max([Math]::Abs([double]$A), [Math]::Abs([double]$B))) }
+        }
+
+        It 'writes, at a publish, the points of the open weeks by UTC hour, for the logs and for each named source' {
+            $dir = New-Dir
+            $run = Invoke-HourScenario $dir
+            $run.sent | Should -Be 1
+            $file = Join-Path $run.export 'usage-hourly.json'
+            @(Get-ChildItem -LiteralPath $run.export -Force).Name -join ',' | Should -Be 'usage-hourly.json'
+            $text = [IO.File]::ReadAllText($file)
+            $text.EndsWith("`n") | Should -Be $true
+            $x = $text | ConvertFrom-Json -AsHashtable
+            $doc = Get-Content -Raw (Join-Path $dir 'timeline.json') | ConvertFrom-Json -AsHashtable -Depth 20
+            ($x.Keys | Sort-Object) -join ' ' | Should -Be 'complete feeds from generated_at logged readings schema tables to'
+            $x.schema | Should -Be 1
+            (Get-Iso $x.generated_at) | Should -Be '2026-10-04T12:00:00Z'
+            (Get-Iso $x.from) | Should -Be '2026-09-21T00:00:00Z'
+            (Get-Iso $x.to) | Should -Be '2026-10-04T12:00:00Z'
+            $x.complete | Should -Be $true
+            $x.tables.Count | Should -Be 1
+            "$($x.tables[0].id) $($x.tables[0].usd_per_point) $(Get-Iso $x.tables[0].from)" | Should -Be '2026-11-20 12.35 2026-09-21T00:00:00Z'
+            ($x.feeds.Keys | Sort-Object) -join ' ' | Should -Be 'other-results public-results'
+            # Every hour is a whole UTC hour, in order, with points.
+            foreach ($h in @($x.logged.Keys) + @($x.feeds.Values | ForEach-Object { $_.by_hour.Keys })) { $h | Should -Match '^2026-\d\d-\d\dT\d\d:00:00Z$' }
+            @($x.logged.Keys) -join ',' | Should -Be ((@($x.logged.Keys) | Sort-Object) -join ',')
+            # The logs' hours add up to the document's own unscaled points, for the whole span.
+            $rows = Get-DocRows $doc
+            $rows.Count | Should -BeGreaterThan 10
+            $want = ($rows | ForEach-Object { [double]$_[11] } | Measure-Object -Sum).Sum
+            $got = ($x.logged.Values | Measure-Object -Sum).Sum
+            (& $script:Close $got $want) | Should -Be $true -Because "$got for $want"
+            # And hour by hour.
+            $byHour = @{}
+            foreach ($r in $rows) { $h = ConvertTo-Hour ([datetimeoffset]::FromUnixTimeSeconds([long]$r[0]).ToString('o')); $byHour[$h] = [double]$byHour[$h] + [double]$r[11] }
+            $byHour.Count | Should -Be $x.logged.Count
+            foreach ($h in $byHour.Keys) { (& $script:Close $x.logged[$h] $byHour[$h]) | Should -Be $true -Because $h }
+            # A named source holds its own runs' hours only: one at the hour its calls ended, with the transcripts' own use
+            # in the same hour left to the logs.
+            $x.feeds['public-results'].by_hour.Count | Should -Be 4
+            $x.feeds['other-results'].by_hour.Count | Should -Be 1
+            $x.feeds['public-results'].by_hour.Contains('2026-10-03T22:00:00Z') | Should -Be $true
+            ($x.logged['2026-10-03T22:00:00Z'] -gt $x.feeds['public-results'].by_hour['2026-10-03T22:00:00Z']) | Should -Be $true
+            # The unnamed source's run r-e is in the logs and in no feed; r-b is the named source's, though both read it.
+            $x.logged.Contains('2026-10-01T03:00:00Z') | Should -Be $true
+            $x.feeds['public-results'].by_hour.Contains('2026-10-01T03:00:00Z') | Should -Be $false
+            $x.feeds['public-results'].by_hour.Contains('2026-09-30T09:00:00Z') | Should -Be $true
+            $x.feeds['public-results'].files | Should -Be 4
+            "$($x.feeds['other-results'].files) $($x.feeds['other-results'].mismatched) $($x.feeds['other-results'].not_compared)" | Should -Be '1 0 0'
+            "$($x.feeds['public-results'].mismatched) $($x.feeds['public-results'].not_compared) $($x.feeds['public-results'].sealed_weeks)" | Should -Be '0 0 0'
+            "$($x.readings.compared) $($x.readings.disagree)" | Should -Be '0 0'
+        }
+        It 'holds, for a week of a source, the points of that week''s eval runs, and nothing but numbers, times and the source''s own name' {
+            $dir = New-Dir
+            $run = Invoke-HourScenario $dir
+            $text = [IO.File]::ReadAllText((Join-Path $run.export 'usage-hourly.json'))
+            $doc = Get-Content -Raw (Join-Path $dir 'timeline.json') | ConvertFrom-Json -AsHashtable -Depth 20
+            $x = $text | ConvertFrom-Json -AsHashtable
+            # The runs of the named sources, as the harness entries of the document hold them.
+            $harness = @($doc.rows | Where-Object { $_[2] -ge 0 -and $doc.agents[$_[2]].harness -and $null -ne $_[11] })
+            $named = ($x.feeds.Values | ForEach-Object { $_.by_hour.Values } | Measure-Object -Sum).Sum
+            $unnamed = @($harness | Where-Object { $doc.agents[$_[2]].desc -like '* r-e' }) | ForEach-Object { [double]$_[11] } | Measure-Object -Sum
+            (& $script:Close (($harness | ForEach-Object { [double]$_[11] } | Measure-Object -Sum).Sum) ($named + $unnamed.Sum)) | Should -Be $true
+            # Nothing that names anything: no session, run, skill, title, project or path.
+            foreach ($word in 'cse_', 'SAMPLE', 'r-a', 'r-e', 'sample-skill', 'sample-repo', 'session-aaaa', 'SECRET', $dir, 'agent', 'judge') { $text.Contains($word) | Should -Be $false -Because $word }
+        }
+        It 'leaves out what Claude Duet''s credit paid for, a row with no price and what the page infers; adds what the table prices from dollars' {
+            $weights = Get-TimelineWeights
+            $at = [long](ConvertTo-Epoch '2026-10-03T22:10:00Z')
+            $row = { param($t, $agent, $points, $paid) $r = @($t, 0, $agent, 0, 0, 1, 1, 0, 0, 0, 1, $points, 0.0, @(), @(), '', '', 0, 0); if ($null -ne $paid) { $r += @($paid) }; , $r }
+            $doc = @{ complete = $true; rows = @(
+                    (& $row $at -1 1.5 $null), (& $row ($at + 300) -1 2.0 0.4), (& $row ($at + 600) -1 $null $null), (& $row ($at + 4000) 0 0.25 $null), (& $row ($at + 4300) 1 0.125 $null)) }
+            $doc.rows[4] += @($null, 0.5)
+            $x = Get-UsageHourly -State (New-TimelineState) -Doc $doc -AgentFeeds @{ 0 = 'public-results' } -FeedNames @('public-results', 'quiet') -Now $script:HourNow -Days 7 -Weights $weights -SealedWeeks 3
+            ($x.logged.Keys -join ' ') | Should -Be '2026-10-03T22:00:00Z 2026-10-03T23:00:00Z'
+            $x.logged['2026-10-03T22:00:00Z'] | Should -Be 1.5
+            $x.logged['2026-10-03T23:00:00Z'] | Should -Be 0.375
+            ($x.feeds.Keys -join ' ') | Should -Be 'public-results quiet'
+            ($x.feeds['public-results'].by_hour.Keys -join ' ') | Should -Be '2026-10-03T23:00:00Z'
+            $x.feeds['public-results'].by_hour['2026-10-03T23:00:00Z'] | Should -Be 0.25
+            $x.feeds['public-results'].sealed_weeks | Should -Be 3
+            $x.feeds['quiet'].by_hour.Count | Should -Be 0
+            "$($x.feeds['quiet'].files) $($x.feeds['quiet'].mismatched) $($x.feeds['quiet'].not_compared)" | Should -Be '0 0 0'
+        }
+        It 'counts the weeks the sealed-week fill filled from the copies it keeps, and only those' {
+            $archive = Join-Path (New-Dir) 'archive'
+            Get-SealedFillCount $archive | Should -Be 0
+            $keep = Join-Path $archive 'before-eval-fill'; $null = New-Item -ItemType Directory -Force -Path $keep
+            Get-SealedFillCount $archive | Should -Be 0
+            foreach ($n in 'block-2026-09-14.json', 'block-2026-09-21.json', 'block-2026-09-28.json.part', 'block-bad.json', 'notes.txt') { [IO.File]::WriteAllText((Join-Path $keep $n), '{}') }
+            Get-SealedFillCount $archive | Should -Be 2
+        }
+        It 'is written by a publish only, not by a run that did not publish, and never beside no "export" setting' {
+            $dir = New-Dir
+            $first = Invoke-HourScenario $dir
+            $file = Join-Path $first.export 'usage-hourly.json'
+            (Test-Path -LiteralPath $file) | Should -Be $true
+            Remove-Item -LiteralPath $file
+            # Five minutes later nothing is published, so nothing is written.
+            Invoke-AiUsageTimeline -ConfigDir $dir -Config $first.config -Now $script:HourNow.AddMinutes(5) -Roots $first.roots -Publish $first.publish
+            (Test-Path -LiteralPath $file) | Should -Be $false
+            Invoke-AiUsageTimeline -ConfigDir $dir -Config $first.config -Now $script:HourNow.AddMinutes(31) -Roots $first.roots -Publish $first.publish
+            (Test-Path -LiteralPath $file) | Should -Be $true
+            (Get-Iso ([IO.File]::ReadAllText($file) | ConvertFrom-Json).generated_at) | Should -Be '2026-10-04T12:31:00Z'
+            Remove-Item -LiteralPath $file
+            Invoke-AiUsageTimeline -ConfigDir $dir -Config $first.config -Now $script:HourNow.AddMinutes(90) -Roots $first.roots -NoPublish
+            (Test-Path -LiteralPath $file) | Should -Be $false
+            $none = New-Dir
+            $without = Invoke-HourScenario $none -NoExport
+            (Test-Path -LiteralPath $without.export) | Should -Be $false
+        }
+        It 'leaves the old file as it was where it cannot write, says so by the kind of fault alone, and never stops the run' {
+            $dir = New-Dir
+            $first = Invoke-HourScenario $dir
+            $file = Join-Path $first.export 'usage-hourly.json'
+            $before = [IO.File]::ReadAllText($file)
+            Remove-Item -LiteralPath $file; New-Item -ItemType Directory -Path $file | Out-Null
+            $notes = @(Invoke-AiUsageTimeline -ConfigDir $dir -Config $first.config -Now $script:HourNow.AddMinutes(31) -Roots $first.roots -Publish $first.publish 3>&1 | Where-Object { $_ -is [Management.Automation.WarningRecord] })
+            $notes.Count | Should -Be 1
+            "$($notes[0])" | Should -Match '^timeline: usage export \(\w+\)$'
+            "$($notes[0])".Contains($dir) | Should -Be $false
+            @(Get-ChildItem -LiteralPath $first.export -Force).Name -join ',' | Should -Be 'usage-hourly.json'
+            Remove-Item -LiteralPath $file -Recurse
+            $before.Length | Should -BeGreaterThan 100
+        }
+        It 'reports the sealed-week fill''s weeks and the readings the shadow checked' {
+            $dir = New-Dir
+            $keep = Join-Path $dir 'archive/before-eval-fill'; $null = New-Item -ItemType Directory -Force -Path $keep
+            foreach ($n in 'block-2026-09-14.json', 'block-2026-09-21.json') { [IO.File]::WriteAllText((Join-Path $keep $n), '{}') }
+            $run = Invoke-HourScenario $dir
+            $x = [IO.File]::ReadAllText((Join-Path $run.export 'usage-hourly.json')) | ConvertFrom-Json -AsHashtable
+            "$($x.feeds['public-results'].sealed_weeks) $($x.feeds['other-results'].sealed_weeks)" | Should -Be '2 2'
+            $state = Read-TimelineState (Join-Path $dir 'timeline-state.json')
+            $state.feed_shadow.readings_checked = 4; $state.feed_shadow.readings_apart = 1
+            $doc = Get-Content -Raw (Join-Path $dir 'timeline.json') | ConvertFrom-Json -AsHashtable -Depth 20
+            $y = Get-UsageHourly -State $state -Doc $doc -AgentFeeds @{} -FeedNames @() -Now $script:HourNow -Days 7 -Weights (Get-TimelineWeights) -SealedWeeks 0
+            "$($y.readings.compared) $($y.readings.disagree)" | Should -Be '4 1'
+        }
+        It 'is the pair of files the port keeps beside its schema, from the same run' {
+            $dir = New-Dir
+            $run = Invoke-HourScenario $dir
+            $timeline = [IO.File]::ReadAllText((Join-Path $dir 'timeline.json'))
+            $usage = [IO.File]::ReadAllText((Join-Path $run.export 'usage-hourly.json'))
+            if ($env:AIU_WRITE_PORT_FIXTURES) {
+                $null = New-Item -ItemType Directory -Force -Path $script:PortDir
+                [IO.File]::WriteAllText((Join-Path $script:PortDir 'open-weeks.timeline.json'), $timeline, [Text.UTF8Encoding]::new($false))
+                [IO.File]::WriteAllText((Join-Path $script:PortDir 'open-weeks.usage-hourly.json'), $usage, [Text.UTF8Encoding]::new($false))
+            }
+            # One compact line each; the line end after it is the writer's own (a checkout may change it).
+            [IO.File]::ReadAllText((Join-Path $script:PortDir 'open-weeks.usage-hourly.json')).TrimEnd() | Should -Be $usage.TrimEnd()
+            [IO.File]::ReadAllText((Join-Path $script:PortDir 'open-weeks.timeline.json')).TrimEnd() | Should -Be $timeline.TrimEnd()
         }
     }
 }

@@ -763,9 +763,10 @@ $script:EvalModel = '^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,79}\z'
 $script:EvalTarget = '^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}\z'
 $script:EvalArm = '^[A-Za-z0-9][A-Za-z0-9._-]{0,47}\z'
 # The form rows are filed in. 2: a row's agent entry says what its run tested and in which arm, and a row keeps the
-# dollars its summary records beside its tokens. A summary filed in an earlier form is filed again as it is read
+# dollars its summary records beside its tokens. 3: an agent entry also says which named source filed its run (`feed`,
+# for the account export, docs/ports/account-export.md). A summary filed in an earlier form is filed again as it is read
 # (Add-EvalSummary), and every source is read once more for that (Update-EvalRuns).
-$script:EvalForm = 2
+$script:EvalForm = 3
 # The most dollars one role of one trial is taken to have cost: a figure beyond it is no cost of a call.
 $script:EvalMaxDollars = 10000.0
 # The harness writes three roles, at most 32 calls and under 64 KiB a summary (its USAGE_ROLES, USAGE_MAX_CALLS and
@@ -782,8 +783,8 @@ $script:EvalMaxRows = 200
 # is fetched at most every "everyMinutes" (15). A folder that is gone is left out; a stopped WSL distro leaves its
 # folder for a later run.
 # An entry may also have a "name", a slug of 32 characters at most (`^[a-z][a-z0-9-]{0,31}$`) that no other entry has,
-# kept on its root as `feed_name`. Nothing reads it yet: it is for the account export (skills-evals#1265, section 4.5).
-# A name that is not one is left out with a warning, and the source is read all the same.
+# kept on its root as `feed_name`. It names the source in the account export (usage-hourly.json, Export-UsageHourly);
+# a source without one is read all the same and is not exported. A name that is not a slug is left out with a warning.
 function Get-EvalRunRoots {
     param($Settings, [string]$ConfigDir, [scriptblock]$ResolveWsl = { param($Dir) Resolve-WslFolder $Dir })
     $read = 0; $named = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -1367,15 +1368,34 @@ function Get-FeedShadow($State) {
     # Under strict mode a key that is not there cannot be asked for as a property.
     foreach ($name in 'since', 'last_differing') { if (-not $s.Contains($name)) { $s[$name] = $null } }
     foreach ($name in 'examples', 'pending') { if ($s[$name] -isnot [Collections.IList]) { $s[$name] = @() } }
+    # By the source's name (an `evalRuns` entry's `name`): the counted files, and how many of them were mismatched or not compared.
+    if ($s['by_name'] -isnot [Collections.IDictionary]) { $s['by_name'] = @{} }
     $s
+}
+
+# One counted file's result for the source that read it. `compare` is what ConvertFrom-UsageFeed says of the publisher's figure.
+function Add-FeedByName($Shadow, [string]$FeedName, $Compare) {
+    $by = $Shadow['by_name']
+    if ($by -isnot [Collections.IDictionary]) { $by = @{}; $Shadow['by_name'] = $by }
+    $c = $by[$FeedName]
+    if ($c -isnot [Collections.IDictionary]) { $c = @{ files = 0; mismatched = 0; not_compared = 0 }; $by[$FeedName] = $c }
+    $c.files++
+    if ($Compare -ceq 'mismatched') { $c.mismatched++ } elseif ($Compare -cne 'match') { $c.not_compared++ }
 }
 
 # Reads the block of one file beside what the legacy parser made of it ($Legacy, $null when it made nothing) and counts.
 # Never files a row, and never fails the read of a file: a fault is counted and nothing else is said of it.
 function Add-FeedShadow {
-    param($State, [string]$Text, $Legacy, [long]$Now)
+    param($State, [string]$Text, $Legacy, [long]$Now, [string]$FeedName, [switch]$ByNameOnly)
     try {
         $s = Get-FeedShadow $State
+        # Only the count by source, for a file the whole counters have read already.
+        if ($ByNameOnly) {
+            if (-not $Text.Contains('"usage_feed"')) { return }
+            $one = ConvertFrom-UsageFeed -Text $Text
+            if ($one -and $one.counted) { Add-FeedByName $s $FeedName $one.compare }
+            return
+        }
         # A file that does not name a block anywhere is the cheap case: a summary from before the publisher wrote one.
         if (-not $Text.Contains('"usage_feed"')) { if ($Legacy) { $s.no_block++ }; return }
         $feed = ConvertFrom-UsageFeed -Text $Text
@@ -1390,7 +1410,10 @@ function Add-FeedShadow {
             if (@($s.examples).Count -lt $script:FeedMaxExamples) { $s.examples = @($s.examples) + @(@{ run = [string]$feed.run; kind = $why; at = $Now }) }
         }
         # No publisher figure is a file that was not compared (the port's R11), though the result says nothing then.
-        if ($feed.counted) { $s[$(switch ($feed.compare) { 'match' { 'matched' } 'mismatched' { 'mismatched' } default { 'not_compared' } })]++ }
+        if ($feed.counted) {
+            $s[$(switch ($feed.compare) { 'match' { 'matched' } 'mismatched' { 'mismatched' } default { 'not_compared' } })]++
+            if ($FeedName) { Add-FeedByName $s $FeedName $feed.compare }
+        }
         # Readings wait for the meter to be read after them (Test-FeedReadings); an old one waits for nothing.
         if ($feed.counted) {
             foreach ($r in $feed.readings) {
@@ -1517,11 +1540,12 @@ function Remove-EvalPlace($State, [string]$Where, [long]$From) {
 }
 
 # One summary's text into the state. $RelPath is its path under its root, with forward slashes; $Source is the root's
-# key; $Place is where a folder root is (windows, wsl, linux), nothing for the clone. `evals.runs` holds what each
+# key; $Place is where a folder root is (windows, wsl, linux), nothing for the clone; $FeedName is the root's `name`
+# (Get-EvalRunRoots), nothing for a source with none. `evals.runs` holds what each
 # counted summary added, by its run id and text; `evals.paths` what each file stood for when last read (`v` the
 # summary, `s` its place among its run's files); `evals.slots` the summary each such place now holds.
 function Add-EvalSummary {
-    param($State, [string]$Text, [string]$RelPath, [string]$Source, [string]$Place, [long]$From, [long]$Now)
+    param($State, [string]$Text, [string]$RelPath, [string]$Source, [string]$Place, [string]$FeedName, [long]$From, [long]$Now)
     $evals = $State.evals
     $where = Get-EvalPlace $Source $RelPath
     # A byte-order mark is no part of the text: a folder's reader drops it, and git's bytes keep it.
@@ -1530,7 +1554,7 @@ function Add-EvalSummary {
     $sum = ConvertFrom-EvalSummary $Text
     if (-not $sum) {
         # A block the legacy parser has no result for is a difference too (an aggregate that carries one, say).
-        Add-FeedShadow -State $State -Text $Text -Legacy $null -Now $Now
+        Add-FeedShadow -State $State -Text $Text -Legacy $null -Now $Now -FeedName $FeedName
         # No plan-billed trial as it now reads. Its own run's word takes back what the file stood for (billed
         # otherwise, an aggregate); another run's file here leaves the earlier run counted, and so does a text that
         # names no run (cut off half way, not JSON): nothing says the earlier run did not happen. A file that was not
@@ -1559,7 +1583,10 @@ function Add-EvalSummary {
         }
         # A new summary is read by its block too, and the two are compared; only the legacy result is filed. A summary
         # filed in an earlier form is being filed again, not read for the first time.
-        if (-not $filed) { Add-FeedShadow -State $State -Text $Text -Legacy $sum -Now $Now }
+        if (-not $filed) { Add-FeedShadow -State $State -Text $Text -Legacy $sum -Now $Now -FeedName $FeedName }
+        # A summary filed before the counters kept the source's name was counted already, as a whole and not by source:
+        # by source it is counted once, now that the source is known.
+        elseif ($FeedName -and [int](Get-Key $filed 'f') -lt 3) { Add-FeedShadow -State $State -Text $Text -Legacy $null -Now $Now -FeedName $FeedName -ByNameOnly }
         $sid = $sum.session
         if ($sid) {
             # A session no log has named yet still needs a record to be named by; the session list fills it in
@@ -1582,6 +1609,8 @@ function Add-EvalSummary {
                 if ($sum.target) { $State.agents[$aid]['subject'] = $sum.subject; $State.agents[$aid]['target'] = $sum.target }
                 if ($sum.arm) { $State.agents[$aid]['arm'] = $sum.arm }
             }
+            # Which named source filed it, for the account export: the first to, since a run counts once wherever it sits.
+            if ($FeedName -and -not $State.agents[$aid]['feed']) { $State.agents[$aid]['feed'] = $FeedName }
             $key = "$($row.bucket)|$sid|$aid|$($row.model)|$($row.effort)|0"
             Add-RowTokens $State $key $row.k ([int]$row.n)
             $record.r[$key] = @([long]$row.n) + $row.k
@@ -1749,7 +1778,7 @@ function Read-EvalRunRepo {
                 }
                 $pos = $end + 1
                 # One summary that cannot be taken in is left out; the rest are still read.
-                try { Add-EvalSummary -State $State -Text ([Text.Encoding]::UTF8.GetString($all, $pos, [int]$size)) -RelPath ([string]$item.path) -Source ([string]$Root.key) -From $From -Now $Now }
+                try { Add-EvalSummary -State $State -Text ([Text.Encoding]::UTF8.GetString($all, $pos, [int]$size)) -RelPath ([string]$item.path) -Source ([string]$Root.key) -FeedName ([string](Get-Key $Root 'feed_name')) -From $From -Now $Now }
                 catch { $bad++ }
                 $pos += [int]$size + 1
             }
@@ -1810,7 +1839,7 @@ function Read-EvalRunFolder {
         if ($null -ne $text) {
             $rel = $t.path.Substring($base.Length).TrimStart('\', '/') -replace '\\', '/'
             # One whose content cannot be taken in will not read better later: it is left out, and not asked for again.
-            try { Add-EvalSummary -State $State -Text $text -RelPath $rel -Source ([string]$Root.key) -Place ([string](Get-Key $Root 'place')) -From $From -Now $Now }
+            try { Add-EvalSummary -State $State -Text $text -RelPath $rel -Source ([string]$Root.key) -Place ([string](Get-Key $Root 'place')) -FeedName ([string](Get-Key $Root 'feed_name')) -From $From -Now $Now }
             catch { $bad++ }
         }
         $f = Get-FileRecord $State $t.path
@@ -3685,7 +3714,7 @@ function Save-TimelineBlocks {
 
 # Rows keep their numbers unrounded; the page rounds for display.
 function ConvertTo-TimelineDocument {
-    param($State, $Weights, $Cloud, [object[]]$Roots, [bool]$Complete, [datetimeoffset]$Now, [int]$Days = 21, $ContextWindows = @{}, $RoutineAliases, $DuetCredit, [Nullable[long]]$From, [Nullable[long]]$To, $GuidanceVersions)
+    param($State, $Weights, $Cloud, [object[]]$Roots, [bool]$Complete, [datetimeoffset]$Now, [int]$Days = 21, $ContextWindows = @{}, $RoutineAliases, $DuetCredit, [Nullable[long]]$From, [Nullable[long]]$To, $GuidanceVersions, [hashtable]$AgentFeeds)
     # [$from, $until): by default everything from the publish start on; a sealed week names its own.
     $from = if ($null -ne $From) { [long]$From } else { Get-PublishFrom $Now $Days }
     $until = if ($null -ne $To) { [long]$To } else { [long]::MaxValue }
@@ -3754,6 +3783,8 @@ function ConvertTo-TimelineDocument {
                 # Only an eval harness's role says so (see Add-EvalSummary); a subagent, like every older document, leaves it out.
                 if (Get-Key $a 'harness') {
                     $agents[$agents.Count - 1]['harness'] = $true
+                    # The source's name goes to the caller (the account export), never into the document.
+                    if ($null -ne $AgentFeeds -and (Get-Key $a 'feed')) { $AgentFeeds[$agents.Count - 1] = [string]$a['feed'] }
                     # What its run tested, and in which arm, where the summary said: names like any other, so in the
                     # encrypted document only.
                     foreach ($name in 'subject', 'target', 'arm') { if (Get-Key $a $name) { $agents[$agents.Count - 1][$name] = [string]$a[$name] } }
@@ -4130,6 +4161,86 @@ function Send-Timeline {
 
 # config.json "timeline" "contextWindows": {"<model name>": <tokens>}, for a model whose window is not what the page infers
 # (200k, or 1M once a session's call passes 200k). Entries that are not a plain model name and a size are dropped.
+# ---------- the account export: usage-hourly.json ----------
+# config.json "export": {"dir": "<absolute folder>"} (docs/ports/account-export.md), the folder meter-latest.json is
+# written to. At each publish the collector writes, beside it, the points the logs hold per UTC hour for the weeks still
+# open, numbers only: no session, title, routine or other identifier, and no name but the sources' own (an `evalRuns`
+# entry's `name`). Hours, not weeks, so each reader buckets by its own calendar.
+
+# How many weeks the sealed-week fill (tools/fill-sealed-evals.ps1) has filled: its own record is the copy it keeps of
+# each week before it writes the week, in archive/before-eval-fill/. A copy of a week that was not written is removed.
+function Get-SealedFillCount([string]$ArchiveDir) {
+    $dir = Join-Path $ArchiveDir 'before-eval-fill'
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return 0 }
+    @([IO.Directory]::GetFiles($dir) | Where-Object { [IO.Path]::GetFileName($_) -cmatch '^block-\d{4}-\d{2}-\d{2}\.json\z' }).Count
+}
+
+# The file as an ordered table. `logged` is what the Week page's own estimate holds, which `entries()` and `weekModel()`
+# in week.html make of the document's rows: a row at its points (place 11, the weights, unscaled), without one a
+# Claude Duet credit paid for (place 19, which `entries()` drops) and without what the page infers from the meter, which
+# is no row of the document. Cloud routine runs are a list of their own in the document and are not rows. A row the
+# table does not price (no points) adds nothing. $AgentFeeds maps an agent's place in the document to its source's name
+# (ConvertTo-TimelineDocument).
+function Get-UsageHourly {
+    param($State, $Doc, [hashtable]$AgentFeeds, [string[]]$FeedNames, [datetimeoffset]$Now, [int]$Days, $Weights, [int]$SealedWeeks)
+    $logged = @{}
+    $feeds = @{}
+    foreach ($name in $FeedNames) { $feeds[$name] = @{} }
+    foreach ($r in $Doc.rows) {
+        $points = $r[11]
+        if ($null -eq $points) { continue }
+        if ($r.Count -gt 19 -and $null -ne $r[19]) { continue }
+        $hour = [long]$r[0] - [long]$r[0] % 3600
+        $logged[$hour] = [double]$logged[$hour] + [double]$points
+        $ai = [int]$r[2]
+        if ($ai -ge 0 -and $AgentFeeds.ContainsKey($ai)) {
+            $by = $feeds[$AgentFeeds[$ai]]
+            if ($null -ne $by) { $by[$hour] = [double]$by[$hour] + [double]$points }
+        }
+    }
+    $iso = { param([long]$t) [datetimeoffset]::FromUnixTimeSeconds($t).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ') }
+    $hours = { param($Map) $o = [ordered]@{}; foreach ($h in @($Map.Keys | Sort-Object)) { $o[(& $iso $h)] = [double]$Map[$h] }; $o }
+    $shadow = Get-Key $State 'feed_shadow'
+    $byName = Get-Key $shadow 'by_name'
+    $out = [ordered]@{}
+    foreach ($name in @($FeedNames | Sort-Object -CaseSensitive)) {
+        $c = Get-Key $byName $name
+        $out[$name] = [ordered]@{ files = [int](Get-Key $c 'files'); mismatched = [int](Get-Key $c 'mismatched'); not_compared = [int](Get-Key $c 'not_compared')
+            sealed_weeks = $SealedWeeks; by_hour = (& $hours $feeds[$name]) }
+    }
+    $from = Get-PublishFrom $Now $Days
+    [ordered]@{
+        schema = 1; generated_at = & $iso $Now.ToUnixTimeSeconds()
+        tables = @([ordered]@{ id = [string]$Weights.id; usd_per_point = [double]$Weights.usd_per_point; from = (& $iso $from) })
+        from = & $iso $from; to = & $iso $Now.ToUnixTimeSeconds(); complete = [bool]$Doc.complete
+        logged = (& $hours $logged); feeds = $out
+        readings = [ordered]@{ compared = [int](Get-Key $shadow 'readings_checked'); disagree = [int](Get-Key $shadow 'readings_apart') }
+    }
+}
+
+# Written to a temporary file in the folder and renamed over the old one, so a reader sees the old file or the new one
+# and never a part of either. It never fails a run: a fault is one warning that names its kind and nothing it read.
+function Export-UsageHourly {
+    param($Config, $State, $Doc, [hashtable]$AgentFeeds, [object[]]$Roots, [datetimeoffset]$Now, [int]$Days, $Weights, [string]$ArchiveDir)
+    $dir = Get-Key (Get-Key $Config 'export') 'dir'
+    # An invalid folder is said once a run by the meter export (Export-MeterLatest); this one only has nothing to write to.
+    if ($dir -isnot [string] -or -not $dir -or -not [IO.Path]::IsPathRooted($dir)) { return }
+    try {
+        $names = @($Roots | Where-Object { Get-Key $_ 'feed_name' } | ForEach-Object { [string]$_.feed_name })
+        $table = Get-UsageHourly -State $State -Doc $Doc -AgentFeeds $AgentFeeds -FeedNames $names -Now $Now -Days $Days -Weights $Weights -SealedWeeks (Get-SealedFillCount $ArchiveDir)
+        $json = $table | ConvertTo-Json -Depth 6 -Compress
+        $null = [IO.Directory]::CreateDirectory($dir)
+        $path = Join-Path $dir 'usage-hourly.json'
+        $tmp = "$path.tmp"
+        try {
+            [IO.File]::WriteAllText($tmp, "$json`n", [Text.UTF8Encoding]::new($false))
+            [IO.File]::Move($tmp, $path, $true)
+        }
+        finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue } }
+    }
+    catch { Write-Warning "timeline: usage export ($(Get-ErrorKind $_))" }
+}
+
 function Get-ContextWindows($Settings) {
     $out = [ordered]@{}
     $given = Get-Key $Settings 'contextWindows'
@@ -4232,7 +4343,8 @@ function Invoke-AiUsageTimeline {
     }
     # Saved before publishing, so a failed publish never loses what was read.
     Save-TimelineState $state $statePath
-    $doc = ConvertTo-TimelineDocument -State (Get-TimelineView $state) -Weights $weights -Cloud $cloud -Roots $Roots -Complete $complete -Now $Now -Days $days -ContextWindows (Get-ContextWindows $settings) -RoutineAliases (Get-RoutineAliases $settings) -DuetCredit $credit -GuidanceVersions $guidance
+    $agentFeeds = @{}
+    $doc = ConvertTo-TimelineDocument -AgentFeeds $agentFeeds -State (Get-TimelineView $state) -Weights $weights -Cloud $cloud -Roots $Roots -Complete $complete -Now $Now -Days $days -ContextWindows (Get-ContextWindows $settings) -RoutineAliases (Get-RoutineAliases $settings) -DuetCredit $credit -GuidanceVersions $guidance
     # For the main page's card, which the next collector run publishes.
     $duetPath = Join-Path $ConfigDir 'duet-credit.json'
     $summary = Get-DuetCreditSummary $doc $Now
@@ -4245,6 +4357,8 @@ function Invoke-AiUsageTimeline {
     if (-not $key) { throw 'timeline: not published without an encryption key; run Install.ps1' }
     $last = ConvertTo-Epoch $state.last_publish
     if ($null -ne $last -and $Now.ToUnixTimeSeconds() - $last -lt $every * 60 - 30) { return }
+    # Optional (config.json "export"), at each publish and before it, so a gist that cannot be reached leaves it written.
+    Export-UsageHourly -Config $Config -State $state -Doc $doc -AgentFeeds $agentFeeds -Roots $evalRoots -Now $Now -Days $days -Weights $weights -ArchiveDir $archiveDir
     $archive = @{ gist = [string](Get-Key $Config 'archiveGistId'); owner = [string](Get-Key $Config 'archiveOwner') }
     if (-not (Send-Timeline -State $state -Doc $doc -Key $key -GistId ([string](Get-Key $Config 'gistId')) -Publish $Publish -ArchiveDir $archiveDir -Archive $archive)) {
         Save-TimelineState $state $statePath
@@ -4256,4 +4370,4 @@ function Invoke-AiUsageTimeline {
 
 Export-ModuleMember -Function Invoke-AiUsageTimeline, Update-FromStream, Get-ExperimentRoots, Update-EvalRuns, Get-EvalRunRoots, ConvertFrom-EvalSummary, ConvertFrom-UsageFeed, Test-FeedReadings, New-TimelineState, Read-TimelineState, Save-TimelineState, Update-FromTranscript,
     Update-TimelineTranscripts, Remove-OldTimelineData, Update-ServiceGaps, Get-ServiceUsage, Send-Timeline, Update-TimelineMeter, Get-CloudActivity, Get-CloudAliases, Get-CallPoints, Get-TimelineWeights,
-    ConvertTo-TimelineDocument, Get-RoutinePromptRules, Get-RoutineAliases, Update-RoutinePrompts, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Format-TaskLine, Update-TaskLines, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows, Save-TimelineBlocks, Get-WeekStart, Get-PublishFrom, Send-TimelineArchive, Start-ContextRebuild, Get-TimelineView, Get-DuetCredit, Get-ListCost, Get-DuetCreditSummary, Get-DuetReadings, Save-DuetReading, Get-GuidanceFacts, Add-GuidanceEntry, Update-GuidanceVersions, Update-CloudGuidance, Update-SealedGuidance, Update-SealedEvals, Get-TimelineDays
+    ConvertTo-TimelineDocument, Get-RoutinePromptRules, Get-RoutineAliases, Update-RoutinePrompts, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Format-TaskLine, Update-TaskLines, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows, Save-TimelineBlocks, Get-WeekStart, Get-PublishFrom, Send-TimelineArchive, Start-ContextRebuild, Get-TimelineView, Get-DuetCredit, Get-ListCost, Get-DuetCreditSummary, Get-DuetReadings, Save-DuetReading, Get-GuidanceFacts, Add-GuidanceEntry, Update-GuidanceVersions, Update-CloudGuidance, Update-SealedGuidance, Update-SealedEvals, Get-TimelineDays, Get-UsageHourly, Export-UsageHourly, Get-SealedFillCount
