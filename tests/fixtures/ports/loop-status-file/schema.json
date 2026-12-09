@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "loop-status-file.schema.json",
+  "title": "Status file, version 1",
+  "description": "A status document read from a file (see docs/ports/loop-status-file.md). This schema holds what the transport needs: the version and the document's own time. Every other key belongs to the page that draws the document, which checks it and refuses what it cannot draw. Rules a schema cannot state (the 256 KB size cap, how old the time may be) are in docs/ports/loop-status-file.md, 'Checks beyond the schema'.",
+  "type": "object",
+  "required": ["schema", "computed_at"],
+  "properties": {
+    "schema": { "const": 1 },
+    "computed_at": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$" }
+  }
+}

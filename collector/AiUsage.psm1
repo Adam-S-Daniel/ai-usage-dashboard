@@ -652,11 +652,14 @@ function Get-PlatformSource([datetimeoffset]$Now, $Headers, [int]$Days) {
     ConvertTo-PlatformSource -UsagePages $usage -CostPages $cost -Now $Now
 }
 
-# config.json "loopStatus": {"command": ["<exe>", "<arg>", ...], "timeoutSeconds": 120}. The command prints one
-# schema-1 JSON document on stdout (skills-evals scripts/loop_status.py collect). When the fresh Claude source has an
-# ok seven_day window, its reading is appended as --week-used/--week-at/--week-resets. Only stdout is read; stderr is
-# discarded because it can carry anything, and every error here is a fixed phrase.
+# config.json "loopStatus": {"command": ["<exe>", "<arg>", ...], "timeoutSeconds": 120} or
+# {"file": "<absolute path>", "maxAgeMinutes": 20}; with both, the file wins and the command is not run. The command
+# prints one schema-1 JSON document on stdout (skills-evals scripts/loop_status.py collect); the file holds the same
+# document (docs/ports/loop-status-file.md). When the fresh Claude source has an ok seven_day window, its reading is
+# appended to the command as --week-used/--week-at/--week-resets. Only stdout is read; stderr is discarded because it
+# can carry anything, and every error here is a fixed phrase.
 $script:MaxLoopBytes = 262144
+$script:LoopFileFutureMinutes = 10
 
 function Invoke-LoopProcess {
     param([string[]]$Command, [int]$TimeoutSeconds)
@@ -678,8 +681,58 @@ function Invoke-LoopProcess {
     finally { $proc.Dispose() }
 }
 
+# At most $MaxLoopBytes of the file, or $null when there are more. Shares the file with its writer in every way, so the
+# writer's rename is never blocked by a read.
+function Read-LoopFileBytes([string]$Path) {
+    $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+    try {
+        $buffer = [byte[]]::new($script:MaxLoopBytes + 1)
+        $n = 0
+        while ($n -lt $buffer.Length) {
+            $got = $stream.Read($buffer, $n, $buffer.Length - $n)
+            if ($got -le 0) { break }
+            $n += $got
+        }
+        if ($n -gt $script:MaxLoopBytes) { return $null }
+        $out = [byte[]]::new($n)
+        [Array]::Copy($buffer, $out, $n)
+        , $out
+    }
+    finally { $stream.Dispose() }
+}
+
+# The status document from loopStatus.file. Every failure is a fixed phrase, so the page keeps the last good status.
+function Read-LoopStatusFile {
+    param([string]$Path, $MaxAgeMinutes, [datetimeoffset]$Now)
+    if (-not [IO.Path]::IsPathRooted($Path)) { throw 'loop: loopStatus.file in config.json is invalid; see the README' }
+    $max = 0.0
+    if (-not [double]::TryParse([string]$MaxAgeMinutes, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$max) -or $max -le 0 -or [double]::IsInfinity($max)) { $max = 20.0 }
+    $bytes = try { Read-LoopFileBytes $Path }
+    catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { throw 'loop: status file is missing' }
+    catch { throw 'loop: status file could not be read' }
+    if ($null -eq $bytes) { throw 'loop: status file is too large' }
+    $status = try { ([Text.UTF8Encoding]::new($false, $true).GetString($bytes)).TrimStart([char]0xFEFF) | ConvertFrom-Json } catch { $null }
+    # The version is the number 1: not the text "1" and not true, which PowerShell would also call equal to 1.
+    $version = Get-Prop $status 'schema'
+    if (($version -isnot [int] -and $version -isnot [long] -and $version -isnot [double]) -or $version -ne 1) { throw 'loop: status file is not a schema 1 document' }
+    # The document's own time, not the file's modified time: a copy or a restore of an old file must not look fresh.
+    $raw = Get-Prop $status 'computed_at'
+    $atText = try { if ($raw -is [datetime] -or $raw -is [string]) { ConvertTo-IsoUtc $raw } } catch { $null }
+    if (-not $atText) { throw 'loop: status file is not a schema 1 document' }
+    $age = ($Now - [datetimeoffset]::Parse($atText, [Globalization.CultureInfo]::InvariantCulture)).TotalMinutes
+    if ($age -lt -$script:LoopFileFutureMinutes) { throw 'loop: status file is not a schema 1 document' }
+    if ($age -gt $max) { throw "loop: status file is older than $($max.ToString('R', [Globalization.CultureInfo]::InvariantCulture)) minutes" }
+    $status
+}
+
 function Get-LoopSource {
     param([datetimeoffset]$Now, $Settings, $ClaudeSource, [scriptblock]$Invoke = { param($Command, $TimeoutSeconds) Invoke-LoopProcess -Command $Command -TimeoutSeconds $TimeoutSeconds })
+    $file = Get-Prop $Settings 'file'
+    if ($null -ne $file) {
+        # The file wins, and the command is not run.
+        $status = Read-LoopStatusFile -Path ([string]$file) -MaxAgeMinutes (Get-Prop $Settings 'maxAgeMinutes') -Now $Now
+        return [ordered]@{ ok = $true; fetched_at = ConvertTo-IsoUtc $Now; status = $status }
+    }
     $command = @(Get-Prop $Settings 'command' | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ })
     if (-not $command.Count -or -not $command[0]) { throw 'loop: loopStatus.command in config.json is invalid; see the README' }
     $timeout = 0
@@ -699,6 +752,46 @@ function Get-LoopSource {
     $status = try { $text | ConvertFrom-Json } catch { $null }
     if ($null -eq $status -or (Get-Prop $status 'schema') -ne 1) { throw 'loop: status output is not a schema 1 document' }
     [ordered]@{ ok = $true; fetched_at = ConvertTo-IsoUtc $Now; status = $status }
+}
+
+# config.json "export": {"dir": "<absolute folder>"} (docs/ports/meter-latest.md). Every run with a fresh Claude reading
+# writes meter-latest.json there: {schema, fetched_at, windows: [{id, used_pct, resets_at}]}, the windows of that reading
+# and its own time. A failed reading writes nothing, so the file ages and a reader sees it is stale. It is written to a
+# temp file in the same folder and renamed over the old one, so a reader never sees half a file. Numbers only.
+function Export-MeterLatest {
+    param($Settings, $ClaudeSource)
+    $dir = Get-Prop $Settings 'dir'
+    if ($dir -isnot [string] -or -not $dir -or -not [IO.Path]::IsPathRooted($dir)) { throw 'export: export.dir in config.json is invalid; see the README' }
+    if (-not (Get-Prop $ClaudeSource 'ok')) { return $null }
+    $at = ConvertTo-IsoUtc (Get-Prop $ClaudeSource 'fetched_at')
+    if (-not $at) { return $null }
+    $windows = foreach ($w in @(Get-Prop $ClaudeSource 'windows')) {
+        $id = Get-Prop $w 'id'; $used = Get-Prop $w 'used_pct'
+        if (-not $id -or $null -eq $used -or [string]$id -notmatch '^[a-z][a-z0-9_]{0,63}$') { continue }   # the port's id shape
+        [ordered]@{ id = [string]$id; used_pct = [double]$used; resets_at = ConvertTo-IsoUtc (Get-Prop $w 'resets_at') }
+    }
+    $json = [ordered]@{ schema = 1; fetched_at = $at; windows = @($windows) } | ConvertTo-Json -Depth 4 -Compress
+    $null = [IO.Directory]::CreateDirectory($dir)
+    $path = Join-Path $dir 'meter-latest.json'
+    $tmp = "$path.tmp"
+    try {
+        [IO.File]::WriteAllText($tmp, "$json`n", [Text.UTF8Encoding]::new($false))
+        [IO.File]::Move($tmp, $path, $true)
+    }
+    finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue } }
+    $path
+}
+
+# The export never fails a run: a problem is one line in error.log, a fixed phrase or the exception's type.
+function Invoke-MeterExport {
+    param([string]$ConfigDir, $Config, $ClaudeSource, [datetimeoffset]$Now)
+    $settings = Get-Prop $Config 'export'
+    if ($null -eq $settings) { return }
+    try { $null = Export-MeterLatest -Settings $settings -ClaudeSource $ClaudeSource }
+    catch {
+        $what = if ($_.Exception.Message -like 'export: *') { $_.Exception.Message } else { "export: could not write meter-latest.json ($($_.Exception.GetType().Name))" }
+        try { "$(ConvertTo-IsoUtc $Now) $what" | Add-Content (Join-Path $ConfigDir 'error.log') } catch { $null = $_ }
+    }
 }
 
 function Publish-Gist([string]$GistId, [string]$Json) {
@@ -801,6 +894,8 @@ function Invoke-AiUsageCollect {
         $result = try { & $fetchers[$name] } catch { @{ ok = $false; error = Get-ErrorText $_.Exception $name } }
         $sources[$name] = Merge-Source -Previous (Get-Prop $prev $name) -Result $result
     }
+    # Optional (config.json "export"): a local file of the fresh Claude reading, written even with -NoPublish.
+    Invoke-MeterExport -ConfigDir $ConfigDir -Config $config -ClaudeSource $sources['claude'] -Now $now
     # Optional, and after the others because it takes Claude's fresh weekly reading.
     $loopSettings = Get-Prop $config 'loopStatus'
     if ($null -ne $loopSettings) {
@@ -940,4 +1035,4 @@ function Invoke-MeterHistory {
     else { "$(ConvertTo-IsoUtc $Now) meter history: push failed; $($pending.Count) row(s) kept for the next try" | Add-Content (Join-Path $ConfigDir 'error.log') }
 }
 
-Export-ModuleMember -Function ConvertTo-*, ConvertFrom-Base64Url, New-UsageKey, Protect-UsageJson, Unprotect-UsageJson, Get-WindowLabel, New-Wif*, Select-PlatformAuth, Get-WifKey, Merge-Source, Get-ErrorText, New-PublishPayload, Get-CollectDays, Get-ClaudePaceFrom, Set-ClaudePace, Select-ClaudeCredential, Get-CodexCredential, Save-AdminKey, Read-AdminKey, Invoke-AiUsageCollect, Get-LoopSource, Get-DuetSource, Get-ClaudeRetryAfter, Add-PlatformHistory, Push-MeterRows, Invoke-MeterHistory, Update-ClaudeLogin, Add-RunTiming
+Export-ModuleMember -Function ConvertTo-*, ConvertFrom-Base64Url, New-UsageKey, Protect-UsageJson, Unprotect-UsageJson, Get-WindowLabel, New-Wif*, Select-PlatformAuth, Get-WifKey, Merge-Source, Get-ErrorText, New-PublishPayload, Get-CollectDays, Get-ClaudePaceFrom, Set-ClaudePace, Select-ClaudeCredential, Get-CodexCredential, Save-AdminKey, Read-AdminKey, Invoke-AiUsageCollect, Get-LoopSource, Get-DuetSource, Get-ClaudeRetryAfter, Add-PlatformHistory, Push-MeterRows, Invoke-MeterHistory, Invoke-MeterExport, Update-ClaudeLogin, Add-RunTiming

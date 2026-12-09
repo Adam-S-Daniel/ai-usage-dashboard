@@ -1,0 +1,24 @@
+{
+  "now": "2026-12-09T12:00:00Z",
+  "default_max_age_minutes": 20,
+  "future_tolerance_minutes": 10,
+  "max_bytes": 262144,
+  "cases": [
+    {"file": "valid-minimal.status.json", "result": "ok"},
+    {"file": "valid-more-keys.status.json", "result": "ok"},
+    {"file": "valid-time-with-offset.status.json", "result": "ok"},
+    {"file": "valid-minimal.status.json", "max_age_minutes": 5, "result": "ok"},
+    {"file": "valid-minimal.status.json", "max_age_minutes": 4, "result": "stale"},
+    {"file": "limit-stale.status.json", "result": "stale"},
+    {"file": "limit-stale.status.json", "max_age_minutes": 31, "result": "ok"},
+    {"file": "limit-future.status.json", "result": "invalid"},
+    {"file": "invalid-unknown-version.status.json", "result": "invalid"},
+    {"file": "invalid-version-as-text.status.json", "result": "invalid"},
+    {"file": "invalid-no-time.status.json", "result": "invalid"},
+    {"file": "invalid-time-as-number.status.json", "result": "invalid"},
+    {"file": "invalid-time-text.status.json", "result": "invalid"},
+    {"file": "invalid-not-an-object.status.json", "result": "invalid"},
+    {"file": "invalid-not-json.status.json", "result": "invalid"},
+    {"file": "absent.status.json", "result": "missing"}
+  ]
+}
