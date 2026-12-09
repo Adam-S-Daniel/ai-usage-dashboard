@@ -2,21 +2,21 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-vMcKvVFh9ypqZYyPKqjiCPuOE4mYooUtE0DeJM2MP+U=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-N1LeksGHMrqKSh5S82NPp+pJwYNtNiH/Kfh2UeQbDDY=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
 <style>
 :root{
   --paper:#f3eee2;--sheet:#f8f4ea;--ink:#1d1a14;--ink2:#55503f;--faint:#7d7662;--rule:#d9d1bd;--rule2:#ebe5d5;--mark:#c23b22;--zoom:#1747d1;--zoomwash:#1747d114;
-  --c0:#1f5fa8;--c1:#d9581e;--c2:#0f8f72;--c3:#a87a08;--c4:#b23f7c;--c5:#4f7d1e;--c6:#6a4fb0;--c7:#8a8a00;--c8:#c2185b;--other:#8b8470;
+  --c0:#1f5fa8;--c1:#d9581e;--c2:#0f8f72;--c3:#a87a08;--c4:#b23f7c;--c5:#4f7d1e;--c6:#6a4fb0;--c7:#8a8a00;--c8:#c2185b;--c9:#4d82fc;--other:#8b8470;
   --display:Bahnschrift,"DIN Alternate","DIN Condensed","Franklin Gothic Medium","Arial Narrow",sans-serif;
   --text:"Sitka Text",Charter,"Iowan Old Style",Cambria,Georgia,serif;
   --mono:"Cascadia Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
 }
 @media (prefers-color-scheme:dark){:root{
   --paper:#15191b;--sheet:#1b2022;--ink:#ece6d6;--ink2:#b9b3a2;--faint:#948e7c;--rule:#363c3d;--rule2:#262c2e;--mark:#ef6a4c;--zoom:#7fa2ff;--zoomwash:#7fa2ff22;
-  --c0:#4a8bd6;--c1:#d9672f;--c2:#1f9e80;--c3:#b88a14;--c4:#cc5f98;--c5:#6f9a35;--c6:#8f78d0;--c7:#9a9a20;--c8:#e5578c;--other:#857f6f;
+  --c0:#4a8bd6;--c1:#d9672f;--c2:#1f9e80;--c3:#b88a14;--c4:#cc5f98;--c5:#6f9a35;--c6:#8f78d0;--c7:#9a9a20;--c8:#e5578c;--c9:#1c58fc;--other:#857f6f;
 }}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html{-webkit-text-size-adjust:100%}
@@ -303,16 +303,18 @@ const MAX_TEXT = 4e6, MAX_API = 1e7, MAX_PLAIN = 2e7, MAX_ROWS = 60000, MAX_LIST
 // Surfaces in a fixed order with fixed colors: color follows the surface, whatever is on screen.
 const SURFACES = [
   ["thread", "Project threads", 0], ["subagent", "Subagents", 1], ["desktop", "Desktop", 2], ["cli", "CLI", 3],
-  ["coordinator", "Coordinators", 8], ["routine", "Routines", 5], ["mobile", "Phone & web", 6], ["cowork", "Cowork", 6], ["duet", "Claude Duet", 7], ["cloud", "Other cloud", 5], ["experiment", "Experiments", 4]];
+  ["coordinator", "Coordinators", 8], ["routine", "Routines", 5], ["mobile", "Phone & web", 6], ["cowork", "Cowork", 6], ["duet", "Claude Duet", 7], ["cloud", "Other cloud", 5], ["experiment", "Experiments", 4], ["evals", "Eval runs", 9]];
 const SURFACE = new Map(SURFACES.map(([k, label, c]) => [k, { label, color: `var(--c${c})` }]));
 const KINDS = { "Project thread": "thread", "Project coordinator": "coordinator", "Claude Duet": "duet", Routine: "routine", iPhone: "mobile", Android: "mobile", Web: "mobile", Desktop: "desktop", "Claude Code": "cli" };
 // What the week can be sliced by. "surface" counts subagents on their own; "parent" counts them with their session.
 // An eval harness's calls (agent entries marked `harness`: they keep no log and are read from each run's summary) are
-// scripted model calls like any experiment's, so under "surface" they are Experiments; under "parent" and every other
-// slice they count with the session that ran them.
+// a surface of their own, "Eval runs", in a palette slot of their own (--c9, computed to stay apart from Experiments
+// and from the inferred groups' colors in both themes: docs/eval-runs.md, "On the page"); under "parent" and every
+// other slice they count with the session that ran them. "eval" files them by what their run tested and in which arm
+// (evalOf()).
 // "session" is one piece of work: a session with its subagents (a Duet task, a project thread, a terminal session), or a
 // routine known only from the fire ledger, by its name.
-const DIMS = [["surface", "Surface"], ["parent", "Parent surface"], ["project", "Project"], ["session", "Session"], ["repo", "Repo"], ["skill", "Skill"], ["client", "Driven from"], ["trigger", "Started by"], ["app", "App"], ["where", "Ran on"], ["sched", "Scheduled"], ["routine", "Routine"], ["model", "Model"], ["effort", "Effort"], ["conf", "Confidence"], ["band", "Prompt size"], ["cost", "Cost per call"], ["guide", "Guidance"], ["gver", "Guidance version"], ["gpub", "Guidance published"]];
+const DIMS = [["surface", "Surface"], ["parent", "Parent surface"], ["project", "Project"], ["session", "Session"], ["repo", "Repo"], ["skill", "Skill"], ["eval", "Eval"], ["client", "Driven from"], ["trigger", "Started by"], ["app", "App"], ["where", "Ran on"], ["sched", "Scheduled"], ["routine", "Routine"], ["model", "Model"], ["effort", "Effort"], ["conf", "Confidence"], ["band", "Prompt size"], ["cost", "Cost per call"], ["guide", "Guidance"], ["gver", "Guidance version"], ["gpub", "Guidance published"]];
 // Use the meter shows that no log explains is grouped the same way however the rest is sliced.
 const GUESS = "~cloud", SEVERAL = "~several", NONE = "~none";
 
@@ -435,6 +437,25 @@ const effortName = (e) => e || "None";
 // The skills the log put on a row's calls, without their plugin names. A row with several is one group of its own,
 // so the groups still add up to the meter. A routine's run logs no skills either way.
 const skillsOf = (e) => (e.routine || e.traced ? "Not recorded" : [...new Set(e.skills.map((k) => k.slice(k.indexOf(":") + 1)))].sort().join(" + ") || "No skill");
+// What an eval harness's call was testing and in which arm, as its run's summary names them: a skill, or a section of
+// the guidance. Everything that is no harness call is one group. A name is taken only in the shape the collector
+// writes one ($script:EvalTarget and $script:EvalArm in collector/Timeline.psm1; a test holds the two in step), and a
+// target only beside a subject the page knows, so an entry may lack either. No name holds a space and every fixed
+// part of a label does, so whatever a document holds, two different things tested never read as one group and no
+// run can pass for a fixed one.
+const NO_EVAL = "Not an eval run", EVAL_UNNAMED = "Eval run, target not recorded", NO_ARM = "arm not recorded";
+const EVAL_TARGET = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/, EVAL_ARM = /^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$/;
+function testedBy(a) {
+  const named = (a.subject === "skill" || a.subject === "guidance") && typeof a.target === "string" && EVAL_TARGET.test(a.target);
+  return { guidance: named && a.subject === "guidance", target: named ? a.target : "", arm: typeof a.arm === "string" && EVAL_ARM.test(a.arm) ? a.arm : "" };
+}
+function evalOf(e) {
+  const a = e.agent;
+  if (!a || !a.harness) return NO_EVAL;
+  const { guidance, target, arm } = testedBy(a);
+  if (!target) return EVAL_UNNAMED;
+  return `${guidance ? "Guidance · " : ""}${target} · ${arm || NO_ARM}`;
+}
 // A call's prompt size in bands of 100k tokens (0-99k, 100-199k, ...). The collector files calls by band, so a row's
 // largest size says which; a row from before sizes were collected has none.
 const BAND = 100000, NO_BAND = "Not recorded";
@@ -539,6 +560,7 @@ function keyOf(e, dim) {
     // Marked, so no session's key can pass for a routine's or for a group that names nothing.
     case "session": return s ? "session:" + (s.key || s.id) : "routine:" + e.routine.name;
     case "skill": return skillsOf(e);
+    case "eval": return evalOf(e);
     case "sched": return isScheduled(e) ? "Scheduled" : isEntry(e.parent) ? "Script-run, unknown" : "On demand";
     case "routine": return routineOf(e);
     case "where": return e.routine ? "Cloud" : named(PLACES, s.root);
@@ -591,6 +613,13 @@ function makeGroups(dim, all) {
     for (const e of all) if (!e.inferred && e.session?.guide_at != null) when.set(keyOf(e, dim), e.session.guide_at);
     const keys = inOrder(byUse, { rest: (a, b) => (when.get(a) ?? Infinity) - (when.get(b) ?? Infinity) || compareText(a, b), last: NOTHING });
     named = keys.map((k) => [k, k.startsWith(PUB) ? fPublished(Number(k.slice(PUB.length))) : k, NOTHING.includes(k) ? "var(--other)" : nth(byUse.indexOf(k))]);
+  }
+  // What was tested, by arm: by use like any names, then the runs that name no target, then all that is no eval run.
+  // That last group is far larger than any run and is the neutral one, so a run's color is its place by use among
+  // the runs alone; the runs with no target are colored as one of them, as unnamed routines are.
+  else if (dim === "eval") {
+    const runs = byUse.filter((k) => k !== NO_EVAL);
+    named = inOrder(byUse, { rest: (a, b) => byUse.indexOf(a) - byUse.indexOf(b), last: [EVAL_UNNAMED, NO_EVAL] }).map((k) => [k, k, k === NO_EVAL ? "var(--other)" : nth(runs.indexOf(k))]);
   }
   // A session is named as everywhere else on the page; two that share a name are told apart by their short ids.
   else if (dim === "session") {
@@ -660,12 +689,12 @@ function validate(doc) {
   list(doc.models, "models", 200, str);
   list(doc.efforts, "efforts", 50, str);
   list(doc.sessions, "sessions", MAX_LIST, (s) => obj(s) && ostr(s.project) && ostr(s.entry) && ostr(s.origin) && (s.scheduled == null || typeof s.scheduled === "boolean") && ostr(s.routine) && ostr(s.guide) && ostr(s.guide_v) && onum(s.guide_at) && ostr(s.key) && str(s.id) && ostr(s.title) && str(s.surface) && ostr(s.repo) && ostr(s.branch) && ostr(s.kind) && ostr(s.root) && ostr(s.link) && ostr(s.channel) && (s.temp == null || typeof s.temp === "boolean") && Array.isArray(s.prs) && s.prs.length <= 20 && s.prs.every(str));
-  list(doc.agents, "agents", MAX_LIST, (a) => obj(a) && ostr(a.key) && str(a.id) && ostr(a.type) && ostr(a.desc) && (a.harness == null || typeof a.harness === "boolean"));
+  list(doc.agents, "agents", MAX_LIST, (a) => obj(a) && ostr(a.key) && str(a.id) && ostr(a.type) && ostr(a.desc) && (a.harness == null || typeof a.harness === "boolean") && ostr(a.subject) && ostr(a.target) && ostr(a.arm));
   const idx = (i, n) => Number.isInteger(i) && i >= 0 && i < n;
   list(doc.rows, "rows", MAX_ROWS, (r) => Array.isArray(r) && r.length >= 14 && num(r[0]) && idx(r[1], doc.sessions.length) && (r[2] === -1 || idx(r[2], doc.agents.length)) &&
     idx(r[3], doc.models.length) && idx(r[4], doc.efforts.length) && [5, 6, 7, 8, 9, 10].every((k) => num(r[k]) && r[k] >= 0) && onum(r[11]) && onum(r[12]) &&
     Array.isArray(r[13]) && r[13].length <= 8 && r[13].every((t) => Array.isArray(t) && str(t[0]) && num(t[1])) &&
-    (r[14] == null || (Array.isArray(r[14]) && r[14].length <= 8 && r[14].every(str))) && ostr(r[15]) && ostr(r[16]) && onum(r[17]) && onum(r[18]) && (r[19] == null || (num(r[19]) && r[19] >= 0)));
+    (r[14] == null || (Array.isArray(r[14]) && r[14].length <= 8 && r[14].every(str))) && ostr(r[15]) && ostr(r[16]) && onum(r[17]) && onum(r[18]) && [19, 20].every((k) => r[k] == null || (num(r[k]) && r[k] >= 0)));
   // Use the service counted for one session beyond its log: [from, to, session, points], then the tokens.
   list(doc.gaps ?? [], "gaps", MAX_LIST, (g) => Array.isArray(g) && num(g[0]) && num(g[1]) && g[1] >= g[0] && idx(g[2], doc.sessions.length) && num(g[3]) && g[3] >= 0 && (g[8] == null || (num(g[8]) && g[8] >= 0)));
   const duet = doc.duet_credit;
@@ -688,16 +717,21 @@ function rowConfidence(points, assumed) {
 }
 
 // Everything with a time and a cost, as one list: logged calls from this machine, and logged cloud routine runs
-// (spread evenly over the buckets they ran in, priced from their dollar cost).
+// (spread evenly over the buckets they ran in, priced from their dollar cost). An eval harness's row that the weights
+// could not price from tokens carries the dollars its run's summary recorded (place 20) and was priced from those:
+// like a routine's, it is an estimate of medium confidence, and no share of it is said to rest on assumed weights.
+// Only such a row can have been priced that way: place 20 on any other row, on a row with no price or a price of
+// zero, or as zero means nothing, and the row reads by its weights like any other.
 function entries(doc) {
   // A row Claude Duet's credit paid for (its dollars in place 19) never touched the plan meter, so it is no part of
   // anything measured in percent of the week, the scaling included. duetWeek() shows it in dollars.
   const out = doc.rows.filter((r) => !doc.duet_credit || r[19] == null).map((r) => {
     const s = doc.sessions[r[1]], a = r[2] < 0 ? null : doc.agents[r[2]];
     const parent = surfaceOf(s);
-    return { t: r[0], surface: a ? (a.harness ? "experiment" : "subagent") : parent, parent, session: s, agent: a, lane: `${r[1]}/${r[2]}`,
-      model: doc.models[r[3]], effort: doc.efforts[r[4]], calls: r[5], input: r[6], write: r[7] + r[8], read: r[9], output: r[10],
-      points: r[11] ?? 0, weighted: r[11] != null, confidence: rowConfidence(r[11], r[12] ?? 1), assumed: r[11] == null ? null : r[12] ?? 1, tools: r[13], skills: r[14] || [], client: r[15] || "", trigger: r[16] || "", ctx: r[17] || 0, ctxLast: r[18] || 0,
+    const usd = a && a.harness && r[11] > 0 && r[20] > 0 ? r[20] : null;
+    return { t: r[0], surface: a ? (a.harness ? "evals" : "subagent") : parent, parent, session: s, agent: a, lane: `${r[1]}/${r[2]}`,
+      model: doc.models[r[3]], effort: doc.efforts[r[4]], calls: r[5], input: r[6], write: r[7] + r[8], read: r[9], output: r[10], usd,
+      points: r[11] ?? 0, weighted: r[11] != null, confidence: usd != null ? "medium" : rowConfidence(r[11], r[12] ?? 1), assumed: r[11] == null || usd != null ? null : r[12] ?? 1, tools: r[13], skills: r[14] || [], client: r[15] || "", trigger: r[16] || "", ctx: r[17] || 0, ctxLast: r[18] || 0,
       cost: r[11] != null && r[5] > 0 ? (r[11] / r[5]) * doc.usd_per_point : null };
   });
   doc.routines.forEach(([start, end, name, model, usd], i) => {
@@ -996,9 +1030,15 @@ function merge(list, from, to) {
     if (e.t < from || e.t >= to) continue;
     const key = `${e.lane}|${e.model ?? ""}|${e.effort ?? ""}`;
     let m = by.get(key);
-    if (!m) by.set(key, (m = { ...e, calls: 0, input: 0, write: 0, read: 0, output: 0, points: 0, tools: Object.create(null), skills: [], worst: [], shares: [], first: e.t, last: e.t }));
+    if (!m) by.set(key, (m = { ...e, calls: 0, input: 0, write: 0, read: 0, output: 0, points: 0, usd: null, paid: 0, bare: 0, weighted: false, tools: Object.create(null), skills: [], worst: [], shares: [], first: e.t, last: e.t }));
     for (const k of ["calls", "input", "write", "read", "output"]) m[k] += e[k] || 0;
     m.points += e.points; m.last = e.t;
+    // One harness entry on one model can hold calls the weights priced, calls priced from the dollars their run's
+    // summary recorded (`usd`, and `paid` the points those came to), and calls nothing could price (`bare`): it has
+    // a price when any of its rows has one.
+    m.weighted = m.weighted || e.weighted;
+    if (!e.weighted) m.bare += e.calls || 0;
+    if (e.usd != null) { m.usd = (m.usd || 0) + e.usd; m.paid += e.points; }
     m.worst.push([e.confidence, e.points]);
     if (e.assumed != null) m.shares.push([e.assumed, e.points]);
     for (const [name, n] of e.tools) m.tools[name] = (m.tools[name] || 0) + n;
@@ -1010,9 +1050,11 @@ function merge(list, from, to) {
     const total = m.worst.reduce((a, [, p]) => a + p, 0);
     const mean = total > 0 ? m.worst.reduce((a, [c, p]) => a + rank[c] * p, 0) / total : rank[m.confidence];
     // Logged use has a share resting on assumed weights: the merged label follows that share, the number the card shows.
+    // Where part was priced from dollars, that share speaks for the rest alone (why() says both), and the label is the
+    // points-weighted one over all of it.
     const known = m.shares.reduce((a, [, p]) => a + p, 0);
     const assumed = known > 0 ? m.shares.reduce((a, [s, p]) => a + s * p, 0) / known : null;
-    return { ...m, assumed, confidence: assumed == null ? name[Math.round(mean)] : rowConfidence(known, assumed) };
+    return { ...m, assumed, confidence: assumed == null || m.usd != null ? name[Math.round(mean)] : rowConfidence(known, assumed) };
   }).sort((a, b) => b.points - a.points);
 }
 
@@ -1852,6 +1894,8 @@ function why(r) {
   if (r.traced) return "Counted by the service for this session but not in its log; sized by the meter";
   if (!r.weighted) return r.routine ? "No cost was logged for this routine" : "No weight for this model";
   if (r.routine) return "Estimated from the routine’s dollar cost";
+  if (r.usd != null && r.assumed == null) return "Estimated from the run’s dollar cost";
+  if (r.usd != null) return `${assumedText(r.paid / r.points)} of this estimate comes from the run’s dollar cost; of the rest, ${assumedText(r.assumed)} rests on assumed weights`;
   return `${assumedText(r.assumed)} of this estimate rests on assumed weights`;
 }
 
@@ -1863,6 +1907,13 @@ function card(r) {
   const facts = [surface, logged || r.routine ? modelName(r.model) : "", r.effort ? r.effort + " effort" : "", logged ? `${r.calls} call${r.calls === 1 ? "" : "s"}` : ""].filter(Boolean);
   const meta = [];
   if (r.agent) meta.push(`${r.agent.type || "subagent"} of “${sessionName(s)}”`);
+  if (r.agent && r.agent.harness) {
+    const { guidance, target, arm } = testedBy(r.agent);
+    meta.push(target ? `tested ${guidance ? "guidance section" : "skill"} “${target}” · ${arm ? `arm “${arm}”` : NO_ARM}` : "its run’s summary does not name what it tested");
+  }
+  // All of it priced from dollars, or (a card that sums several rows) only the calls the weights could not price.
+  if (r.usd != null) meta.push(r.assumed == null ? `priced from the $${r.usd.toFixed(2)} its run recorded, not from tokens` : `the $${r.usd.toFixed(2)} its run recorded priced the calls the weights could not`);
+  if (r.weighted && r.bare) meta.push(`not priced, and counted as nothing: ${r.bare} of its ${r.calls} calls`);
   if (s && !r.agent) meta.push([s.project ? projectOf(s) : null, s.repo, s.branch, s.root === "cloud" ? "cloud" : s.root, s.scheduled ? "scheduled" : null].filter(Boolean).join(" · "));
   if (r.filed && !r.agent) meta.push(`Project “${r.filed.name}”, filled in ${r.filed.why}: ${r.routine ? "no session log names one" : "its log names no project"}`);
   if (r.stands && !r.agent) meta.push(`No project on record: shown under its ${r.stands.startsWith("Routine") ? "routine" : "repository"}`);
@@ -1965,8 +2016,8 @@ function draw() {
     `<details${state.about ? " open" : ""}><summary data-about="1">About these numbers</summary>
       <p class="sub">The red line is the account meter. Tokens, models, effort and titles come from session logs. Percent of week is estimated with weights measured on one account (${esc(doc.weights || "?")}), then scaled to fit the meter: ×${m.scale.toFixed(2)} this week, applied to every logged figure.</p>
       <p class="sub">Project: where a session’s log names none, it is filed by what else is known about it (Duet’s work, its routine, or its repository) when that is clear; what is left stands under its routine’s or repository’s name. Use inferred to be the cloud’s (“Cloud, inferred” or “Cloud, one of several sessions”) is placed by timing when every cloud trace around it points at one project, and stays in its inferred group otherwise. Use with no trace stays “Chats or other apps, inferred”. A card says how its project was found.</p>
-      <p class="sub">An eval harness’s calls on the plan keep no session log. They are counted from the summary each run saves, at the time each call ended, with the session that ran them; under Surface they stand in “Experiments”, and a card names the role the summary gives the call.</p>
-      <p class="sub">Confidence is about the percent of week, not the token counts. <span class="conf high">high</span> under 25% of the estimate rests on assumed weights · <span class="conf medium">medium</span> 25% to under 75%, or priced from a routine’s cost · <span class="conf low">low</span> 75% or more, no weight, or inferred from the meter</p>
+      <p class="sub">An eval harness’s calls on the plan keep no session log. They are counted from the summary each run saves, at the time each call ended, with the session that ran them. Under Surface they are “Eval runs”, and a card names the role the summary gives the call. “Eval” files each by what its run tested, a skill or a section of the guidance, and by arm, in the summary’s own words; a call whose summary names nothing tested is “Eval run, target not recorded”, and everything that is no eval call is “Not an eval run”. Where the weights have none for a model, or a run kept a call’s cost and no token counts, the call is priced from the dollars the summary recorded, at $${doc.usd_per_point.toFixed(2)} for 1% of the week, and its card says so.</p>
+      <p class="sub">Confidence is about the percent of week, not the token counts. <span class="conf high">high</span> under 25% of the estimate rests on assumed weights · <span class="conf medium">medium</span> 25% to under 75%, or priced from a routine’s or an eval run’s dollar cost · <span class="conf low">low</span> 75% or more, no weight, or inferred from the meter</p>
       <p class="sub">Cost per call is the estimate before that scaling, in dollars at $${doc.usd_per_point.toFixed(2)} for 1% of the week, averaged over the calls one piece of work made on one model, at one effort and prompt size, in five minutes.</p>
       <p class="sub">“Inferred” is meter rise that no log within six hours can cover. “Traced” is such a rise put down to one cloud session: the service counted more tokens for that session than its log shows, and it was the only session with such a difference within fifteen minutes; its model and effort are not known. With two or more candidates the rise goes to all of them together as “Cloud, one of several sessions”, never split among them. “Cloud, inferred” is the rest that a cloud session was active within fifteen minutes of, not counting sessions whose log was known to hold everything the service counted for them by then. “Chats or other apps, inferred” is the rest: claude.ai and desktop chats, another device, or error in the weights. A session that is none of the named surfaces is shown by the entrypoint label its log carries, such as sdk-cli, or as “No entrypoint label”. Dashed line: even pace. Dotted line: Fable. “Driven from” is the client a person’s prompt came from; turns nothing human started read “No person”. “Skill” is the one the log puts on a call, counted for the five minutes of that session, agent, model, effort and prompt size it falls in, not the whole session; two or more together are a group of their own. “Routine” is the named schedule that started a session: a cloud run’s name is the one its session is titled with, a scheduled task on this machine names itself, and scheduled work with no name on record reads “Unnamed routine”. “Guidance” is whether the session loaded the fleet guidance, read from its log: Current (already installed) or Installed at start (the session-start hook wrote it), Loaded with no hook verdict, Partial (a degraded or cut-short load), Repo stub only (the repository’s pointer, not the guidance), Missing, or Skipped on purpose. A subagent counts with its session. “Guidance version” is the id of the text loaded, and “Guidance published” when the guidance repository’s main branch first held it, in US Eastern. Work sealed before these were collected is “Not recorded”. Codex and claude.ai chats leave no log, so they are not shown.</p>
       <p class="sub">“Skill use” counts pieces of work, not meter: a session (with its subagents) used a skill when its log puts one on any call. Its rates leave out, unless “Count everything” is on, Desktop scheduled tasks, routines and other scheduled work, and harness runs (a registered experiment, or a session run in a temporary folder; sessions read before the collector marked those are not marked), and they count a session whose only skills start or pace other work (launch-top-level-claude-session, schedule, loop) as using none. The surfaces are the ones skills-evals counts by, so the rates can be compared week by week.</p></details>` + sheet(m);
@@ -2725,9 +2776,9 @@ async function load() {
   catch (e) { state.doc = null; state.err = "Could not display the data: " + e.message; render(); }
 }
 
-// Sample data for #demo: invented sessions over the last nine days.
-function demo() {
-  const now = floorTo(Math.floor(Date.now() / 1000), BUCKET), end = floorTo(now, 86400) + 2 * 86400 + 17 * HOUR;
+// Sample data for #demo: invented sessions over the nine days before `at` (the time it is opened at).
+function demo(at = Date.now()) {
+  const now = floorTo(Math.floor(at / 1000), BUCKET), end = floorTo(now, 86400) + 2 * 86400 + 17 * HOUR;
   let seed = 7;
   const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
   const sessions = [["thread", "Sample: redesign the usage page", "sample-dashboard"], ["thread", "Sample: fix a flaky check", "sample-actions"], ["desktop", "Sample: plan the release", "sample-site"], ["cli", "Sample: refactor parser", "sample-cli"], ["entrypoint", "Sample: nightly eval", "sample-evals"],
@@ -2745,8 +2796,16 @@ function demo() {
     const p = rnd() * 0.12;
     const before = held[s];
     held[s] = before > 880000 ? 110000 : before + Math.round(rnd() * 45000);
-    rows.push([t, s, -1, s % 2, s % 3 === 0 ? 1 : 0, 1 + Math.floor(rnd() * 6), 40, 9000, 21000, 260000, 2400, p * 3, 0.4, [["Read", 3], ["Bash", 2]], [["sample-skill"], [], ["sample-chart-skill"], ["launch-top-level-claude-session"]][s] || [], "", "", Math.max(before, held[s]), held[s]]);
+    // The nightly eval's own calls are the smaller part of its use: its harness calls, below, are the rest.
+    rows.push([t, s, -1, s % 2, s % 3 === 0 ? 1 : 0, 1 + Math.floor(rnd() * 6), 40, 9000, 21000, 260000, 2400, p * (s === 4 ? 1.5 : 3), 0.4, [["Read", 3], ["Bash", 2]], [["sample-skill"], [], ["sample-chart-skill"], ["launch-top-level-claude-session"]][s] || [], "", "", Math.max(before, held[s]), held[s]]);
     if (rnd() < 0.25) rows.push([t, s, 0, 1, 0, 3, 20, 12000, 0, 90000, 1800, p * 1.5, 0.1, [["Grep", 4]], [], "ios", "human", 102000, 102000]);
+    // The nightly eval's harness calls: an arm and a judge every time, and now and then a judge on a model the
+    // weights do not know, priced from the dollars its run recorded.
+    if (s === 4) {
+      const n = (t / BUCKET) % 3, harness = (agent, model, points) => [t, s, agent, model, 0, 2, 30, 6000, 0, 40000, 900, points, 0.3, [], [], "", "", 0, 0];
+      rows.push(harness(1 + n, 1, p * 0.9), harness(4, 0, p * 0.5));
+      if (n === 0) rows.push([...harness(5, 2, 0.02).slice(0, 12), 1, [], [], "", "", 0, 0, null, 0.02 * 12.35]);
+    }
   }
   const meter = [];
   let used = 0, exact = 0, next = 0;
@@ -2759,7 +2818,13 @@ function demo() {
     meter.push([t, used, Math.floor(used / 3), reset]);
   }
   return { schema: 1, generated_at: new Date(now * 1000).toISOString(), usd_per_point: 12.35, weights: "sample", complete: true, roots: [{ name: "windows", ok: true }],
-    meter, models: ["claude-opus-5-5", "claude-sonnet-5-5"], efforts: ["medium", "high"], sessions, agents: [{ id: "agent0", type: "Explore", desc: "Sample: search the code" }], rows,
+    meter, models: ["claude-opus-5-5", "claude-sonnet-5-5", "sample-unweighted-model"], efforts: ["medium", "high"], sessions, rows,
+    agents: [{ id: "agent0", type: "Explore", desc: "Sample: search the code" },
+      { id: "harness1", type: "agent", desc: "agent sample-run-1", harness: true, subject: "skill", target: "sample-skill", arm: "with-skill" },
+      { id: "harness2", type: "agent", desc: "agent sample-run-1", harness: true, subject: "skill", target: "sample-skill", arm: "baseline" },
+      { id: "harness3", type: "agent", desc: "agent sample-run-2", harness: true, subject: "guidance", target: "sample-section", arm: "with-section" },
+      { id: "harness4", type: "judge", desc: "judge sample-run-1", harness: true, subject: "skill", target: "sample-skill", arm: "with-skill" },
+      { id: "harness5", type: "judge", desc: "judge sample-run-3", harness: true }],
     cloud: [["remote_projects", Array.from({ length: 24 }, (_, i) => now - 2 * 86400 + i * 600), ["sample-skill"]]], routines: [[now - 86400, now - 86400 + 900, "Sample: weekly report", "claude-sonnet-5-5", 4.2], [now - 30 * HOUR, now - 30 * HOUR + 600, "Sample: morning digest", "claude-sonnet-5-5", 1.9]] };
 }
 

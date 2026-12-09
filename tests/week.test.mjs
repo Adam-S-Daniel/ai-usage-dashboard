@@ -1170,8 +1170,8 @@ test("the order row adds a level with +, removes one with ✕, and says the new 
   assert.match(orderRow(p), /<span class="lvl"><button class="grip" data-grip="where"/);
   assert.equal((orderRow(p).match(/class="then"/g) || []).length, 1);
   const offered = () => [...orderRow(p).match(/<select data-add[\s\S]*?<\/select>/)[0].matchAll(/<option value="([^"]+)"/g)].map((m) => m[1]);
-  assert.equal(offered().length, 18);
-  assert.ok(!offered().includes("parent") && !offered().includes("where"));
+  assert.equal(offered().length, 19);
+  assert.ok(!offered().includes("parent") && !offered().includes("where") && offered().includes("eval"));
   pick(p, { add: "" }, "project");
   assert.deepEqual(order(p), ["parent", "where", "project"]);
   assert.equal(p.els["#said"].textContent, "Order: Parent surface, then Ran on, then Project.");
@@ -1194,7 +1194,7 @@ test("the order row adds a level with +, removes one with ✕, and says the new 
   // With every category in the order there is nothing left to add.
   p.run("setOrder(DIMS.map(([k]) => k)); render()");
   assert.doesNotMatch(orderRow(p), /data-add|class="add"/);
-  assert.equal((orderRow(p).match(/data-grip=/g) || []).length, 20);
+  assert.equal((orderRow(p).match(/data-grip=/g) || []).length, 21);
 });
 
 test("with a chip's grip focused, Left and Right move it along the order and the focus stays on it", async () => {
@@ -2470,8 +2470,9 @@ test("a run known from its saved stream is the surface Experiments, not an infer
 });
 
 // An eval harness's calls keep no log: the collector reads them from each run's summary and files them under the session
-// that ran them as agent entries marked `harness`, named by the summary's own word for the role.
-test("an eval harness's calls stand under Experiments, count with the session that ran them and say their role", async () => {
+// that ran them as agent entries marked `harness`, named by the summary's own word for the role. On the page they are a
+// surface of their own, so a week's eval use reads apart from the experiments and from everything else.
+test("an eval harness's calls are the surface Eval runs, in a color of its own, count with the session that ran them and say their role", async () => {
   const d = doc({
     sessions: [{ id: "cse1", title: "Sample eval session", surface: "cloud", kind: "Routine", repo: null, root: "cloud", remote: false, prs: [] }],
     agents: [{ id: "h0", type: "judge", desc: "judge sample-run-1", harness: true }, { id: "a1", type: "Explore", desc: "Sample search" }],
@@ -2479,14 +2480,340 @@ test("an eval harness's calls stand under Experiments, count with the session th
   d.rows = [row(T - 2 * H + 300, 2), row(T - 2 * H + 300, 1, { agent: 0 }), row(T - 2 * H + 300, 1, { agent: 1 })];
   const p = await boot({ file: seal(d) });
   const by = (dim) => plain(p.run("state.all.filter((e) => !e.inferred).map((e) => surfaceLabel(keyOf(e, input)))", dim));
-  assert.deepEqual(by("surface"), ["Routines", "Experiments", "Subagents"]);
+  assert.deepEqual(by("surface"), ["Routines", "Eval runs", "Subagents"]);
   assert.deepEqual(by("parent"), ["Routines", "Routines", "Routines"], "with their session, as subagents are");
+  // The group stands after Experiments, last of the surfaces, and no other group of the slice wears its color.
+  const made = plain(p.run("groups('surface', state.all)"));
+  assert.deepEqual(made.filter((g) => !g.hatch).slice(-2).map((g) => [g.key, g.label, g.color]), [["experiment", "Experiments", "var(--c4)"], ["evals", "Eval runs", "var(--c9)"]]);
+  assert.deepEqual(made.filter((g) => g.color === "var(--c9)").map((g) => g.key), ["evals"]);
+  // Under Parent surface, where the page opens, they are their session's; Surface shows them alone.
+  assert.doesNotMatch(p.app(), /data-only="evals"/);
+  click(p, { dim: "surface" });
+  const legend = p.app().match(/<div class="legend" role="group" aria-label="Show only">([\s\S]*?)<\/div>/)[1];
+  assert.match(legend, /<button data-only="evals" aria-pressed="false" class="">(?:<span[^>]*><\/span>)?Eval runs<\/button>/);
+  click(p, { only: "evals" });
+  assert.match(p.app(), /data-drop="surface">Surface: Eval runs ✕<\/button>/);
+  assert.deepEqual(plain(p.run("[...new Set(meterParts(state.model).map((e) => e.surface))]")), ["evals"]);
+  click(p, { drop: "" });
   const card = p.run("card(state.all.find((e) => e.agent && e.agent.harness))");
   assert.match(card, /Routine · harness call/);
   assert.match(card, /judge of “Sample eval session”/);
   assert.match(card, /judge sample-run-1/);
+  assert.match(card, /its run’s summary does not name what it tested/);
   assert.doesNotMatch(card, /subagent/);
   assert.match(p.run("card(state.all.find((e) => e.agent && !e.agent.harness))"), /Routine · subagent/);
+});
+
+// WCAG relative luminance and contrast, to hold the one new color to the 3:1 a filled mark needs on its surface.
+const luminance = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+  .reduce((t, v, i) => t + v * [0.2126, 0.7152, 0.0722][i], 0);
+const contrast = (a, b) => { const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+
+// A legend chip and a Totals bar lie on the page, a chart and the table on the sheet: the color must hold on both.
+test("the color of Eval runs is set for both themes, is no other group's, and holds 3:1 on both of a theme's surfaces", () => {
+  const themes = [...html.matchAll(/--paper:(#[0-9a-f]{6});--sheet:(#[0-9a-f]{6});[^}]*?--c0:#[0-9a-f]{6};[^}\n]*--other:#[0-9a-f]{6};/g)]
+    .map((m) => ({ paper: m[1], sheet: m[2], ...Object.fromEntries([...m[0].matchAll(/--(c\d|other):(#[0-9a-f]{6})/g)].map((x) => [x[1], x[2]])) }));
+  assert.equal(themes.length, 2, "a light palette and a dark one");
+  for (const t of themes) {
+    assert.match(t.c9 || "", /^#[0-9a-f]{6}$/);
+    assert.deepEqual(Object.entries(t).filter(([, v]) => v === t.c9).map(([k]) => k), ["c9"]);
+    for (const surface of [t.paper, t.sheet]) assert.ok(contrast(t.c9, surface) >= 3, `${t.c9} on ${surface}: ${contrast(t.c9, surface).toFixed(2)}`);
+  }
+  assert.notEqual(themes[0].c9, themes[1].c9, "the dark theme has a step of its own");
+});
+
+// What a run tested and in which arm, as the collector took them from the run's summary.
+const evalDoc = () => {
+  const d = doc({
+    sessions: [{ id: "cse1", title: "Sample eval session", surface: "cloud", kind: "Routine", repo: null, root: "cloud", remote: false, prs: [] }],
+    agents: [
+      { id: "h0", type: "agent", desc: "agent sample-run-1", harness: true, subject: "skill", target: "sample-skill", arm: "with-skill" },
+      { id: "h1", type: "agent", desc: "agent sample-run-1", harness: true, subject: "skill", target: "sample-skill", arm: "baseline" },
+      { id: "h2", type: "judge", desc: "judge sample-run-2", harness: true, subject: "guidance", target: "sample-section", arm: "with-section" },
+      { id: "h3", type: "judge", desc: "judge sample-run-3", harness: true },
+      { id: "h4", type: "judge", desc: "judge sample-run-4", harness: true, subject: "skill", target: "sample-skill" },
+      { id: "a5", type: "Explore", desc: "Sample search" }],
+  });
+  const at = T - 2 * H + 300;
+  d.rows = [row(at, 2), row(at, 0.5, { agent: 0 }), row(at, 1, { agent: 1 }), row(at, 0.75, { agent: 2 }), row(at, 0.25, { agent: 3 }), row(at, 0.125, { agent: 4 }), row(at, 0.375, { agent: 5 })];
+  return d;
+};
+const BASELINE = "sample-skill · baseline", WITH = "sample-skill · with-skill", SECTION = "Guidance · sample-section · with-section", NO_ARM = "sample-skill · arm not recorded";
+const UNNAMED_EVAL = "Eval run, target not recorded", NO_EVAL = "Not an eval run";
+
+test("eval is a slice: each harness call stands by what its run tested and its arm, and all that is no eval run is one group", async () => {
+  const p = await boot({ file: seal(evalDoc()) });
+  // The session's own call and its subagent's are no eval run; a call whose summary names no target says so.
+  assert.deepEqual(plain(p.run("state.all.filter((e) => !e.inferred).map((e) => keyOf(e, 'eval'))")), [NO_EVAL, WITH, BASELINE, SECTION, UNNAMED_EVAL, NO_ARM, NO_EVAL]);
+  // By use among the runs, then the runs with no target, then everything else; then the inferred groups.
+  const made = plain(p.run("groups('eval', state.all)"));
+  assert.deepEqual(made.map((g) => g.key), [BASELINE, SECTION, WITH, NO_ARM, UNNAMED_EVAL, NO_EVAL, "~several", "~cloud", "~none"]);
+  assert.deepEqual(made.slice(0, 6).map((g) => g.label), [BASELINE, SECTION, WITH, NO_ARM, UNNAMED_EVAL, NO_EVAL]);
+  // A run's color is its place by use among the runs, not among everything: the group that is no eval run is the
+  // largest by far and is the neutral one. The runs with no target keep the color of their use, wherever they stand.
+  assert.deepEqual(made.slice(0, 6).map((g) => g.color), ["var(--c0)", "var(--c1)", "var(--c2)", "var(--c4)", "var(--c3)", "var(--other)"]);
+  assert.deepEqual(plain(p.run("sortKeys('eval', input)", ["~none", NO_EVAL, UNNAMED_EVAL, WITH, "~cloud", BASELINE])), [BASELINE, WITH, UNNAMED_EVAL, NO_EVAL, "~cloud", "~none"]);
+  // The chip comes right after Skill, and choosing it lists the groups in that order in the legend and the table.
+  assert.match(p.app(), /<button data-dim="skill" aria-pressed="false">Skill<\/button><button data-dim="eval" aria-pressed="false">Eval<\/button><button data-dim="client"/);
+  click(p, { dim: "eval" });
+  assert.match(p.app(), /<button data-dim="eval" aria-pressed="true">Eval<\/button>/);
+  const legend = p.app().match(/<div class="legend" role="group" aria-label="Show only">([\s\S]*?)<\/div>/)[1];
+  const want = [BASELINE, SECTION, WITH, NO_ARM, UNNAMED_EVAL, NO_EVAL];
+  assert.deepEqual([...legend.matchAll(/data-only="([^"]*)"/g)].map((m) => m[1]).filter((k) => !k.startsWith("~")), want);
+  assert.deepEqual(plain(p.run("crossed(meterParts(state.model), 'eval', 'surface').down")).filter((k) => !k.startsWith("~")), want);
+  // Totals read by use, largest first, so everything that is no eval run leads there.
+  assert.deepEqual(outlineOf(p, false).map((l) => l.key).filter((k) => !k.startsWith("~")), [NO_EVAL, BASELINE, SECTION, WITH, UNNAMED_EVAL, NO_ARM]);
+});
+
+test("eval nests with other categories, crosses, stacks, filters and is kept in the order like any other", async () => {
+  const p = await boot({ file: seal(evalDoc()) });
+  // Under the surface Eval runs stand the runs; under every other surface only the one group.
+  p.run("setOrder(['surface', 'eval']); render()");
+  const lines = outlineOf(p).filter((l) => !l.key.startsWith("~"));
+  assert.deepEqual(lines.map((l) => [l.level, l.key]),
+    [[1, "evals"], [2, BASELINE], [2, SECTION], [2, WITH], [2, UNNAMED_EVAL], [2, NO_ARM], [1, "routine"], [2, NO_EVAL], [1, "subagent"], [2, NO_EVAL]]);
+  lines.forEach((l, i) => {
+    const kids = [];
+    for (let j = i + 1; j < lines.length && lines[j].level > l.level; j++) if (lines[j].level === l.level + 1) kids.push(lines[j]);
+    if (kids.length) assert.ok(Math.abs(kids.reduce((a, k) => a + k.value, 0) - l.value) < 1e-9, l.key);
+  });
+  // The table reads it against a second category, and a third makes it the model's layers.
+  p.run("setOrder(['eval', 'surface']); render()");
+  const table = () => p.app().slice(p.app().indexOf('class="cross"'), p.app().indexOf("</table>"));
+  assert.match(table(), new RegExp(`data-cell="${BASELINE}" data-col="evals"`));
+  assert.doesNotMatch(table(), new RegExp(`data-cell="${BASELINE}" data-col="routine"`));
+  assert.match(table(), new RegExp(`data-cell="${NO_EVAL}" data-col="routine"`));
+  p.run("setOrder(['where', 'model', 'eval']); render()");
+  await settle();
+  assert.deepEqual(plain(p.run("state.cube")).layers.map((l) => l.key).filter((k) => !k.startsWith("~")), [BASELINE, SECTION, WITH, NO_ARM, UNNAMED_EVAL, NO_EVAL]);
+  // A tap on a run shows only it; the filter stays when the slice changes; Undo takes it off.
+  p.run("setOrder(['eval', 'where']); render()");
+  click(p, { only: BASELINE });
+  assert.deepEqual(plain(p.run("state.filters")), { eval: BASELINE });
+  assert.match(p.app(), new RegExp(`data-drop="eval">Eval: ${BASELINE} ✕</button>`));
+  assert.deepEqual(plain(p.run("[...new Set(meterParts(state.model).map((e) => keyOf(e, 'eval')))]")), [BASELINE]);
+  click(p, { dim: "surface" });
+  assert.deepEqual(plain(p.run("state.filters")), { eval: BASELINE });
+  assert.deepEqual(Object.keys(sumBy(p, "surface")), ["evals"]);
+  click(p, { undo: "1" });
+  assert.deepEqual(plain(p.run("state.filters")), {});
+  // With every category in the order it is one of them, and the order with it in is kept on the device and read back.
+  p.run("setOrder(DIMS.map(([k]) => k)); render()");
+  assert.ok(order(p).includes("eval"));
+  p.run("setOrder(['eval', 'where']); render()");
+  assert.equal(p.store.get("sliceOrder"), '["eval","where"]');
+  const again = await boot({ saved: { sliceOrder: '["model","eval","sched"]' }, file: seal(evalDoc()) });
+  assert.deepEqual(order(again), ["model", "eval", "sched"]);
+});
+
+const evalKey = (p, id) => p.run("keyOf(state.all.find((e) => e.agent && e.agent.id === input), 'eval')", id);
+const evalCard = (p, id) => p.run("card(state.all.find((e) => e.agent && e.agent.id === input))", id);
+
+// The page takes a tested name only in the shape the collector writes one. Anything else is no name: it is never drawn,
+// and it cannot make one group out of two things, or pass for a fixed group.
+test("a tested name that has no name's shape is not taken: it is never drawn and cannot pass for another group; one that is no short string is refused", async () => {
+  const d = evalDoc(), evil = '"><img src=x onerror=1>\'&';
+  d.agents[0].target = evil;
+  d.agents[1].arm = evil;
+  d.agents[2] = { ...d.agents[2], subject: "skill", target: NO_EVAL, arm: "" };
+  const p = await boot({ file: seal(d) });
+  assert.deepEqual(["h0", "h1", "h2"].map((id) => evalKey(p, id)), [UNNAMED_EVAL, NO_ARM, UNNAMED_EVAL]);
+  // Drawn at every level, with Totals and the cards open: nothing of the hostile text is on the page.
+  p.run("setOrder(['eval', 'model', 'where']); render()");
+  await settle();
+  click(p, { openall: "w" });
+  p.run("state.bucket = null; state.open = true; state.from = input; render()", T - 2 * H);
+  assert.match(p.app(), /class="card"/);
+  assert.doesNotMatch(p.app(), /<img|img src|onerror/);
+  assert.match(evalCard(p, "h0"), /its run’s summary does not name what it tested/);
+  assert.match(evalCard(p, "h1"), /tested skill “sample-skill” · arm not recorded/);
+  assert.match(evalCard(p, "h2"), /its run’s summary does not name what it tested/);
+  for (const id of ["h0", "h1", "h2"]) assert.doesNotMatch(evalCard(p, id), /img src|onerror|Not an eval run/);
+  // Whatever a document holds, two different things tested never read as one group.
+  const c = evalDoc(), entry = (id, more) => ({ id, type: "agent", desc: "agent sample-run-9", harness: true, ...more });
+  c.agents = [entry("k0", { subject: "skill", target: "Guidance · sample-section", arm: "with-section" }), entry("k1", { subject: "guidance", target: "sample-section", arm: "with-section" }),
+    entry("k2", { subject: "skill", target: "sample-skill" }), entry("k3", { subject: "skill", target: "sample-skill", arm: "arm not recorded" }),
+    entry("k4", { subject: "skill", target: "sample-skill · x", arm: "y" }), entry("k5", { subject: "skill", target: "sample-skill", arm: "x · y" }),
+    entry("k6", { subject: "prompt", target: "sample-skill", arm: "y" }), entry("k7", { subject: "skill", target: "Guidance", arm: "x" }), entry("k8", { subject: "guidance", target: "x" }),
+    entry("k9", { target: "sample-skill", arm: "y" })];
+  c.rows = c.agents.map((_, i) => row(T - 2 * H + 300, 0.1, { agent: i }));
+  const q = await boot({ file: seal(c) });
+  assert.deepEqual(c.agents.map((a) => evalKey(q, a.id)),
+    [UNNAMED_EVAL, SECTION, NO_ARM, NO_ARM, UNNAMED_EVAL, NO_ARM, UNNAMED_EVAL, "Guidance · x", "Guidance · x · arm not recorded", UNNAMED_EVAL]);
+  // A subject the page does not know is not called a skill.
+  assert.match(evalCard(q, "k6"), /its run’s summary does not name what it tested/);
+  assert.doesNotMatch(evalCard(q, "k6"), /tested skill/);
+  for (const field of ["subject", "target", "arm"]) {
+    for (const value of [7, ["sample-skill"], "x".repeat(201)]) {
+      const bad = evalDoc();
+      bad.agents[0][field] = value;
+      assert.match((await boot({ file: seal(bad) })).app(), /timeline\.json is malformed: agents\[0\]/, `${field}: ${JSON.stringify(value).slice(0, 20)}`);
+    }
+  }
+});
+
+test("the page and the collector take a tested name in the same shape", () => {
+  const collector = fs.readFileSync(new URL("../collector/Timeline.psm1", import.meta.url), "utf8");
+  for (const [theirs, mine] of [["EvalTarget", "EVAL_TARGET"], ["EvalArm", "EVAL_ARM"]]) {
+    const shape = collector.match(new RegExp(`^\\$script:${theirs} = '\\^(.+)\\\\z'\\r?$`, "m"))?.[1];
+    assert.ok(shape, theirs);
+    assert.ok(script.includes(`${mine} = /^${shape}$/`), `${mine} is not /^${shape}$/`);
+  }
+});
+
+test("a harness call's card says what its run tested, a skill or a guidance section, and its arm or that none is on record", async () => {
+  const p = await boot({ file: seal(evalDoc()) });
+  assert.match(evalCard(p, "h0"), /tested skill “sample-skill” · arm “with-skill”/);
+  assert.match(evalCard(p, "h2"), /tested guidance section “sample-section” · arm “with-section”/);
+  assert.match(evalCard(p, "h4"), /tested skill “sample-skill” · arm not recorded/);
+  assert.match(evalCard(p, "h3"), /its run’s summary does not name what it tested/);
+  for (const id of ["h0", "h1", "h2", "h3", "h4"]) assert.doesNotMatch(evalCard(p, id), /undefined|null/);
+  // The page says what the group and the slice are, and names both groups a harness call can stand in without a name.
+  assert.match(p.app(), /Under Surface they are “Eval runs”/);
+  assert.match(p.app(), /“Eval” files each by what its run tested, a skill or a section of the guidance, and by arm/);
+  assert.match(p.app(), /is “Eval run, target not recorded”/);
+  assert.match(p.app(), /is “Not an eval run”/);
+});
+
+test("under the Eval slice the zoom lists each run's calls under its own group in the one order, and a Top work bar is cut the same way", async () => {
+  const p = await boot({ file: seal(evalDoc()) });
+  p.run("setOrder(['eval', 'where']); state.span = 3 * HOUR; state.bucket = null; state.from = input; render()", Math.floor((T - 3 * H) / 300) * 300);
+  const zoom = p.app().slice(p.app().indexOf('id="drill"')), work = zoom.slice(zoom.indexOf("<h2>Work"));
+  const parts = work.split('<div class="group">').slice(1).map((part) => [part.slice(part.indexOf("</span>") + 7, part.indexOf("</div>")), part.match(/background-color:([^"]*)"/)[1],
+    [...part.matchAll(/class="lane( child)?[^"]*" data-lane="([^"]*)"/g)].map((m) => m[2] + (m[1] ? " under its session" : ""))]);
+  // A harness call's lane stands in its run's group; the session's own lane and its subagent's are no eval run.
+  assert.deepEqual(parts.filter(([, , lanes]) => lanes.some((l) => l.startsWith("0/"))), [[BASELINE, "var(--c0)", ["0/1"]], [SECTION, "var(--c1)", ["0/2"]], [WITH, "var(--c2)", ["0/0"]],
+    [NO_ARM, "var(--c4)", ["0/4"]], [UNNAMED_EVAL, "var(--c3)", ["0/3"]], [NO_EVAL, "var(--other)", ["0/-1", "0/5 under its session"]]]);
+  // Top work: the session's one bar, cut by what was tested in the same order and colors, each part as wide as its use.
+  const bar = p.app().match(/<ul class="bars">([\s\S]*?)<\/li>/)[1];
+  assert.deepEqual([...bar.matchAll(/<i style="width:([\d.]+)%;background:([^"]*)">/g)].map((m) => [+(+m[1]).toFixed(6), m[2]]),
+    [[20, "var(--c0)"], [15, "var(--c1)"], [10, "var(--c2)"], [2.5, "var(--c4)"], [5, "var(--c3)"], [47.5, "var(--other)"]]);
+});
+
+// Where the weights could not price a harness call from tokens, the collector priced it from the dollars its run's
+// summary recorded and put those in place 20 of the row.
+const priced = (r, usd) => [...r, null, null, null, null, null, null, usd];
+
+test("a card that sums calls priced from dollars with other calls says how much of each, and what nothing could price", async () => {
+  const at = T - 2 * H + 300;
+  const merged = async (rows, id = "h0") => {
+    const d = evalDoc();
+    d.rows = [row(at, 2), ...rows];
+    const p = await boot({ file: seal(d) });
+    const of = "merge(state.all, input.from, input.from + 3600).find((r) => r.agent && r.agent.id === input.id)", input = { from: T - 2 * H, id };
+    return { m: plain(p.run(of, input)), card: p.run(`card(${of})`, input) };
+  };
+  // Half from dollars (medium) and half at a family's weights, all of that assumed (low): by the points, low.
+  let { m, card } = await merged([priced(row(at, 0.5, { agent: 0, assumed: 1 }), 5), row(at + 300, 0.5, { agent: 0, assumed: 1 })]);
+  assert.deepEqual([m.usd, m.confidence, m.assumed, m.weighted, +m.points.toFixed(9)], [5, "low", 1, true, 1]);
+  assert.match(card, /50% of this estimate comes from the run’s dollar cost; of the rest, 100% rests on assumed weights/);
+  assert.match(card, /the \$5\.00 its run recorded priced the calls the weights could not/);
+  assert.match(card, /class="conf low"/);
+  assert.doesNotMatch(card, /Estimated from the run’s dollar cost|not from tokens/);
+  // Nine tenths from dollars and the rest all assumed: medium by the points, where the assumed share alone would say low.
+  ({ m, card } = await merged([priced(row(at, 0.9, { agent: 0, assumed: 1 }), 9), row(at + 300, 0.1, { agent: 0, assumed: 1 })]));
+  assert.deepEqual([m.usd, m.confidence, m.assumed], [9, "medium", 1]);
+  assert.match(card, /90% of this estimate comes from the run’s dollar cost; of the rest, 100% rests on assumed weights/);
+  assert.match(card, /class="conf medium"/);
+  // A quarter from dollars and the rest at measured weights: high, and both parts are said. The order does not matter.
+  for (const rows of [[priced(row(at, 0.25, { agent: 0, assumed: 1 }), 2.5), row(at + 300, 0.75, { agent: 0 })], [row(at, 0.75, { agent: 0 }), priced(row(at + 300, 0.25, { agent: 0, assumed: 1 }), 2.5)]]) {
+    ({ m, card } = await merged(rows));
+    assert.deepEqual([m.usd, m.confidence, +m.assumed.toFixed(9), m.weighted], [2.5, "high", 0.1, true]);
+    assert.match(card, /25% of this estimate comes from the run’s dollar cost; of the rest, 10% rests on assumed weights/);
+    assert.match(card, /class="conf high"/);
+  }
+  // A call nothing could price and one priced from dollars, either first: the points show, and the card says what counts as nothing.
+  for (const rows of [[row(at, null, { agent: 0 }), priced(row(at + 300, 0.5, { agent: 0, assumed: 1 }), 5)], [priced(row(at, 0.5, { agent: 0, assumed: 1 }), 5), row(at + 300, null, { agent: 0 })]]) {
+    ({ m, card } = await merged(rows));
+    assert.deepEqual([m.usd, m.confidence, m.assumed, m.weighted, m.bare, m.calls], [5, "medium", null, true, 1, 2]);
+    assert.match(card, /≈[\d.]+% of week/);
+    assert.match(card, /Estimated from the run’s dollar cost/);
+    assert.match(card, /priced from the \$5\.00 its run recorded, not from tokens/);
+    assert.match(card, /not priced, and counted as nothing: 1 of its 2 calls/);
+    assert.match(card, /class="conf medium"/);
+    assert.doesNotMatch(card, /No weight for this model|>no weight</);
+  }
+  // Any card, not only a harness call's: a subagent's lane with a call the weights could not price shows the rest.
+  for (const rows of [[row(at, null, { agent: 5 }), row(at + 300, 0.5, { agent: 5 })], [row(at, 0.5, { agent: 5 }), row(at + 300, null, { agent: 5 })]]) {
+    ({ m, card } = await merged(rows, "a5"));
+    assert.deepEqual([m.usd, m.confidence, +m.assumed.toFixed(9), m.weighted, m.bare, m.calls], [null, "high", 0.1, true, 1, 2]);
+    assert.match(card, /≈[\d.]+% of week/);
+    assert.match(card, /10% of this estimate rests on assumed weights/);
+    assert.match(card, /not priced, and counted as nothing: 1 of its 2 calls/);
+    assert.doesNotMatch(card, /dollar|No weight for this model|>no weight</);
+  }
+});
+
+test("only a harness row that has a price can have been priced from dollars: place 20 anywhere else means nothing", async () => {
+  const d = evalDoc(), at = T - 2 * H + 300;
+  // On the session's own row, on a subagent's, as zero on a harness row, on a harness row the weights gave no price,
+  // and on a harness row whose price is zero.
+  d.rows = [priced(row(at, 2), 5), priced(row(at, 0.375, { agent: 5 }), 5), priced(row(at, 0.5, { agent: 0 }), 0), priced(row(at, null, { agent: 1 }), 9), priced(row(at + 300, 0, { agent: 2 }), 9)];
+  const p = await boot({ file: seal(d) });
+  assert.doesNotMatch(p.app(), /malformed/);
+  assert.deepEqual(plain(p.run("state.all.filter((e) => !e.inferred).map((e) => [e.usd, e.confidence, e.assumed, e.weighted])")),
+    [[null, "high", 0.1, true], [null, "high", 0.1, true], [null, "high", 0.1, true], [null, "low", null, false], [null, "high", 0.1, true]]);
+  const cards = plain(p.run("state.all.filter((e) => !e.inferred).map(card)"));
+  for (const card of cards) assert.doesNotMatch(card, /dollar|priced from|\$\d/);
+  assert.match(cards[3], /No weight for this model/);
+  assert.match(cards[3], />no weight</);
+  assert.match(cards[3], /class="conf low"/);
+  assert.match(cards[2], /10% of this estimate rests on assumed weights/);
+});
+
+test("an eval call priced from its run's dollars is of medium confidence, says so and shows the dollars", async () => {
+  const d = evalDoc(), at = T - 2 * H + 300;
+  // The collector marks such a row as resting wholly on assumption; by the weights' rule alone that would read "low".
+  d.rows = [row(at, 2), priced(row(at, 0.5, { agent: 0, assumed: 1 }), 5), priced(row(at + 300, 0.25, { agent: 0, assumed: 1 }), 2.5), row(at, 1, { agent: 1 })];
+  const p = await boot({ file: seal(d) });
+  assert.deepEqual(plain(p.run("state.all.filter((e) => e.usd != null).map((e) => [e.confidence, e.assumed, e.usd, keyOf(e, 'conf')])")), [["medium", null, 5, "medium"], ["medium", null, 2.5, "medium"]]);
+  assert.deepEqual(plain(p.run("state.all.filter((e) => !e.inferred && e.usd == null).map((e) => [e.confidence, e.assumed, e.usd])")), [["high", 0.1, null], ["high", 0.1, null]]);
+  // One card for the call's five minutes each side: the dollars add up, and nothing is said of assumed weights.
+  const merged = plain(p.run("merge(state.all, input, input + 3600).find((r) => r.agent && r.agent.id === 'h0')", T - 2 * H));
+  assert.deepEqual([merged.usd, merged.confidence, merged.assumed, +merged.points.toFixed(9)], [7.5, "medium", null, 0.75]);
+  const card = p.run("card(merge(state.all, input, input + 3600).find((r) => r.agent && r.agent.id === 'h0'))", T - 2 * H);
+  assert.match(card, /Estimated from the run’s dollar cost/);
+  assert.match(card, /priced from the \$7\.50 its run recorded, not from tokens/);
+  assert.match(card, /tested skill “sample-skill” · arm “with-skill”/);
+  assert.match(card, /class="conf medium"/);
+  assert.doesNotMatch(card, /rests on assumed weights/);
+  // A call the weights priced says nothing of dollars, and names its arm the same way.
+  const other = p.run("card(merge(state.all, input, input + 3600).find((r) => r.agent && r.agent.id === 'h1'))", T - 2 * H);
+  assert.match(other, /tested skill “sample-skill” · arm “baseline”/);
+  assert.match(other, /10% of this estimate rests on assumed weights/);
+  assert.doesNotMatch(other, /dollar|priced from/);
+  assert.match(p.app(), /priced from a routine’s or an eval run’s dollar cost/);
+});
+
+test("the dollars a row was priced from must be a number that is not negative", async () => {
+  for (const usd of [-1, "5", [5], 1e16]) {
+    const bad = evalDoc();
+    bad.rows[1] = priced(bad.rows[1], usd);
+    assert.match((await boot({ file: seal(bad) })).app(), /timeline\.json is malformed: rows\[1\]/, JSON.stringify(usd));
+  }
+  const good = evalDoc();
+  good.rows[1] = priced(good.rows[1], 0);
+  assert.doesNotMatch((await boot({ file: seal(good) })).app(), /malformed/);
+});
+
+test("#demo has eval runs: the surface, the slice by what each tested, and a call priced from its run's dollars", async () => {
+  const p = await boot({ hash: "#demo" });
+  assert.ok(p.run("state.all.filter((e) => e.surface === 'evals').length") > 10);
+  assert.deepEqual(plain(p.run("[...new Set(state.all.filter((e) => e.agent && e.agent.harness).map((e) => keyOf(e, 'eval')))].sort()")),
+    [UNNAMED_EVAL, SECTION, BASELINE, WITH]);
+  assert.ok(p.run("state.all.some((e) => e.usd != null && e.confidence === 'medium')"));
+  click(p, { dim: "surface" });
+  assert.match(p.app(), /<button data-only="evals" aria-pressed="false" class="">(?:<span[^>]*><\/span>)?Eval runs<\/button>/);
+});
+
+// The sample week falls differently against the clock at every hour the demo is opened; a meter held at its cap
+// would read as a week that ran out.
+test("#demo's meter stays under its cap at whatever hour it is opened", async () => {
+  const p = await boot({ hash: "#demo" });
+  const tops = [];
+  for (let k = 0; k < 14 * 24; k++) tops.push(p.run("Math.max(...validate(demo(input)).meter.map((m) => m[1]))", NOW + k * H * 1000));
+  assert.ok(Math.max(...tops) < 100, `highest ${Math.max(...tops)}, at the cap in ${tops.filter((v) => v >= 100).length} of ${tops.length}`);
+  assert.ok(Math.min(...tops) > 50, `lowest ${Math.min(...tops)}: still a busy week`);
 });
 
 test("an agent's harness mark must be a boolean", async () => {
