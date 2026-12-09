@@ -1232,3 +1232,209 @@ Describe 'Add-RunTiming' {
         Remove-Item -Recurse -Force $dir
     }
 }
+
+Describe 'Collector self-update' {
+    BeforeAll {
+        # Every remote is a bare repository in a temp folder, reached by a file:// URL: nothing here touches the network.
+        $script:SuGit = { param([string]$Dir, [string[]]$GitArgs) $o = git -C $Dir -c user.email=test@example.com -c user.name=test -c commit.gpgsign=false -c core.autocrlf=false @GitArgs 2>&1; if ($LASTEXITCODE -ne 0) { throw "git $($GitArgs[0]) failed: $o" }; $o }
+        $script:SuHead = { param([string]$Dir) ((& $script:SuGit $Dir 'rev-parse', 'HEAD') -join '').Trim() }
+        # A commit on the remote, made through a second clone ("work") so the checkout under test has to fetch it.
+        $script:SuAdvance = {
+            param($S, [string]$Text)
+            [IO.File]::WriteAllText((Join-Path $S.Work 'file.txt'), $Text)
+            & $script:SuGit $S.Work 'commit', '-q', '-am', $Text | Out-Null
+            & $script:SuGit $S.Work 'push', '-q', 'origin', 'main' | Out-Null
+        }
+        $script:SuMake = {
+            $root = Join-Path ([IO.Path]::GetTempPath()) ('selfupdate-' + [guid]::NewGuid().ToString('N'))
+            $s = @{ Root = $root; Remote = (Join-Path $root 'remote.git'); Work = (Join-Path $root 'work'); Checkout = (Join-Path $root 'checkout'); Config = (Join-Path $root 'cfg') }
+            New-Item -ItemType Directory -Path $s.Work, $s.Config | Out-Null
+            git init -q --bare -b main $s.Remote
+            $url = [uri]::new($s.Remote).AbsoluteUri
+            git init -q -b main $s.Work
+            [IO.File]::WriteAllText((Join-Path $s.Work 'file.txt'), "one`n")
+            & $script:SuGit $s.Work 'add', '-A' | Out-Null
+            & $script:SuGit $s.Work 'commit', '-q', '-m', 'one' | Out-Null
+            & $script:SuGit $s.Work 'remote', 'add', 'origin', $url | Out-Null
+            & $script:SuGit $s.Work 'push', '-q', 'origin', 'main' | Out-Null
+            git clone -q -c core.autocrlf=false $url $s.Checkout 2>$null
+            $s
+        }
+        $script:SuCase = { param($Body) $s = & $script:SuMake; try { & $Body $s } finally { Remove-Item -LiteralPath $s.Root -Recurse -Force -ErrorAction SilentlyContinue } }
+        # A whole collector run in a child pwsh with an empty HOME (no logins or keys, so every source fails before any
+        # network call), pointed at the scratch checkout. Returns the child's exit code and the run's last run-times line.
+        $script:SuRun = {
+            param($S, [string]$Extra)
+            Set-Content -LiteralPath (Join-Path $S.Config 'config.json') -Value ('{"gistId":"x","somethingNew":1' + $Extra + '}')
+            $home2 = Join-Path $S.Root 'home'
+            New-Item -ItemType Directory -Force -Path $home2 | Out-Null
+            $mod = (Resolve-Path "$PSScriptRoot/../AiUsage.psm1").Path
+            $saved = $env:HOME
+            try {
+                $env:HOME = $home2
+                $null = pwsh -NoProfile -Command "Import-Module '$mod'; Invoke-AiUsageCollect -ConfigDir '$($S.Config)' -NoPublish -RepoDir '$($S.Checkout)' | Out-Null"
+                $code = $LASTEXITCODE
+            }
+            finally { $env:HOME = $saved }
+            $times = Join-Path $S.Config 'run-times.jsonl'
+            $line = if (Test-Path -LiteralPath $times) { @([IO.File]::ReadAllLines($times))[-1] | ConvertFrom-Json } else { $null }
+            @{ Code = $code; Line = $line; Said = $(if ($null -ne $line -and $line.PSObject.Properties.Name -contains 'self_update') { $line.self_update } else { '' }) }
+        }
+    }
+    It 'does nothing without the key, and with a value that is not true' {
+        & $script:SuCase {
+            param($s)
+            & $script:SuAdvance $s "two`n"
+            $before = & $script:SuHead $s.Checkout
+            foreach ($extra in @('', ',"selfUpdate":false', ',"selfUpdate":"true"', ',"selfUpdate":1')) {
+                $r = & $script:SuRun $s $extra
+                "$extra $($r.Code)" | Should -Be "$extra 0"
+                "$extra [$($r.Said)]" | Should -Be "$extra []"
+                (& $script:SuHead $s.Checkout) | Should -Be $before
+            }
+            Test-Path -LiteralPath (Join-Path $s.Config 'self-update.json') | Should -Be $false
+        }
+    }
+    It 'says it is up to date when the checkout already holds origin/main' {
+        & $script:SuCase {
+            param($s)
+            $before = & $script:SuHead $s.Checkout
+            $r = & $script:SuRun $s ',"selfUpdate":true'
+            $r.Code | Should -Be 0
+            $r.Said | Should -Be 'up to date'
+            (& $script:SuHead $s.Checkout) | Should -Be $before
+            Test-Path -LiteralPath (Join-Path $s.Config 'self-update.json') | Should -Be $true
+        }
+    }
+    It 'fast-forwards a clean checkout on main that is behind' {
+        & $script:SuCase {
+            param($s)
+            $old = & $script:SuHead $s.Checkout
+            & $script:SuAdvance $s "two`n"
+            & $script:SuAdvance $s "three`n"
+            $new = & $script:SuHead $s.Work
+            $r = & $script:SuRun $s ',"selfUpdate":true'
+            $r.Code | Should -Be 0
+            $r.Said | Should -Be "updated $($old.Substring(0, 7))..$($new.Substring(0, 7))"
+            (& $script:SuHead $s.Checkout) | Should -Be $new
+            [IO.File]::ReadAllText((Join-Path $s.Checkout 'file.txt')) | Should -Be "three`n"
+            (& $script:SuGit $s.Checkout 'status', '--porcelain') -join '' | Should -Be ''
+        }
+    }
+    It 'leaves a checkout on another branch alone' {
+        & $script:SuCase {
+            param($s)
+            & $script:SuGit $s.Checkout 'checkout', '-q', '-b', 'topic' | Out-Null
+            & $script:SuAdvance $s "two`n"
+            $before = & $script:SuHead $s.Checkout
+            $r = & $script:SuRun $s ',"selfUpdate":true'
+            $r.Code | Should -Be 0
+            $r.Said | Should -Be 'left alone: not on branch main'
+            (& $script:SuHead $s.Checkout) | Should -Be $before
+            ((& $script:SuGit $s.Checkout 'symbolic-ref', '--short', 'HEAD') -join '') | Should -Be 'topic'
+        }
+    }
+    It 'leaves a checkout with an edited tracked file alone, edit and all' {
+        & $script:SuCase {
+            param($s)
+            & $script:SuAdvance $s "two`n"
+            [IO.File]::WriteAllText((Join-Path $s.Checkout 'file.txt'), "mine`n")
+            $before = & $script:SuHead $s.Checkout
+            $r = & $script:SuRun $s ',"selfUpdate":true'
+            $r.Code | Should -Be 0
+            $r.Said | Should -Be 'left alone: local changes'
+            (& $script:SuHead $s.Checkout) | Should -Be $before
+            [IO.File]::ReadAllText((Join-Path $s.Checkout 'file.txt')) | Should -Be "mine`n"
+        }
+    }
+    It 'leaves a diverged checkout alone' {
+        & $script:SuCase {
+            param($s)
+            [IO.File]::WriteAllText((Join-Path $s.Checkout 'local.txt'), "local`n")
+            & $script:SuGit $s.Checkout 'add', 'local.txt' | Out-Null
+            & $script:SuGit $s.Checkout 'commit', '-q', '-m', 'local' | Out-Null
+            & $script:SuAdvance $s "two`n"
+            $before = & $script:SuHead $s.Checkout
+            $r = & $script:SuRun $s ',"selfUpdate":true'
+            $r.Code | Should -Be 0
+            $r.Said | Should -Be 'left alone: diverged from origin/main'
+            (& $script:SuHead $s.Checkout) | Should -Be $before
+        }
+    }
+    It 'leaves a checkout with commits of its own on top of origin/main alone' {
+        & $script:SuCase {
+            param($s)
+            [IO.File]::WriteAllText((Join-Path $s.Checkout 'local.txt'), "local`n")
+            & $script:SuGit $s.Checkout 'add', 'local.txt' | Out-Null
+            & $script:SuGit $s.Checkout 'commit', '-q', '-m', 'local' | Out-Null
+            $before = & $script:SuHead $s.Checkout
+            $r = & $script:SuRun $s ',"selfUpdate":true'
+            $r.Code | Should -Be 0
+            $r.Said | Should -Be 'left alone: local commits not on origin/main'
+            (& $script:SuHead $s.Checkout) | Should -Be $before
+        }
+    }
+    It 'leaves the checkout alone when the remote cannot be reached, and the run still succeeds' {
+        & $script:SuCase {
+            param($s)
+            $before = & $script:SuHead $s.Checkout
+            Remove-Item -LiteralPath $s.Remote -Recurse -Force
+            $r = & $script:SuRun $s ',"selfUpdate":true'
+            $r.Code | Should -Be 0
+            $r.Said | Should -Be 'left alone: fetch failed (offline or remote unreachable)'
+            (& $script:SuHead $s.Checkout) | Should -Be $before
+        }
+    }
+    It 'leaves a folder that is not a git checkout alone' {
+        & $script:SuCase {
+            param($s)
+            $plain = Join-Path $s.Root 'plain'
+            New-Item -ItemType Directory -Path $plain | Out-Null
+            $config = '{"selfUpdate":true}' | ConvertFrom-Json
+            Invoke-CollectorSelfUpdate -ConfigDir $s.Config -Config $config -Now ([datetimeoffset]'2026-12-09T12:00:00Z') -RepoDir $plain | Should -Be 'left alone: not a git checkout'
+        }
+    }
+    It 'tries at most once in 15 minutes, by the time stored in the config folder' {
+        & $script:SuCase {
+            param($s)
+            $config = '{"selfUpdate":true}' | ConvertFrom-Json
+            $t0 = [datetimeoffset]'2026-12-09T12:00:00Z'
+            $try = { param($At) Invoke-CollectorSelfUpdate -ConfigDir $s.Config -Config $config -Now $At -RepoDir $s.Checkout }
+            (& $try $t0) | Should -Be 'up to date'
+            (Get-Content -Raw (Join-Path $s.Config 'self-update.json') | ConvertFrom-Json).last_attempt | Should -Be '2026-12-09T12:00:00Z'
+            & $script:SuAdvance $s "two`n"
+            $before = & $script:SuHead $s.Checkout
+            $early = & $try $t0.AddMinutes(14).AddSeconds(59)
+            $null -eq $early | Should -Be $true
+            (& $script:SuHead $s.Checkout) | Should -Be $before
+            (Get-Content -Raw (Join-Path $s.Config 'self-update.json') | ConvertFrom-Json).last_attempt | Should -Be '2026-12-09T12:00:00Z'
+            (& $try $t0.AddMinutes(15)) -like 'updated *' | Should -Be $true
+            (& $script:SuHead $s.Checkout) | Should -Be (& $script:SuHead $s.Work)
+            # A stored time in the future (the clock moved back) does not hold the next try off.
+            (& $try $t0) | Should -Be 'up to date'
+        }
+    }
+    It 'gives up and leaves the checkout alone when its time is spent' {
+        & $script:SuCase {
+            param($s)
+            & $script:SuAdvance $s "two`n"
+            $before = & $script:SuHead $s.Checkout
+            $config = '{"selfUpdate":true}' | ConvertFrom-Json
+            $said = Invoke-CollectorSelfUpdate -ConfigDir $s.Config -Config $config -Now ([datetimeoffset]'2026-12-09T12:00:00Z') -RepoDir $s.Checkout -TimeoutSeconds 0
+            $said | Should -Be 'left alone: timed out after 0 seconds'
+            (& $script:SuHead $s.Checkout) | Should -Be $before
+        }
+    }
+    It 'puts the self-update result in the run-times line only when it tried' {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        try {
+            Add-RunTiming -ConfigDir $dir -Now ([datetimeoffset]'2026-12-09T12:00:00Z') -Seconds 2 -TimelineSeconds 0 -SelfUpdate 'up to date'
+            $line = @([IO.File]::ReadAllLines((Join-Path $dir 'run-times.jsonl')))[0]
+            $entry = $line | ConvertFrom-Json
+            ($entry.PSObject.Properties.Name -join ',') | Should -Be 'ts,seconds,timeline_seconds,self_update'
+            $entry.self_update | Should -Be 'up to date'
+        }
+        finally { Remove-Item -Recurse -Force $dir }
+    }
+}
