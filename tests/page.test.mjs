@@ -801,6 +801,37 @@ test("loop-a: the sample renders verdict, pace, 5-hour stop, spend, reset, forec
   assert.doesNotMatch(app, /sub warn" style/);
 });
 
+test("loop-carried: the guard's weekly use says how much of it is carried from before an unlisted reset, only when some is", async () => {
+  // skills-evals#1276: guard_pace.carried_pct, same unit as used_pct, present only when the guard added something back.
+  const WORDS = /includes 38% from before a reset that is not on the loop's calendar, so it reads higher than the meter\./;
+  // The live reading leads and the guard's own reading carries it.
+  const st = loopStatus(); st.guard_pace.carried_pct = 38;
+  let app = await loopApp(loopDoc(st));
+  assert.match(app, /Guard's reading: 74% at [^<]*<\/div><div class="sub">The guard's weekly use /);
+  assert.match(app, WORDS);
+  assert.doesNotMatch(app, /the guard's figure, with/, "the live reading is the account's own, so the spend line adds nothing");
+  // With no live reading the guard's block is the pace, and the whole-account line in Loop spend names it.
+  const alone = loopStatus(); alone.guard_pace.carried_pct = 38; alone.pace = alone.guard_pace; // loop_status.py: pace is guard_pace when there is no live reading
+  Object.assign(alone.loop, { estimated_points: 8.84, eval_estimated_points: 4.29, improve_estimated_points: 3.63, loop_jobs_so_far_points: 0.92 });
+  app = await loopApp(loopDoc(alone));
+  assert.match(app, WORDS);
+  assert.match(app, /the whole account has used 74% \(the guard's figure, with 38% from before a reset that is not on the loop's calendar\)\./);
+  // None, zero and absent say nothing.
+  for (const none of [undefined, 0, null]) {
+    const q = loopStatus(); if (none !== undefined) q.guard_pace.carried_pct = none;
+    app = await loopApp(loopDoc(q));
+    assert.match(app, /Guard's reading: 74% at /);
+    assert.doesNotMatch(app, /before a reset|reads higher than the meter/, `carried_pct ${none}`);
+  }
+  // A malformed figure is refused by name; only the guard's own block can carry one, so a live block's is not drawn.
+  for (const bad of [-1, "38", true]) {
+    const q = loopStatus(); q.guard_pace.carried_pct = bad;
+    assert.match(await loopApp(loopDoc(q)), /malformed: sources\.loop\.status\.guard_pace\.carried_pct/, String(bad));
+  }
+  const live = loopStatus(); live.pace.carried_pct = 38;
+  assert.doesNotMatch(await loopApp(loopDoc(live)), /before a reset/);
+});
+
 test("loop-spend: the estimate leads, below the account total, with the guard's booked figure beside it", async () => {
   // Adam, 2026-11-24: "Loop spend is shown as higher than all usage" (booked 17.6 against an account at 13%).
   const st = loopStatus();
