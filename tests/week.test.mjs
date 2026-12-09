@@ -2987,3 +2987,13 @@ test("looks: beside the fixed colors, a series is not given one that reads like 
   const looks = plain(p.run("[...assignLooks(input, new Map(), new Map(), NEAR_FIXED).values()]", keysOf(100)));
   assert.ok(looks.every((n) => !near.has(n % 24)));
 });
+
+test("looks: shimmer on a device set to reduce motion says why nothing moves", async () => {
+  const p = await boot({ file: seal(doc()) });
+  p.ctx.matchMedia = () => ({ matches: true });
+  assert.doesNotMatch(p.run("lookRow()"), /Reduce Motion/);
+  click(p, { look: "shimmer" });
+  assert.match(p.app(), /Reduce Motion is on, so nothing moves/);
+  p.ctx.matchMedia = () => ({ matches: false });
+  assert.doesNotMatch(p.run("lookRow()"), /Reduce Motion/);
+});

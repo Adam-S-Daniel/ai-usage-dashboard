@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-tdXPfHTvs7wPhrQS9osGpAqsXKn9+TBuQxuTfckBiFE=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-fL2wX4C3HwjaSt4bpGd5eHtcZ+fuqO7RIbyProZfNng=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -168,8 +168,8 @@ svg text.what{font:italic 12px var(--text);paint-order:stroke;stroke:var(--sheet
 .tree .l2 .share i[class*="pt-"]{background-size:6px 6px}
 .tree .l3 .share i[class*="pt-"]{background-size:4px 4px}
 /* Shimmer: off unless asked for, and never under Reduce Motion. Every color turns together, so they stay apart. */
-@media (prefers-reduced-motion:no-preference){:root.shimmer :is(.sw,.share i,.plot > svg,#cube canvas,.lane svg:not(.fill)){animation:shimmer 5s ease-in-out infinite alternate}}
-@keyframes shimmer{from{filter:hue-rotate(-10deg) brightness(.95)}to{filter:hue-rotate(10deg) brightness(1.12)}}
+@media (prefers-reduced-motion:no-preference){:root.shimmer :is(.sw,.share i,.plot > svg,#cube canvas,.lane svg:not(.fill)){animation:shimmer 1.8s ease-in-out infinite alternate}}
+@keyframes shimmer{from{filter:hue-rotate(-45deg) brightness(.85)}to{filter:hue-rotate(45deg) brightness(1.35)}}
 .bars{list-style:none;margin:0;padding:0}
 /* Skill use: one table of sessions by surface, one list of skills by the sessions that used them. One series each, so one color. */
 .use{width:100%;border-collapse:collapse}
@@ -720,7 +720,9 @@ function setLook(name) {
   try { localStorage.setItem("look", JSON.stringify(state.look)); } catch (e) { console.warn("The look lasts this visit only:", e); }
   applyLook(state.look);
 }
-const lookRow = () => `<div class="looks" role="group" aria-label="Swatch look"><span>Look</span>${LOOK.map(([k, label]) => `<button data-look="${k}" aria-pressed="${state.look[k]}">${label}</button>`).join("")}</div>`;
+// Shimmer asked for on a device set to reduce motion does nothing, so the row says why.
+const stilled = () => state.look.shimmer && typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+const lookRow = () => `<div class="looks" role="group" aria-label="Swatch look"><span>Look</span>${LOOK.map(([k, label]) => `<button data-look="${k}" aria-pressed="${state.look[k]}">${label}</button>`).join("")}${stilled() ? '<span role="status">Reduce Motion is on, so nothing moves</span>' : ""}</div>`;
 
 // Groups of one dimension in their one order, each with its label and color. Every chart, table, legend and list of
 // groups takes its order from here. Color goes with the name, not its place: a fixed color for a fixed value, else by
@@ -2218,23 +2220,29 @@ const cube3d = (() => {
     const m = /^color\(display-p3 ([\d.]+) ([\d.]+) ([\d.]+)\)$/.exec(v);
     return m ? new T.Color().setRGB(+m[1], +m[2], +m[3], T.SRGBColorSpace) : new T.Color(v);
   };
-  // A block wears its group's pattern, laid on the screen rather than on its faces, so a tall block does not stretch it
-  // and it reads as the swatch does.
+  // A block wears its group's pattern on its faces, so it turns with the block. It is laid in the model's own units,
+  // two tiles across a stack, from a face's lower corner: a tall block repeats it rather than stretching it.
   function tile(name, keep) {
-    const px = gl.renderer.getPixelRatio(), size = Math.round(8 * px), c = document.createElement("canvas");
+    const size = 64, c = document.createElement("canvas");
     c.width = c.height = size;
     const g = c.getContext("2d"), [d, line] = TILES[name], path = new Path2D(d);
     g.scale(size / 8, size / 8);
     if (line) { g.lineWidth = line; g.strokeStyle = "#fff"; g.stroke(path); } else { g.fillStyle = "#fff"; g.fill(path); }
     const map = keep(new T.CanvasTexture(c));
     map.wrapS = map.wrapT = T.RepeatWrapping;
-    return { map, size };
+    map.anisotropy = 8;
+    return map;
   }
-  function patterned(material, { map, size }, ink) {
+  function patterned(material, map, ink) {
     material.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, { tile: { value: map }, tileInk: { value: ink }, tileSize: { value: size } });
-      shader.fragmentShader = "uniform sampler2D tile; uniform vec3 tileInk; uniform float tileSize;\n" + shader.fragmentShader
-        .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, tileInk, 0.85 * texture2D(tile, gl_FragCoord.xy / tileSize).a);");
+      Object.assign(shader.uniforms, { tile: { value: map }, tileInk: { value: ink }, tileUnit: { value: FOOT / 2 } });
+      // The box is one unit a side and sized by its matrix, whose columns' lengths are the block's own sizes.
+      shader.vertexShader = "uniform float tileUnit; varying vec2 vTile;\n" + shader.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n" +
+        "vec3 sized = vec3(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz), length(modelMatrix[2].xyz));\n" +
+        "vec3 at = (position + 0.5) * sized;\n" +
+        "vTile = (abs(normal.x) > 0.5 ? at.zy : abs(normal.y) > 0.5 ? at.xz : at.xy) / tileUnit;");
+      shader.fragmentShader = "uniform sampler2D tile; uniform vec3 tileInk; varying vec2 vTile;\n" + shader.fragmentShader
+        .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, tileInk, 0.85 * texture2D(tile, vTile).a);");
     };
     material.customProgramCacheKey = () => "series-pattern";
     return material;
