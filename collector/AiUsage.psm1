@@ -855,12 +855,14 @@ function Get-DuetSource([string]$ConfigDir, $Config, [datetimeoffset]$Now) {
 
 # RUN TIMES: one JSON line {ts, seconds, timeline_seconds} per run in run-times.jsonl in the config folder, so a later
 # change can be measured against how long a run took. Capped at the last $MaxLines lines. A failure to write it never
-# fails the run.
+# fails the run. A run that tried the self-update (below) adds `self_update`, one fixed phrase saying what came of it.
 function Add-RunTiming {
-    param([string]$ConfigDir, [datetimeoffset]$Now, [double]$Seconds, [double]$TimelineSeconds, [int]$MaxLines = 20000)
+    param([string]$ConfigDir, [datetimeoffset]$Now, [double]$Seconds, [double]$TimelineSeconds, [int]$MaxLines = 20000, [string]$SelfUpdate)
     try {
         $path = Join-Path $ConfigDir 'run-times.jsonl'
-        $line = [ordered]@{ ts = ConvertTo-IsoUtc $Now; seconds = [math]::Round($Seconds, 1); timeline_seconds = [math]::Round($TimelineSeconds, 1) } | ConvertTo-Json -Compress
+        $entry = [ordered]@{ ts = ConvertTo-IsoUtc $Now; seconds = [math]::Round($Seconds, 1); timeline_seconds = [math]::Round($TimelineSeconds, 1) }
+        if ($SelfUpdate) { $entry.self_update = $SelfUpdate }
+        $line = $entry | ConvertTo-Json -Compress
         Add-Content -LiteralPath $path -Value $line -Encoding utf8
         $lines = [IO.File]::ReadAllLines($path)
         if ($lines.Count -gt $MaxLines) {
@@ -872,8 +874,89 @@ function Add-RunTiming {
     catch { "$(ConvertTo-IsoUtc $Now) run times: $($_.Exception.GetType().Name)" | Add-Content (Join-Path $ConfigDir 'error.log') -ErrorAction SilentlyContinue }
 }
 
+# SELF UPDATE (optional, config.json "selfUpdate": true; absent or false does nothing): the last thing a run does, at most
+# every $EveryMinutes minutes, is fast-forward this checkout to origin/main, so a merged change reaches the collector
+# without anyone pulling. Only on branch main with no changes to tracked files, and within $TimeoutSeconds in all
+# (fetch and merge). In every other state the checkout is left alone. The time of the last try is kept in
+# self-update.json in the config folder. It returns one fixed phrase for run-times.jsonl, or $null when it did not try
+# (off, or tried too recently), and it never throws: the run succeeds whatever came of it.
+function Invoke-GitBounded {
+    param([string]$Repo, [string[]]$GitArgs, [Diagnostics.Stopwatch]$Clock, [double]$Seconds)
+    $left = $Seconds - $Clock.Elapsed.TotalSeconds
+    if ($left -le 0) { return @{ TimedOut = $true; ExitCode = -1; Output = '' } }
+    $psi = [Diagnostics.ProcessStartInfo]::new('git')
+    # Never prompt (a scheduled task has no one to answer) and give up on a stalled transfer. Line endings are left to the
+    # checkout's own settings: forcing them here would make a Windows checkout look edited afterward.
+    foreach ($a in @('-C', $Repo, '-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=15') + $GitArgs) { $psi.ArgumentList.Add($a) }
+    $psi.Environment['GIT_TERMINAL_PROMPT'] = '0'
+    $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $p = [Diagnostics.Process]::Start($psi)
+    try {
+        $out = $p.StandardOutput.ReadToEndAsync(); $null = $p.StandardError.ReadToEndAsync()
+        if (-not $p.WaitForExit([int][math]::Ceiling($left * 1000))) {
+            # Only the process this function started, and with its children (git fetch runs a transport helper).
+            if ($p.Id -gt 1) { try { $p.Kill($true) } catch { $null = $_ } }
+            return @{ TimedOut = $true; ExitCode = -1; Output = '' }
+        }
+        $p.WaitForExit()
+        @{ TimedOut = $false; ExitCode = $p.ExitCode; Output = $out.Result.Trim() }
+    }
+    finally { $p.Dispose() }
+}
+
+function Invoke-CollectorSelfUpdate {
+    param([string]$ConfigDir, $Config, [datetimeoffset]$Now, [string]$RepoDir = (Split-Path $PSScriptRoot -Parent), [double]$TimeoutSeconds = 20, [int]$EveryMinutes = 15)
+    try {
+        $on = Get-Prop $Config 'selfUpdate'
+        if ($on -isnot [bool] -or -not $on) { return $null }
+        $statePath = Join-Path $ConfigDir 'self-update.json'
+        $state = try { Get-Content -Raw -LiteralPath $statePath -ErrorAction Stop | ConvertFrom-Json } catch { $null }
+        $last = ConvertTo-IsoUtc (Get-Prop $state 'last_attempt')
+        # A last try in the future (the clock moved back) does not hold the next one off.
+        if ($last -and $Now -ge [datetimeoffset]$last -and ($Now - [datetimeoffset]$last).TotalMinutes -lt $EveryMinutes) { return $null }
+        # Recorded before the try, so a run that is killed in the middle of it is not retried by the next one.
+        try { [ordered]@{ last_attempt = ConvertTo-IsoUtc $Now } | ConvertTo-Json | Set-Content -LiteralPath $statePath -Encoding utf8 }
+        catch { return 'left alone: time of last try not writable' }
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $git = { param([string[]]$GitArgs) Invoke-GitBounded -Repo $RepoDir -GitArgs $GitArgs -Clock $clock -Seconds $TimeoutSeconds }
+        $timedOut = "left alone: timed out after $TimeoutSeconds seconds"
+        $r = & $git 'symbolic-ref', '--short', '-q', 'HEAD'
+        if ($r.TimedOut) { return $timedOut }
+        if ($r.ExitCode -gt 1) { return 'left alone: not a git checkout' }
+        if ($r.ExitCode -ne 0 -or $r.Output -ne 'main') { return 'left alone: not on branch main' }
+        # Edits to tracked files. An untracked file is no edit; a merge that would overwrite one is refused by git below.
+        $r = & $git 'status', '--porcelain', '--untracked-files=no'
+        if ($r.TimedOut) { return $timedOut }
+        if ($r.ExitCode -ne 0) { return 'left alone: git status failed' }
+        if ($r.Output) { return 'left alone: local changes' }
+        $r = & $git 'fetch', '--quiet', '--no-recurse-submodules', 'origin', '+refs/heads/main:refs/remotes/origin/main'
+        if ($r.TimedOut) { return $timedOut }
+        if ($r.ExitCode -ne 0) { return 'left alone: fetch failed (offline or remote unreachable)' }
+        $r = & $git 'rev-parse', '--verify', '-q', 'HEAD'
+        if ($r.TimedOut) { return $timedOut }
+        $head = $r.Output
+        $r = & $git 'rev-parse', '--verify', '-q', 'refs/remotes/origin/main'
+        if ($r.TimedOut) { return $timedOut }
+        if ($r.ExitCode -ne 0 -or -not $head) { return 'left alone: git rev-parse failed' }
+        $remoteHead = $r.Output
+        if ($head -eq $remoteHead) { return 'up to date' }
+        $r = & $git 'merge-base', '--is-ancestor', $remoteHead, $head
+        if ($r.TimedOut) { return $timedOut }
+        if ($r.ExitCode -eq 0) { return 'left alone: local commits not on origin/main' }
+        $r = & $git 'merge-base', '--is-ancestor', $head, $remoteHead
+        if ($r.TimedOut) { return $timedOut }
+        if ($r.ExitCode -ne 1 -and $r.ExitCode -ne 0) { return 'left alone: git merge-base failed' }
+        if ($r.ExitCode -eq 1) { return 'left alone: diverged from origin/main' }
+        $r = & $git 'merge', '--ff-only', '--quiet', $remoteHead
+        if ($r.TimedOut) { return $timedOut }
+        if ($r.ExitCode -ne 0) { return 'left alone: fast-forward refused' }
+        "updated $($head.Substring(0, 7))..$($remoteHead.Substring(0, 7))"
+    }
+    catch { "left alone: error ($($_.Exception.GetType().Name))" }
+}
+
 function Invoke-AiUsageCollect {
-    param([string]$ConfigDir = (Join-Path $HOME '.config/ai-usage'), [switch]$NoPublish)
+    param([string]$ConfigDir = (Join-Path $HOME '.config/ai-usage'), [switch]$NoPublish, [string]$RepoDir = (Split-Path $PSScriptRoot -Parent))
     $runTimer = [Diagnostics.Stopwatch]::StartNew()
     $timelineSeconds = 0.0
     $config = Get-Content -Raw (Join-Path $ConfigDir 'config.json') | ConvertFrom-Json
@@ -934,7 +1017,10 @@ function Invoke-AiUsageCollect {
         }
         $timelineSeconds = $timelineTimer.Elapsed.TotalSeconds
     }
-    Add-RunTiming -ConfigDir $ConfigDir -Now $now -Seconds $runTimer.Elapsed.TotalSeconds -TimelineSeconds $timelineSeconds
+    # Last, and timed apart, so run-times.jsonl keeps measuring the collector's own work.
+    $runSeconds = $runTimer.Elapsed.TotalSeconds
+    $selfUpdate = Invoke-CollectorSelfUpdate -ConfigDir $ConfigDir -Config $config -Now $now -RepoDir $RepoDir
+    Add-RunTiming -ConfigDir $ConfigDir -Now $now -Seconds $runSeconds -TimelineSeconds $timelineSeconds -SelfUpdate $selfUpdate
     $payload.json
 }
 
@@ -1035,4 +1121,4 @@ function Invoke-MeterHistory {
     else { "$(ConvertTo-IsoUtc $Now) meter history: push failed; $($pending.Count) row(s) kept for the next try" | Add-Content (Join-Path $ConfigDir 'error.log') }
 }
 
-Export-ModuleMember -Function ConvertTo-*, ConvertFrom-Base64Url, New-UsageKey, Protect-UsageJson, Unprotect-UsageJson, Get-WindowLabel, New-Wif*, Select-PlatformAuth, Get-WifKey, Merge-Source, Get-ErrorText, New-PublishPayload, Get-CollectDays, Get-ClaudePaceFrom, Set-ClaudePace, Select-ClaudeCredential, Get-CodexCredential, Save-AdminKey, Read-AdminKey, Invoke-AiUsageCollect, Get-LoopSource, Get-DuetSource, Get-ClaudeRetryAfter, Add-PlatformHistory, Push-MeterRows, Invoke-MeterHistory, Invoke-MeterExport, Update-ClaudeLogin, Add-RunTiming
+Export-ModuleMember -Function ConvertTo-*, ConvertFrom-Base64Url, New-UsageKey, Protect-UsageJson, Unprotect-UsageJson, Get-WindowLabel, New-Wif*, Select-PlatformAuth, Get-WifKey, Merge-Source, Get-ErrorText, New-PublishPayload, Get-CollectDays, Get-ClaudePaceFrom, Set-ClaudePace, Select-ClaudeCredential, Get-CodexCredential, Save-AdminKey, Read-AdminKey, Invoke-AiUsageCollect, Get-LoopSource, Get-DuetSource, Get-ClaudeRetryAfter, Add-PlatformHistory, Push-MeterRows, Invoke-MeterHistory, Invoke-MeterExport, Update-ClaudeLogin, Add-RunTiming, Invoke-CollectorSelfUpdate
