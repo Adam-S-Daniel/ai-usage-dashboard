@@ -5,6 +5,7 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { pwshPath } from "./pwsh.mjs";
 
 // Browsers normalize CRLF to LF before hashing an inline script, so the test does too.
 const html = fs.readFileSync(process.env.PAGE ?? new URL("../index.html", import.meta.url), "utf8").replace(/\r\n?/g, "\n");
@@ -193,9 +194,8 @@ test("l: the choice card shows only gist ids, never a key", async () => {
 
 test("m: a document encrypted by the PowerShell collector decrypts in the page", async (t) => {
   const key = newKey(), psm1 = fileURLToPath(new URL("../collector/AiUsage.psm1", import.meta.url));
-  const r = spawnSync("pwsh", ["-NoProfile", "-Command", "Import-Module $env:T_MODULE -Force; Protect-UsageJson -Json $env:T_JSON -Key $env:T_KEY"],
+  const r = spawnSync(pwshPath(), ["-NoProfile", "-Command", "Import-Module $env:T_MODULE -Force; Protect-UsageJson -Json $env:T_JSON -Key $env:T_KEY"],
     { encoding: "utf8", env: { ...process.env, T_MODULE: psm1, T_KEY: key, T_JSON: JSON.stringify(validDoc()) } });
-  if (r.error?.code === "ENOENT") return t.skip("pwsh is not on PATH");
   assert.equal(r.status, 0, r.stderr);
   const p = await boot({ hash: `#${A}.${key}`, gists: { [A]: r.stdout.trim() } });
   assert.match(p.app(), /<td>example-model<\/td>/);
@@ -695,8 +695,7 @@ test("r4-1: the real collector pipeline at its maximum (300 days x 33 models) pu
     $platform = ConvertTo-PlatformSource -UsagePages @($up) -CostPages @($cp) -Now $now
     $sources = [ordered]@{ platform = $platform }
     (New-PublishPayload -Sources $sources -Now $now -Key $env:T_KEY).text`;
-  const r = spawnSync("pwsh", ["-NoProfile", "-Command", script], { encoding: "utf8", maxBuffer: 1e8, env: { ...process.env, T_MODULE: psm1, T_KEY: key } });
-  if (r.error?.code === "ENOENT") return t.skip("pwsh is not on PATH");
+  const r = spawnSync(pwshPath(), ["-NoProfile", "-Command", script], { encoding: "utf8", maxBuffer: 1e8, env: { ...process.env, T_MODULE: psm1, T_KEY: key } });
   assert.equal(r.status, 0, r.stderr);
   const text = r.stdout.trim();
   assert.ok(Buffer.byteLength(text) < 3e6, "envelope bytes " + Buffer.byteLength(text));

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import zlib from "node:zlib";
 import { spawnSync } from "node:child_process";
+import { pwshPath } from "./pwsh.mjs";
 
 const html = fs.readFileSync(new URL("../week.html", import.meta.url), "utf8").replace(/\r\n?/g, "\n");
 const script = html.match(/<script>([\s\S]*?)<\/script>/i)[1];
@@ -867,8 +868,7 @@ test("a timeline split and encrypted by the PowerShell collector opens in the pa
     foreach ($n in $parts.Keys) { $files[$n] = Protect-TimelineJson -Json ($parts[$n] | ConvertTo-Json -Depth 12 -Compress) -Key $env:T_KEY }
     $files | ConvertTo-Json -Compress`;
   const d = doc({ cloud: [["remote_projects", [T - 26 * H, T - H], []]] });
-  const r = spawnSync("pwsh", ["-NoProfile", "-Command", script], { encoding: "utf8", env: { ...process.env, T_MODULE: psm1, T_KEY: KEY, T_JSON: JSON.stringify(d) } });
-  if (r.error?.code === "ENOENT") return t.skip("pwsh is not on PATH");
+  const r = spawnSync(pwshPath(), ["-NoProfile", "-Command", script], { encoding: "utf8", env: { ...process.env, T_MODULE: psm1, T_KEY: KEY, T_JSON: JSON.stringify(d) } });
   assert.equal(r.status, 0, r.stderr);
   const files = JSON.parse(r.stdout);
   assert.ok(Object.keys(files).length >= 3, "an index and one file for each of two days");
