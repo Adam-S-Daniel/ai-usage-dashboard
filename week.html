@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-fL2wX4C3HwjaSt4bpGd5eHtcZ+fuqO7RIbyProZfNng=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-X2B/F/ZHLc/al0sYDUIzQ0RWppQGVkggGc6b/dM7/T8=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -167,15 +167,16 @@ svg text.what{font:italic 12px var(--text);paint-order:stroke;stroke:var(--sheet
 .share i[class*="pt-"]{background-position:left center}
 .tree .l2 .share i[class*="pt-"]{background-size:6px 6px}
 .tree .l3 .share i[class*="pt-"]{background-size:4px 4px}
-/* Shimmer: off unless asked for, and never under Reduce Motion. A band of light crosses the swatches, bars and charts;
-   no color changes. Over a chart it is blended so that it shows on the colors and barely on the sheet. */
+/* Shimmer: off unless asked for, and never under Reduce Motion. Light moving over a mark, never a change of color. Each
+   group has its own motion (MOTIONS), written out by motionCss(); --mvp is where the light has got to. */
+@property --mvp{syntax:"<percentage>";inherits:false;initial-value:0%}
 @media (prefers-reduced-motion:no-preference){
-  :root.shimmer :is(.sw,.share i){position:relative;overflow:hidden}
-  :root.shimmer .plot{position:relative;isolation:isolate}
-  :root.shimmer :is(.sw,.share i,.plot)::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(105deg,transparent 30%,#fffc 50%,transparent 70%);transform:translateX(-100%);animation:gleam 2.4s ease-in-out infinite}
-  :root.shimmer .plot::after{background:linear-gradient(105deg,transparent 38%,#fffd 50%,transparent 62%);mix-blend-mode:overlay;animation-duration:3.6s}
+  :root.shimmer .mv{position:relative;overflow:hidden}
+  :root.shimmer .mv::after{content:"";position:absolute;inset:0;pointer-events:none}
 }
-@keyframes gleam{0%{transform:translateX(-100%)}70%,100%{transform:translateX(100%)}}
+@keyframes mv-gleam{from{--mvp:-30%}to{--mvp:130%}}
+@keyframes mv-wave{from{--mvp:0%}to{--mvp:50%}}
+@keyframes mv-ripple{from{--mvp:-20%}to{--mvp:120%}}
 .bars{list-style:none;margin:0;padding:0}
 /* Skill use: one table of sessions by surface, one list of skills by the sessions that used them. One series each, so one color. */
 .use{width:100%;border-collapse:collapse}
@@ -726,6 +727,94 @@ function setLook(name) {
   try { localStorage.setItem("look", JSON.stringify(state.look)); } catch (e) { console.warn("The look lasts this visit only:", e); }
   applyLook(state.look);
 }
+// Motion is a third way to tell groups apart: a gleam (one bright band), a wave (rippled light and shade) or a ripple
+// (rings), each differing by the way it travels (for a ripple, out or in, from the middle or a corner), whether it
+// repeats or goes back and forth, and how often.
+const MOTION_KINDS = ["gleam", "wave", "ripple"], ANGLES = [0, 180, 90, 270, 45, 225, 135, 315], PERIODS = [1.6, 2.8, 4.5];
+const MOTIONS = Array.from({ length: 48 }, (_, i) => {
+  const j = Math.floor(i / 3), turn = j % 8, kind = MOTION_KINDS[i % 3], ring = kind === "ripple";
+  return { kind, angle: ring ? 0 : ANGLES[turn], back: ring && turn % 2 === 1, corner: ring && turn % 4 >= 2, bounce: j >= 8, period: PERIODS[(i + j + (ring && turn >= 4 ? 1 : 0)) % 3] };
+});
+// The motion of a group, from its color and pattern; none for the neutral groups and inferred use, which stay still.
+function motionOf(g) {
+  const m = !g.hatch && /^var\(--([sc])(\d+)\)$/.exec(g.color || "");
+  return m ? (Number(m[2]) + (m[1] === "s" ? 29 * Math.max(0, PATTERNS.indexOf(g.pat)) : 0)) % MOTIONS.length : null;
+}
+// How far through its path a motion is after some seconds, 0 to 1.
+function phaseOf(m, seconds) {
+  const u = seconds / m.period, v = u % 2, p = m.bounce ? (v < 1 ? v : 2 - v) : u % 1;
+  return m.back ? 1 - p : p;
+}
+// The swatches' and bars' motions. The charts and the 3D model draw the same list in their own ways.
+function motionCss() {
+  return MOTIONS.map((m, i) => {
+    const along = `${90 + m.angle}deg`;
+    const paint = m.kind === "gleam" ? `linear-gradient(${along},#0000 calc(var(--mvp) - 22%),#fffd var(--mvp),#0000 calc(var(--mvp) + 22%))`
+      : m.kind === "wave" ? `repeating-linear-gradient(${along},#0000 var(--mvp),#fffb calc(var(--mvp) + 12%),#0000 calc(var(--mvp) + 25%),#0006 calc(var(--mvp) + 37%),#0000 calc(var(--mvp) + 50%))`
+        : `radial-gradient(circle at ${m.corner ? "0% 100%" : "50% 50%"},#0000 calc(var(--mvp) - 20%),#fffd var(--mvp),#0000 calc(var(--mvp) + 20%))`;
+    const way = m.bounce ? (m.back ? "alternate-reverse" : "alternate") : m.back ? "reverse" : "normal";
+    return `@media (prefers-reduced-motion:no-preference){:root.shimmer .mv-${i}::after{background:${paint};animation:mv-${m.kind} ${m.period}s linear infinite ${way}}}`;
+  }).join("\n");
+}
+
+if (typeof document === "object" && document.head && document.createElement) {
+  const style = document.createElement("style");
+  style.textContent = motionCss();
+  document.head.appendChild(style);
+}
+
+// In the charts, each moving mark gets a copy of itself on top, filled with its motion's tile; one clock moves the tiles.
+const TILE = 48, moving = new Map();
+let motionFrame = 0, motionLast = 0;
+function motionTile(i) {
+  const m = MOTIONS[i], turned = m.angle ? ` patternTransform="rotate(${m.angle})"` : "";
+  const wavy = (x) => "M" + Array.from({ length: 9 }, (_, k) => `${(x + 5 * Math.sin((k / 8) * 2 * Math.PI)).toFixed(1)} ${k * (TILE / 8)}`).join("L");
+  const twice = (shape) => [0, -TILE].map(shape).join("");
+  const body = m.kind === "gleam" ? twice((dx) => `<rect x="${dx}" width="18" height="${TILE}" fill="url(#mv-soft)"/>`)
+    : m.kind === "wave" ? twice((dx) => `<path d="${wavy(dx + 12)}" fill="none" stroke="#fff" stroke-width="7" stroke-opacity=".75"/><path d="${wavy(dx + 36)}" fill="none" stroke="#000" stroke-width="7" stroke-opacity=".3"/>`)
+      : (m.corner ? [[0, 0], [TILE, 0], [0, TILE], [TILE, TILE]] : [[TILE / 2, TILE / 2]]).map(([x, y]) => `<circle cx="${x}" cy="${y}" r="0" fill="none" stroke="#fff" stroke-width="4"/><circle cx="${x}" cy="${y}" r="0" fill="none" stroke="#fff" stroke-width="4"/>`).join("");
+  return `<pattern id="mv-p${i}" width="${TILE}" height="${TILE}" patternUnits="userSpaceOnUse"${turned}><g>${body}</g></pattern>`;
+}
+function motionStep(now) {
+  motionFrame = 0;
+  if (!state.look.shimmer || !moving.size) return;
+  if (now - motionLast >= 33) {
+    motionLast = now;
+    for (const [i, g] of moving) {
+      const m = MOTIONS[i], p = phaseOf(m, now / 1000);
+      if (m.kind !== "ripple") g.setAttribute("transform", `translate(${(p * TILE).toFixed(2)} 0)`);
+      else [...g.children].forEach((ring, k) => { const q = (p + (k % 2) / 2) % 1; ring.setAttribute("r", (q * TILE * 0.7).toFixed(2)); ring.setAttribute("stroke-opacity", (0.85 * (1 - q)).toFixed(2)); });
+    }
+  }
+  motionFrame = requestAnimationFrame(motionStep);
+}
+function animateCharts() {
+  moving.clear();
+  if (!state.look.shimmer || typeof requestAnimationFrame !== "function" || !document.body || !document.createElementNS) return;
+  if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const of = new Map(state.groups.map((g) => [fill(g), motionOf(g)]).filter(([, i]) => i !== null)), used = new Set();
+  for (const el of document.querySelectorAll(".plot > svg rect[fill], .plot > svg path[fill]")) {
+    const i = of.get(el.getAttribute("fill"));
+    if (i === undefined || el.closest("defs, pattern")) continue;
+    const over = el.cloneNode(false);
+    for (const name of over.getAttributeNames()) if (name.startsWith("data-") || name === "id" || name === "class") over.removeAttribute(name);
+    over.setAttribute("fill", `url(#mv-p${i})`);
+    over.setAttribute("pointer-events", "none");
+    over.setAttribute("aria-hidden", "true");
+    el.after(over);
+    used.add(i);
+  }
+  let hold_ = document.getElementById("mv-defs");
+  if (!hold_) {
+    hold_ = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    for (const [name, value] of [["id", "mv-defs"], ["width", "0"], ["height", "0"], ["aria-hidden", "true"], ["style", "position:absolute"]]) hold_.setAttribute(name, value);
+    document.body.appendChild(hold_);
+  }
+  hold_.innerHTML = `<defs><linearGradient id="mv-soft"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".85"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>${[...used].map(motionTile).join("")}</defs>`;
+  for (const i of used) moving.set(i, hold_.querySelector(`#mv-p${i} > g`));
+  if (!motionFrame && moving.size) motionFrame = requestAnimationFrame(motionStep);
+}
+
 // Shimmer asked for on a device set to reduce motion does nothing, so the row says why.
 const stilled = () => state.look.shimmer && typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 const lookRow = () => `<div class="looks" role="group" aria-label="Swatch look"><span>Look</span>${LOOK.map(([k, label]) => `<button data-look="${k}" aria-pressed="${state.look[k]}">${label}</button>`).join("")}${stilled() ? '<span role="status">Reduce Motion is on, so nothing moves</span>' : ""}</div>`;
@@ -1345,7 +1434,10 @@ const lineSession = (path) => { const [dim, key] = path.at(-1); return dim === "
 
 const groupOf = (key) => state.groups.find((g) => g.key === key) || { key, label: key, color: "var(--other)" };
 // The class that draws a group's pattern, or its inferred hatching, over its color.
-const marks = (g) => (g.hatch ? "hatch" : g.pat ? "pt-" + g.pat : "");
+const marks = (g) => {
+  const still = g.hatch ? "hatch" : g.pat ? "pt-" + g.pat : "", i = state.look.shimmer ? motionOf(g) : null;
+  return i === null ? still : `${still}${still ? " " : ""}mv mv-${i}`;
+};
 const sw = (g) => `<span class="sw${marks(g) ? " " + marks(g) : ""}" style="background-color:${g.color}"></span>`;
 const bit = (g, width) => `<i${marks(g) ? ` class="${marks(g)}"` : ""} style="width:${width}%;background-color:${g.color}"></i>`;
 const patternId = (g) => (g.hatch ? "h-" + (g.key === GUESS ? "cloud" : g.key === SEVERAL ? "several" : "none") : `s-${g.color.replace(/[^a-z0-9]/g, "")}-${g.pat}`);
@@ -2138,6 +2230,7 @@ function render() {
   if (state.full && !(state.doc && state.depth && state.cube)) { setFull(false); draw(); }
   if (document.documentElement) document.documentElement.classList.toggle("fullmodel", state.full);
   cube3d.sync(state.doc && state.depth ? state.cube : null);
+  animateCharts();
   const again_ = $(".sheet");
   if (again_ && kept) again_.scrollTop = kept;
   [...document.querySelectorAll(".strip")].forEach((el, i) => { el.scrollLeft = scrolled[i] || 0; });
@@ -2239,19 +2332,36 @@ const cube3d = (() => {
     map.anisotropy = 8;
     return map;
   }
-  function patterned(material, map, ink) {
+  // The face's pattern, and over it the group's motion: both laid on the face, so both turn with the block.
+  function patterned(material, map, ink, motion) {
     material.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, { tile: { value: map }, tileInk: { value: ink }, tileUnit: { value: FOOT / 2 } });
+      Object.assign(shader.uniforms, { tile: { value: map }, tileOn: { value: map ? 1 : 0 }, tileInk: { value: ink }, tileUnit: { value: FOOT / 2 } }, motion);
       // The box is one unit a side and sized by its matrix, whose columns' lengths are the block's own sizes.
       shader.vertexShader = "uniform float tileUnit; varying vec2 vTile;\n" + shader.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n" +
         "vec3 sized = vec3(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz), length(modelMatrix[2].xyz));\n" +
         "vec3 at = (position + 0.5) * sized;\n" +
         "vTile = (abs(normal.x) > 0.5 ? at.zy : abs(normal.y) > 0.5 ? at.xz : at.xy) / tileUnit;");
-      shader.fragmentShader = "uniform sampler2D tile; uniform vec3 tileInk; varying vec2 vTile;\n" + shader.fragmentShader
-        .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, tileInk, 0.85 * texture2D(tile, vTile).a);");
+      shader.fragmentShader = "uniform sampler2D tile; uniform float tileOn, mvKind, mvPhase, mvCorner; uniform vec2 mvWay; uniform vec3 tileInk; varying vec2 vTile;\n" + shader.fragmentShader
+        .replace("#include <color_fragment>", `#include <color_fragment>
+          if (tileOn > 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, tileInk, 0.85 * texture2D(tile, vTile).a);
+          float lit = 0.0;
+          if (mvKind > 2.5) {
+            vec2 from = fract(vTile / 2.0) - (mvCorner > 0.5 ? 0.0 : 0.5);
+            lit = smoothstep(0.28, 0.0, abs(fract(length(from) * 1.6 - mvPhase) - 0.5));
+          } else if (mvKind > 1.5) {
+            float w = sin(6.2832 * (dot(vTile, mvWay) / 2.0 + 0.16 * sin(3.1416 * dot(vTile, vec2(-mvWay.y, mvWay.x))) - mvPhase));
+            lit = max(w, 0.0);
+            diffuseColor.rgb *= 1.0 - 0.4 * max(-w, 0.0);
+          } else if (mvKind > 0.5) lit = smoothstep(0.22, 0.0, abs(fract(dot(vTile, mvWay) / 3.0 - mvPhase) - 0.5));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), 0.65 * lit);`);
     };
-    material.customProgramCacheKey = () => "series-pattern";
+    material.customProgramCacheKey = () => "series-look";
     return material;
+  }
+  // What the shader needs to know of a motion; none is kind 0.
+  function uniformsOf(i) {
+    const m = i === null ? null : MOTIONS[i], turn = m ? (m.angle * Math.PI) / 180 : 0;
+    return { mvKind: { value: m ? MOTION_KINDS.indexOf(m.kind) + 1 : 0 }, mvPhase: { value: 0 }, mvCorner: { value: m && m.corner ? 1 : 0 }, mvWay: { value: new T.Vector2(Math.cos(turn), -Math.sin(turn)) } };
   }
   const frame = () => { if (!raf) raf = requestAnimationFrame(tick); };
   const fail = (host, why, e) => { failed = why; console.warn("The 3D view failed:", e); host.textContent = why; };
@@ -2330,10 +2440,14 @@ const cube3d = (() => {
 
     // A stack that is not the tapped one fades toward the paper. An inferred group is paler than a logged one.
     const tiles = new Map(), tileOf = (name) => tiles.get(name) || tiles.set(name, tile(name, keep)).get(name);
+    const motions = [];
     const mats = new Map(model.layers.map((l) => {
       const c = colorOf(inked(l.color));
       if (l.hatch) c.lerp(sheet, 0.45);
-      const wear = (material, ink) => (state.look.patterns && l.pat && !l.hatch ? patterned(material, tileOf(l.pat), ink) : material);
+      const map = state.look.patterns && l.pat && !l.hatch ? tileOf(l.pat) : null;
+      const i = state.look.shimmer && !calm() ? motionOf(l) : null, motion = uniformsOf(i);
+      if (i !== null) motions.push([MOTIONS[i], motion.mvPhase]);
+      const wear = (material, ink) => (map || i !== null ? patterned(material, map, ink, motion) : material);
       return [l.key, { on: wear(lambert(c), sheet), off: wear(lambert(c.clone().lerp(sheet, 0.74)), sheet) }];
     }));
     const was = new Map(old ? old.blocks.map((k) => [k.id, k]) : []), blocks = [];
@@ -2400,7 +2514,7 @@ const cube3d = (() => {
     Object.assign(sun.shadow.camera, { left: -R, right: R, top: R, bottom: -R, near: 0.5, far: 6 * R + hmax });
     sun.shadow.camera.updateProjectionMatrix();
     world.add(root);
-    built = { sig, model, root, trash, blocks, mats, labels, ring, pole, marks: [], nr, nc, hmax, bands, ticks, bounds, max: 0, fresh: !old, ink2 };
+    built = { motions, sig, model, root, trash, blocks, mats, labels, ring, pole, marks: [], nr, nc, hmax, bands, ticks, bounds, max: 0, fresh: !old, ink2 };
   }
 
   // The ruler's figures, one at every level of the scale.
@@ -2466,6 +2580,7 @@ const cube3d = (() => {
       view.az = swing.from + (swing.to - swing.from) * (1 - (1 - p) ** 3);
       if (p >= 1) swing = null; else busy = true;
     } else if (!drag && Math.abs(spin) > 0.0004) { view.az += spin; spin *= 0.94; busy = true; }
+    for (const [m, phase] of built.motions) { phase.value = phaseOf(m, now / 1000); busy = true; }
     if (paint() || busy) frame();
   }
 

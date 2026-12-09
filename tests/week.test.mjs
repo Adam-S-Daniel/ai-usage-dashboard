@@ -2949,7 +2949,7 @@ test("looks: patterns and vivid color start on and shimmer off, and each switch 
   assert.match(p.app(), /<button data-look="shimmer" aria-pressed="true">Shimmer<\/button>/);
   assert.match(html, /@media \(prefers-reduced-motion:no-preference\)\{\s*:root\.shimmer/);
   // The shimmer is light passing over: it never turns one color into another.
-  assert.match(html, /@keyframes gleam\{0%\{transform:/);
+  assert.match(html, /@keyframes mv-gleam\{from\{--mvp:/);
   assert.doesNotMatch(html, /hue-rotate/);
   assert.match(html, /@media \(color-gamut:p3\)\{:root\.vivid\{/);
 });
@@ -2999,4 +2999,30 @@ test("looks: shimmer on a device set to reduce motion says why nothing moves", a
   assert.match(p.app(), /Reduce Motion is on, so nothing moves/);
   p.ctx.matchMedia = () => ({ matches: false });
   assert.doesNotMatch(p.run("lookRow()"), /Reduce Motion/);
+});
+
+test("looks: gleams, waves and ripples, each in several directions, rhythms and speeds", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const all = plain(p.run("MOTIONS"));
+  assert.equal(new Set(all.map((m) => JSON.stringify(m))).size, all.length);
+  for (const kind of ["gleam", "wave", "ripple"]) {
+    const some = all.filter((m) => m.kind === kind);
+    assert.deepEqual([...new Set(some.map((m) => m.bounce))].sort(), [false, true]);
+    assert.equal(new Set(some.map((m) => m.period)).size, 3);
+    if (kind === "ripple") assert.equal(new Set(some.map((m) => `${m.back} ${m.corner}`)).size, 4);
+    else assert.equal(new Set(some.map((m) => m.angle)).size, 8);
+  }
+  assert.equal(p.run("phaseOf({ period: 2, bounce: false, back: false }, 2.5)"), 0.25);
+  assert.equal(p.run("phaseOf({ period: 2, bounce: true, back: false }, 2.5)"), 0.75);
+  assert.equal(p.run("phaseOf({ period: 2, bounce: false, back: true }, 2.5)"), 0.75);
+});
+
+test("looks: a swatch moves only with Shimmer on, and inferred or neutral groups never", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const g = `{ color: "var(--s3)", pat: "dots" }`;
+  assert.doesNotMatch(p.run(`sw(${g})`), /\bmv\b/);
+  click(p, { look: "shimmer" });
+  assert.match(p.run(`sw(${g})`), /class="sw pt-dots mv mv-\d+"/);
+  assert.equal(p.run(`motionOf({ color: "var(--other)" })`), null);
+  assert.equal(p.run(`motionOf({ color: "var(--c1)", hatch: true })`), null);
 });
