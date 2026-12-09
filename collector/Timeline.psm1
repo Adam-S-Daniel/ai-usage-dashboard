@@ -65,6 +65,8 @@ function Start-ContextRebuild($State) {
     foreach ($f in $State.files.Values) { $f.off = 0; $f.first = $false }
     # What the run summaries added went with the rows: they are read again too.
     if ($State.Contains('evals')) { $State.Remove('evals') }
+    # Their counters are of the files read since, and every one is read again.
+    if ($State.Contains('feed_shadow')) { $State.Remove('feed_shadow') }
     if ($State.Contains('cloud')) { foreach ($c in $State.cloud.Values) { $c.cursor = $null; $c.sub_cursor = $null; $c.at = 0; $c.first = $false; $c.Remove('history'); $c.Remove('hist_cursor') } }
 }
 
@@ -779,9 +781,21 @@ $script:EvalMaxRows = 200
 # {"wsl": "<folder in WSL>"}], as sources to read. A repository is read over https only, from a clone in $ConfigDir that
 # is fetched at most every "everyMinutes" (15). A folder that is gone is left out; a stopped WSL distro leaves its
 # folder for a later run.
+# An entry may also have a "name", a slug of 32 characters at most (`^[a-z][a-z0-9-]{0,31}$`) that no other entry has,
+# kept on its root as `feed_name`. Nothing reads it yet: it is for the account export (skills-evals#1265, section 4.5).
+# A name that is not one is left out with a warning, and the source is read all the same.
 function Get-EvalRunRoots {
     param($Settings, [string]$ConfigDir, [scriptblock]$ResolveWsl = { param($Dir) Resolve-WslFolder $Dir })
-    $read = 0
+    $read = 0; $named = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $name = {
+        param($Entry, $Root)
+        $given = Get-Key $Entry 'name'
+        if ($null -ne $given) {
+            if ($given -is [string] -and $given -cmatch '^[a-z][a-z0-9-]{0,31}\z' -and $named.Add($given)) { $Root['feed_name'] = $given }
+            else { Write-Warning 'timeline: an "evalRuns" "name" must be a slug (lowercase letters, digits and hyphens, from a letter, 32 characters at most) that no other entry has; it is left out' }
+        }
+        $Root
+    }
     foreach ($entry in @(Get-Key $Settings 'evalRuns')) {
         if ($null -eq $entry) { continue }
         if (++$read -gt 8) { Write-Warning 'timeline: only the first 8 "evalRuns" entries are read'; break }
@@ -796,20 +810,20 @@ function Get-EvalRunRoots {
             $every = 0
             if (-not [int]::TryParse([string](Get-Key $entry 'everyMinutes'), [ref]$every) -or $every -lt 1) { $every = 15 }
             $key = (Get-ShortHash "$repo|$branch").ToLowerInvariant()
-            @{ name = 'eval runs'; kind = 'git'; key = $key; repo = $repo; branch = $branch; clone = (Join-Path $ConfigDir "eval-runs-$key.git"); every = [Math]::Min($every, 1440); ok = $true }
+            & $name $entry @{ name = 'eval runs'; kind = 'git'; key = $key; repo = $repo; branch = $branch; clone = (Join-Path $ConfigDir "eval-runs-$key.git"); every = [Math]::Min($every, 1440); ok = $true }
             continue
         }
         if ($path) {
             if (Test-Path -LiteralPath $path -PathType Container) {
                 $full = (Resolve-Path -LiteralPath $path).ProviderPath
-                @{ name = 'eval runs'; kind = 'folder'; key = (Get-ShortHash $full).ToLowerInvariant(); place = $(if ($IsWindows) { 'windows' } else { 'linux' }); path = $full; ok = $true }
+                & $name $entry @{ name = 'eval runs'; kind = 'folder'; key = (Get-ShortHash $full).ToLowerInvariant(); place = $(if ($IsWindows) { 'windows' } else { 'linux' }); path = $full; ok = $true }
             }
             continue
         }
         $at = & $ResolveWsl $wsl
         $key = (Get-ShortHash "wsl|$wsl").ToLowerInvariant()
-        if (-not $at.running) { @{ name = 'eval runs'; kind = 'folder'; key = $key; place = 'wsl'; path = $null; ok = $false } }
-        elseif (@($at.found).Count -eq 2) { @{ name = 'eval runs'; kind = 'folder'; key = $key; place = 'wsl'; distro_path = [string]$at.found[0]; path = [string]$at.found[1]; ok = $true } }
+        if (-not $at.running) { & $name $entry @{ name = 'eval runs'; kind = 'folder'; key = $key; place = 'wsl'; path = $null; ok = $false } }
+        elseif (@($at.found).Count -eq 2) { & $name $entry @{ name = 'eval runs'; kind = 'folder'; key = $key; place = 'wsl'; distro_path = [string]$at.found[0]; path = [string]$at.found[1]; ok = $true } }
     }
 }
 
@@ -1003,6 +1017,444 @@ function ConvertFrom-EvalSummary {
     @{ run = $id; session = $sid; location = $place; subject = $subject; target = $target; arm = $arm; latest = $latest; rows = @($rows.get_Values()) }
 }
 
+# ---------- the usage feed block, read beside the legacy parser (shadow) ----------
+# A summary may carry a top-level `usage_feed` block (docs/ports/usage-feed.md): the publisher's own statement of what
+# the file stands for, in the port's neutral words. Until the reader switches to it (skills-evals#1265, section 4.3),
+# Add-EvalSummary files only what ConvertFrom-EvalSummary reads, and Add-FeedShadow also reads the block, compares the
+# two and counts the files that differ. Nothing the page shows changes, and nothing here files a row.
+#   - ConvertFrom-UsageFeed: one file's text as what the block would add, in the shape ConvertFrom-EvalSummary returns
+#     (plus how each row is priced, the publisher's check and the readings). $null unless the text has a feed block.
+#   - Compare-FeedWithLegacy: the two results as '' (equal) or the first kind of difference.
+#   - Add-FeedShadow: the counters, in `$State.feed_shadow`, and the readings that wait for the meter (Test-FeedReadings).
+
+$script:FeedBlockBytes = 16384
+$script:FeedTagKey = '^[a-z][a-z0-9_]{0,23}\z'
+$script:FeedTable = '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z'
+$script:FeedTagLine = '[\u0000-\u001f\u007f-\u009f  ]'
+$script:FeedKinds = 'input', 'output', 'cache_read', 'cache_write_5m', 'cache_write_1h', 'cache_write'
+$script:FeedTimeFormats = [string[]]@("yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd'T'HH:mm:ss.f'Z'", "yyyy-MM-dd'T'HH:mm:ss.ff'Z'", "yyyy-MM-dd'T'HH:mm:ss.fff'Z'")
+# The wider the window, the more of a reading's neighbors are found, and the longer one waits for a neighbor still to come.
+$script:FeedReadingWindow = 3600
+$script:FeedMaxPending = 500
+$script:FeedMaxExamples = 5
+$script:FeedWeights = $null
+
+# The weight table is read once per process: it is a file beside this module.
+function Get-FeedWeights {
+    if ($null -eq $script:FeedWeights) { $script:FeedWeights = Get-TimelineWeights }
+    $script:FeedWeights
+}
+
+# A JSON element as plain data: objects as dictionaries that tell keys apart by case, arrays as lists, numbers as a long
+# or a double. ConvertFrom-Json is not used, so a time stays the text it was written as and a key keeps its case.
+function ConvertFrom-FeedElement($Element) {
+    switch ($Element.ValueKind) {
+        'Object' {
+            $d = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+            foreach ($p in $Element.EnumerateObject()) { $d[$p.Name] = ConvertFrom-FeedElement $p.Value }
+            return $d
+        }
+        'Array' {
+            $l = [Collections.Generic.List[object]]::new()
+            foreach ($i in $Element.EnumerateArray()) { $l.Add((ConvertFrom-FeedElement $i)) }
+            return , $l
+        }
+        'String' { return $Element.GetString() }
+        'Number' { $n = 0L; if ($Element.TryGetInt64([ref]$n)) { return $n }; return $Element.GetDouble() }
+        'True' { return $true }
+        'False' { return $false }
+        default { return $null }
+    }
+}
+
+# A scalar of a dictionary, $null when the key is absent (the dictionaries here tell keys apart by case and throw on a
+# missing one). Not for a list: a function's output is unrolled.
+function Get-FeedItem($Dictionary, [string]$Key) {
+    $v = $null
+    if ($Dictionary.TryGetValue($Key, [ref]$v)) { $v }
+}
+
+# A whole number from 0 to $Max as a long; $null for anything else (a string, a boolean, a fraction, a number beyond).
+function Get-FeedWhole($Value, [double]$Max) {
+    if ($Value -is [long]) { if ($Value -ge 0 -and $Value -le $Max) { return [long]$Value }; return $null }
+    if ($Value -is [double]) { if (-not [double]::IsNaN($Value) -and $Value -ge 0 -and $Value -le $Max -and $Value -eq [Math]::Floor($Value)) { return [long]$Value } }
+    $null
+}
+
+# A number from $Min to $Max as a double; $null for anything else.
+function Get-FeedNumber($Value, [double]$Min, [double]$Max) {
+    if ($Value -isnot [long] -and $Value -isnot [double]) { return $null }
+    $d = [double]$Value
+    if ([double]::IsNaN($d) -or $d -lt $Min -or $d -gt $Max) { return $null }
+    $d
+}
+
+# A time as the port writes it, UTC with a Z, to the second or the millisecond and a real date: Unix milliseconds, or
+# $null.
+function ConvertTo-FeedMs($Value) {
+    if ($Value -isnot [string]) { return $null }
+    $t = [datetime]::MinValue
+    $styles = [Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal
+    if (-not [datetime]::TryParseExact($Value, $script:FeedTimeFormats, [cultureinfo]::InvariantCulture, $styles, [ref]$t)) { return $null }
+    [datetimeoffset]::new([datetime]::SpecifyKind($t, [DateTimeKind]::Utc)).ToUnixTimeMilliseconds()
+}
+
+# Tags: at most 8, a key of the port's shape and a value of one line, 96 characters at most.
+function Test-FeedTags($Tags) {
+    if ($Tags -isnot [Collections.Generic.Dictionary[string, object]] -or $Tags.Count -gt 8) { return $false }
+    foreach ($key in $Tags.Keys) {
+        $v = $Tags[$key]
+        if ($key -cnotmatch $script:FeedTagKey -or $v -isnot [string]) { return $false }
+        # The schema counts characters, not UTF-16 units: a pair of surrogates is one.
+        $chars = $v.Length
+        foreach ($c in $v.ToCharArray()) { if ([char]::IsLowSurrogate($c)) { $chars-- } }
+        if ($chars -gt 96 -or $v -cmatch $script:FeedTagLine) { return $false }
+    }
+    $true
+}
+
+# Whether a dictionary holds only these keys, and all of $Required.
+function Test-FeedKeys($Dictionary, [string[]]$Allowed, [string[]]$Required = @()) {
+    if ($Dictionary -isnot [Collections.Generic.Dictionary[string, object]]) { return $false }
+    foreach ($key in $Dictionary.Keys) { if ($Allowed -cnotcontains $key) { return $false } }
+    foreach ($key in $Required) { if (-not $Dictionary.ContainsKey($key)) { return $false } }
+    $true
+}
+
+# The block is a feed block: its keys, types and caps (the port's schema), then the checks the schema cannot state
+# (span order, a model or a record named twice, a time that is no real date). The size is checked by the caller.
+function Test-FeedBlock($Block) {
+    if (-not (Test-FeedKeys $Block @('v', 'group', 'session', 'billing', 'location', 'tags', 'publisher', 'records', 'readings') @('v', 'group', 'records'))) { return $false }
+    if (($Block['v'] -isnot [long] -and $Block['v'] -isnot [double]) -or [double]$Block['v'] -ne 1) { return $false }
+    if ($Block['group'] -isnot [string] -or $Block['group'] -cnotmatch $script:EvalRunId) { return $false }
+    if ($Block.ContainsKey('session') -and ($Block['session'] -isnot [string] -or $Block['session'] -cnotmatch $script:EvalSession)) { return $false }
+    if ($Block.ContainsKey('billing') -and ($Block['billing'] -isnot [string] -or $Block['billing'].Length -gt 32)) { return $false }
+    if ($Block.ContainsKey('location') -and ($Block['location'] -isnot [string] -or $Block['location'] -cnotin 'cloud', 'local')) { return $false }
+    if ($Block.ContainsKey('tags') -and -not (Test-FeedTags $Block['tags'])) { return $false }
+    if ($Block.ContainsKey('publisher')) {
+        $p = $Block['publisher']
+        if (-not (Test-FeedKeys $p @('table', 'token_points') @('table', 'token_points'))) { return $false }
+        if ($p['table'] -isnot [string] -or $p['table'] -cnotmatch $script:FeedTable -or $null -eq (Get-FeedNumber $p['token_points'] 0 1e9)) { return $false }
+    }
+    $records = $Block['records']
+    if ($records -isnot [Collections.Generic.List[object]] -or $records.Count -gt 8) { return $false }
+    $ids = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($r in $records) {
+        if (-not (Test-FeedKeys $r @('id', 'calls', 'tags', 'spans', 'usage', 'cost_usd') @('id', 'calls', 'spans'))) { return $false }
+        if ($r['id'] -isnot [string] -or $r['id'] -cnotmatch $script:EvalRole -or -not $ids.Add($r['id'])) { return $false }
+        if ($null -eq (Get-FeedWhole $r['calls'] 100000)) { return $false }
+        if ($r.ContainsKey('tags') -and -not (Test-FeedTags $r['tags'])) { return $false }
+        if ($r.ContainsKey('cost_usd') -and $null -eq (Get-FeedNumber $r['cost_usd'] 0 $script:EvalMaxDollars)) { return $false }
+        $spans = $r['spans']
+        if ($spans -isnot [Collections.Generic.List[object]] -or $spans.Count -lt 1 -or $spans.Count -gt 64) { return $false }
+        foreach ($s in $spans) {
+            if ($s -isnot [Collections.Generic.List[object]] -or $s.Count -ne 2) { return $false }
+            $a = ConvertTo-FeedMs $s[0]; $b = ConvertTo-FeedMs $s[1]
+            if ($null -eq $a -or $null -eq $b -or $b -lt $a) { return $false }
+        }
+        if ($r.ContainsKey('usage')) {
+            $usage = $r['usage']
+            if ($usage -isnot [Collections.Generic.List[object]] -or $usage.Count -lt 1 -or $usage.Count -gt 8) { return $false }
+            $named = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            foreach ($u in $usage) {
+                if (-not (Test-FeedKeys $u @('model', 'tokens', 'cost_usd') @('model', 'tokens'))) { return $false }
+                if ($u['model'] -isnot [string] -or $u['model'] -cnotmatch $script:EvalModel -or -not $named.Add((Get-ModelName $u['model']))) { return $false }
+                if ($u.ContainsKey('cost_usd') -and $null -eq (Get-FeedNumber $u['cost_usd'] 0 $script:EvalMaxDollars)) { return $false }
+                if (-not (Test-FeedKeys $u['tokens'] $script:FeedKinds)) { return $false }
+                foreach ($kind in $u['tokens'].Keys) { if ($null -eq (Get-FeedWhole $u['tokens'][$kind] 1e12)) { return $false } }
+            }
+        }
+    }
+    if ($Block.ContainsKey('readings')) {
+        $readings = $Block['readings']
+        if ($readings -isnot [Collections.Generic.List[object]]) { return $false }
+        foreach ($x in $readings) {
+            if (-not (Test-FeedKeys $x @('at', 'meter', 'reader', 'percent') @('at', 'meter', 'reader', 'percent'))) { return $false }
+            if ($null -eq (ConvertTo-FeedMs $x['at']) -or $x['meter'] -isnot [string] -or $x['meter'] -cnotmatch $script:FeedTagKey) { return $false }
+            if ($x['reader'] -isnot [string] -or $x['reader'] -cnotmatch $script:FeedTagKey -or $null -eq (Get-FeedNumber $x['percent'] 0 100)) { return $false }
+        }
+    }
+    $true
+}
+
+# The entry fields and the effort a row carries, from the group's tags and then the record's (the record's wins), each
+# only in the shape the collector takes today and empty otherwise (the port's R10).
+function Get-FeedFields($Group, $Record) {
+    $tags = @{}
+    foreach ($source in $Group, $Record) { if ($null -ne $source) { foreach ($key in 'subject', 'target', 'arm', 'effort') { if ($source.ContainsKey($key)) { $tags[$key] = [string]$source[$key] } } } }
+    $out = @{ subject = ''; target = ''; arm = ''; effort = '' }
+    if ($tags['subject'] -cin 'skill', 'guidance' -and $tags['target'] -cmatch $script:EvalTarget) { $out.subject = $tags['subject']; $out.target = $tags['target'] }
+    if ($tags['arm'] -cmatch $script:EvalArm) { $out.arm = $tags['arm'] }
+    if ($tags['effort'] -cmatch '^[a-z]{1,12}\z' -and $tags['effort'] -cne 'advisor') { $out.effort = $tags['effort'] }
+    $out
+}
+
+# The table's own key for a model, or $null: the name with its suffixes taken off, the same key without regard to case,
+# else the longest key the name starts with. A guess by family does not count (the port's R5), and this is not
+# Get-CallPoints, which makes one for a transcript's row.
+function Resolve-FeedModel($Weights, [string]$Model) {
+    $name = (Get-ModelName $Model).ToLowerInvariant(); $best = $null
+    foreach ($key in @($Weights.models.get_Keys())) {
+        $k = ([string]$key).ToLowerInvariant()
+        if ($name -ceq $k) { return [string]$key }
+        if ($name.StartsWith($k, [StringComparison]::Ordinal) -and ($null -eq $best -or $k.Length -gt $best.Length)) { $best = $k; $found = [string]$key }
+    }
+    if ($best) { $found }
+}
+
+# Points on the all-models meter for five token counts (input, 5-minute write, 1-hour write, cache read, output) at the
+# weights of a model the table holds.
+function Get-FeedPoints($Weights, [string]$Key, [long[]]$Tokens) {
+    $row = $Weights.models[$Key]; $total = 0.0
+    $kinds = 'input', 'cache_write_5m', 'cache_write_1h', 'cache_read', 'output'
+    for ($i = 0; $i -lt 5; $i++) { $total += $Tokens[$i] / 1e6 * $row[$kinds[$i]].point }
+    $total
+}
+
+# One file's text as what its feed block would add, shaped like ConvertFrom-EvalSummary's result: @{ run; session;
+# location; place; subject; target; arm; latest; rows; counted; compare; reader_points; publisher_points; readings }.
+# `run` is the block's group. A row is @{ bucket; role (the record's id); model; effort; subject; target; arm; n; k;
+# usd; basis; points; assumed } with `k` as input, 5-minute write, 1-hour write, cache read, output; `usd` is the
+# entry's dollars shared as the tokens are, kept whatever the row is priced from; `basis` is `tokens`, `dollars` or
+# `none`, and `points` and `assumed` the price (null for none). $null when the text has no feed block (not JSON, no
+# `usage_feed` of version 1, a block over a cap or breaking a check); a block whose billing is not `subscription` is a
+# result that counts nothing (`counted` false, no rows), as the port's R2 says. The file's other keys are never read.
+function ConvertFrom-UsageFeed {
+    param([string]$Text, $Weights)
+    $document = $null
+    try {
+        $document = [Text.Json.JsonDocument]::Parse($Text)
+        $root = $document.RootElement
+        $element = [Text.Json.JsonElement]::new()
+        if ($root.ValueKind -ne [Text.Json.JsonValueKind]::Object -or -not $root.TryGetProperty('usage_feed', [ref]$element) -or $element.ValueKind -ne [Text.Json.JsonValueKind]::Object) { return }
+        # The block as compact JSON in UTF-8, as the port measures it (16384 bytes at most).
+        $buffer = [IO.MemoryStream]::new()
+        $options = [Text.Json.JsonWriterOptions]::new()
+        $options.Encoder = [Text.Encodings.Web.JavaScriptEncoder]::UnsafeRelaxedJsonEscaping
+        $writer = [Text.Json.Utf8JsonWriter]::new($buffer, $options)
+        $element.WriteTo($writer); $writer.Flush()
+        if ($buffer.Length -gt $script:FeedBlockBytes) { return }
+        $block = ConvertFrom-FeedElement $element
+    }
+    catch { return }
+    finally { if ($document) { $document.Dispose() } }
+    if (-not (Test-FeedBlock $block)) { return }
+    if (-not $Weights) { $Weights = Get-FeedWeights }
+    $place = if ($block.ContainsKey('session') -or (Get-FeedItem $block 'location') -ceq 'cloud') { 'cloud' } else { '' }
+    $groupTags = if ($block.ContainsKey('tags')) { $block['tags'] }
+    $top = Get-FeedFields $groupTags $null
+    $out = @{ run = [string]$block['group']; session = $(if ($block.ContainsKey('session')) { [string]$block['session'] } else { $null }); location = [string](Get-FeedItem $block 'location'); place = $place
+        subject = $top.subject; target = $top.target; arm = $top.arm; latest = $null; rows = @(); counted = ((Get-FeedItem $block 'billing') -ceq 'subscription')
+        compare = $null; reader_points = $null; publisher_points = $null; readings = @() }
+    if (-not $out.counted) { return $out }
+    $rows = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+    $whole = 0.0; $unresolved = $false
+    foreach ($record in $block['records']) {
+        $fields = Get-FeedFields $groupTags $(if ($record.ContainsKey('tags')) { $record['tags'] })
+        $ends = [long[]]::new($record['spans'].Count); $lengths = [long[]]::new($record['spans'].Count)
+        for ($i = 0; $i -lt $ends.Count; $i++) {
+            $a = ConvertTo-FeedMs $record['spans'][$i][0]; $b = ConvertTo-FeedMs $record['spans'][$i][1]
+            $ends[$i] = $b; $lengths[$i] = [Math]::Max(1L, $b - $a)
+        }
+        $long = 0L
+        foreach ($w in $lengths) { $long += $w }
+        $parts = [Collections.Generic.List[object]]::new()
+        if ($record.ContainsKey('usage')) {
+            foreach ($u in $record['usage']) {
+                # The five counts of a row; a write of no known kind is a 5-minute one, as the estimator prices it.
+                $t = $u['tokens']; $k = [long[]]::new(5)
+                $k[0] = [long](Get-FeedWhole (Get-FeedItem $t 'input') 1e12); $k[1] = [long](Get-FeedWhole (Get-FeedItem $t 'cache_write_5m') 1e12) + [long](Get-FeedWhole (Get-FeedItem $t 'cache_write') 1e12)
+                $k[2] = [long](Get-FeedWhole (Get-FeedItem $t 'cache_write_1h') 1e12); $k[3] = [long](Get-FeedWhole (Get-FeedItem $t 'cache_read') 1e12); $k[4] = [long](Get-FeedWhole (Get-FeedItem $t 'output') 1e12)
+                $size = 0L
+                foreach ($c in $k) { $size += $c }
+                $cost = if ($u.ContainsKey('cost_usd')) { [double]$u['cost_usd'] } else { 0.0 }
+                $model = Get-ModelName $u['model']
+                $key = Resolve-FeedModel $Weights $model
+                # The publisher's own sum is over every entry, whole and unshared.
+                if ($key) { $whole += Get-FeedPoints $Weights $key $k } else { $unresolved = $true }
+                if ($size -gt 0 -or $cost -gt 0) { $parts.Add(@{ model = $model; k = $k; size = $size; cost = $cost; key = $key }) }
+            }
+        }
+        elseif ($record.ContainsKey('cost_usd') -and [double]$record['cost_usd'] -gt 0 -and [long]$record['calls'] -gt 0) {
+            $parts.Add(@{ model = ''; k = [long[]]::new(5); size = 0L; cost = [double]$record['cost_usd']; key = $null })
+        }
+        # Most tokens first, then the name in ordinal order (a stable insertion sort of at most 8).
+        for ($i = 1; $i -lt $parts.Count; $i++) {
+            $x = $parts[$i]; $j = $i - 1
+            while ($j -ge 0 -and ($parts[$j].size -lt $x.size -or ($parts[$j].size -eq $x.size -and [string]::CompareOrdinal($parts[$j].model, $x.model) -gt 0))) { $parts[$j + 1] = $parts[$j]; $j-- }
+            $parts[$j + 1] = $x
+        }
+        $turns = [long]$record['calls']
+        if (-not $turns) { $turns = $ends.Count }
+        for ($p = 0; $p -lt $parts.Count; $p++) {
+            $part = $parts[$p]
+            $calls = if ($p -eq 0) { [Math]::Max(1L, $turns - ($parts.Count - 1)) } else { 1L }
+            $n = Split-EvalCount $calls $lengths
+            $shares = @(0..4 | ForEach-Object { , (Split-EvalCount $part.k[$_] $lengths) })
+            for ($i = 0; $i -lt $ends.Count; $i++) {
+                $usd = $part.cost * $lengths[$i] / $long
+                $got = [long[]]@(0..4 | ForEach-Object { $shares[$_][$i] })
+                if (-not $n[$i] -and -not ($got | Measure-Object -Sum).Sum -and -not $usd) { continue }
+                $seconds = [long][Math]::Floor($ends[$i] / 1000.0)
+                $bucket = $seconds - ($seconds % $script:BucketSeconds)
+                $at = "$bucket|$($record['id'])|$($part.model)"
+                if (-not $rows.ContainsKey($at)) {
+                    $rows[$at] = @{ bucket = $bucket; role = [string]$record['id']; model = $part.model; effort = $fields.effort; subject = $fields.subject; target = $fields.target; arm = $fields.arm
+                        n = 0L; k = [long[]]::new(5); usd = 0.0; basis = 'none'; points = $null; assumed = $null; key = $part.key; paid = ($part.cost -gt 0) }
+                }
+                $rows[$at].n += $n[$i]; $rows[$at].usd += $usd
+                for ($j = 0; $j -lt 5; $j++) { $rows[$at].k[$j] += $got[$j] }
+                if ($null -eq $out.latest -or $seconds -gt $out.latest) { $out.latest = $seconds }
+            }
+        }
+    }
+    foreach ($row in $rows.Values) {
+        if ($row.key) { $row.basis = 'tokens'; $row.points = Get-FeedPoints $Weights $row.key $row.k }
+        elseif ($row.paid) { $row.basis = 'dollars'; $row.points = [double]$row.usd / [double]$Weights.usd_per_point; $row.assumed = 1.0 }
+    }
+    $out.rows = @($rows.Values | Sort-Object { $_.bucket }, { $_.role }, { $_.model })
+    # The publisher's own figure (R11): compared only with every entry's own weights in the reader's table, at one table.
+    if ($block.ContainsKey('publisher')) {
+        $theirs = [double]$block['publisher']['token_points']
+        $out.publisher_points = $theirs
+        $out.compare = 'not_compared'
+        if ($block['publisher']['table'] -ceq [string]$Weights.id -and -not $unresolved) {
+            $out.reader_points = $whole
+            $out.compare = if ([Math]::Abs($whole - $theirs) -gt 0.001 * [Math]::Max($whole, $theirs)) { 'mismatched' } else { 'match' }
+        }
+    }
+    if ($block.ContainsKey('readings')) {
+        $out.readings = @(foreach ($x in $block['readings']) { @{ at = [long][Math]::Floor((ConvertTo-FeedMs $x['at']) / 1000.0); meter = [string]$x['meter']; reader = [string]$x['reader']; percent = [double]$x['percent'] } })
+    }
+    $out
+}
+
+# The kind of difference between what the legacy parser read from a summary and what its block says: '' when they
+# are the same, else the first of `identity` (the run, its session or where it ran, or that only one of them counts),
+# `entry` (what was tested and in which arm) and `rows` (a row's 5-minute bucket, record, model, five token counts,
+# calls, dollars or effort).
+function Compare-FeedWithLegacy($Legacy, $Feed) {
+    if (-not $Legacy -or -not $Feed -or -not $Feed.counted) { return 'identity' }
+    $place = if ($Legacy.session -or $Legacy.location -ceq 'cloud') { 'cloud' } else { '' }
+    if ([string]$Legacy.run -cne [string]$Feed.run -or [string]$Legacy.session -cne [string]$Feed.session -or $place -cne [string]$Feed.place) { return 'identity' }
+    $mine = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+    foreach ($r in $Legacy.rows) { $mine["$($r.bucket)|$($r.role)|$($r.model)"] = $r }
+    $theirs = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+    foreach ($r in $Feed.rows) { $theirs["$($r.bucket)|$($r.role)|$($r.model)"] = $r }
+    foreach ($r in $Feed.rows) {
+        if ([string]$r.subject -cne [string]$Legacy.subject -or [string]$r.target -cne [string]$Legacy.target -or [string]$r.arm -cne [string]$Legacy.arm) { return 'entry' }
+    }
+    if ($mine.Count -ne $theirs.Count) { return 'rows' }
+    foreach ($key in $mine.Keys) {
+        if (-not $theirs.ContainsKey($key)) { return 'rows' }
+        $a = $mine[$key]; $b = $theirs[$key]
+        if ([string]$a.effort -cne [string]$b.effort -or [long]$a.n -ne [long]$b.n) { return 'rows' }
+        for ($i = 0; $i -lt 5; $i++) { if ([long]$a.k[$i] -ne [long]$b.k[$i]) { return 'rows' } }
+        # Dollars are shared in floating point: the same figure is not always the same sum.
+        $x = [double]$a.usd; $y = [double]$b.usd
+        if ([Math]::Abs($x - $y) -gt 1e-9 * [Math]::Max(1.0, [Math]::Max([Math]::Abs($x), [Math]::Abs($y)))) { return 'rows' }
+    }
+    ''
+}
+
+# The counters, kept in the state beside the rows they check (and gone with them when the rows are read again).
+function Get-FeedShadow($State) {
+    $s = Get-Key $State 'feed_shadow'
+    if ($s -isnot [Collections.IDictionary]) { $s = @{}; $State['feed_shadow'] = $s }
+    foreach ($name in 'compared', 'differing', 'differing_identity', 'differing_entry', 'differing_rows', 'matched', 'mismatched', 'not_compared', 'no_block', 'invalid_block', 'readings_checked', 'readings_apart', 'readings_unchecked', 'errors') {
+        if ($null -eq $s[$name]) { $s[$name] = 0 }
+    }
+    # Under strict mode a key that is not there cannot be asked for as a property.
+    foreach ($name in 'since', 'last_differing') { if (-not $s.Contains($name)) { $s[$name] = $null } }
+    foreach ($name in 'examples', 'pending') { if ($s[$name] -isnot [Collections.IList]) { $s[$name] = @() } }
+    $s
+}
+
+# Reads the block of one file beside what the legacy parser made of it ($Legacy, $null when it made nothing) and counts.
+# Never files a row, and never fails the read of a file: a fault is counted and nothing else is said of it.
+function Add-FeedShadow {
+    param($State, [string]$Text, $Legacy, [long]$Now)
+    try {
+        $s = Get-FeedShadow $State
+        # A file that does not name a block anywhere is the cheap case: a summary from before the publisher wrote one.
+        if (-not $Text.Contains('"usage_feed"')) { if ($Legacy) { $s.no_block++ }; return }
+        $feed = ConvertFrom-UsageFeed -Text $Text
+        if (-not $feed) { $s.invalid_block++; if ($Legacy) { $s.no_block++ }; return }
+        # A file neither side counts is the same either way and is not a comparison.
+        if (-not $feed.counted -and -not $Legacy) { return }
+        if (-not $s.since) { $s.since = $Now }
+        $s.compared++
+        $why = Compare-FeedWithLegacy $Legacy $feed
+        if ($why) {
+            $s.differing++; $s["differing_$why"]++; $s.last_differing = $Now
+            if (@($s.examples).Count -lt $script:FeedMaxExamples) { $s.examples = @($s.examples) + @(@{ run = [string]$feed.run; kind = $why; at = $Now }) }
+        }
+        # No publisher figure is a file that was not compared (the port's R11), though the result says nothing then.
+        if ($feed.counted) { $s[$(switch ($feed.compare) { 'match' { 'matched' } 'mismatched' { 'mismatched' } default { 'not_compared' } })]++ }
+        # Readings wait for the meter to be read after them (Test-FeedReadings); an old one waits for nothing.
+        if ($feed.counted) {
+            foreach ($r in $feed.readings) {
+                if ($r.reader -cne 'cli' -or $r.meter -cnotin 'seven_day', 'seven_day_fable') { continue }
+                if (@($s.pending).Count -ge $script:FeedMaxPending) { break }
+                $s.pending = @($s.pending) + @(, @([long]$r.at, $(if ($r.meter -ceq 'seven_day') { 0 } else { 1 }), [double]$r.percent))
+            }
+        }
+    }
+    catch { $held = Get-Key $State 'feed_shadow'; if ($held -is [Collections.IDictionary]) { $held['errors'] = [int]$held['errors'] + 1 } }
+}
+
+# The readings of the CLI that a block carried, against the usage endpoint's readings on either side of them: the CLI
+# truncates, so a reading of p says the meter was in [p, p+1); the endpoint rounds, so q says [q-0.5, q+0.5); the
+# meter only rises between two resets, so at the time of a CLI reading it was between the endpoint's reading just
+# before and the one just after. The two ranges must overlap. A reading with no endpoint reading on a side within the
+# window, or with a fall between the two (a reset), is not checked; one still waiting for a reading after it is kept
+# until the window is over. Run after the meter has been read (Invoke-AiUsageTimeline).
+function Test-FeedReadings {
+    param($State, [long]$Now)
+    $s = Get-Key $State 'feed_shadow'
+    if ($s -isnot [Collections.IDictionary] -or -not @($s.pending).Count) { return }
+    $s = Get-FeedShadow $State
+    $times = foreach ($i in 0, 1) {
+        $idx = $i
+        , [long[]]@($State.meter.Keys | Where-Object { $null -ne $State.meter[$_][$idx] } | ForEach-Object { [long]$_ } | Sort-Object)
+    }
+    $keep = [Collections.Generic.List[object]]::new()
+    foreach ($r in @($s.pending)) {
+        $at = [long]$r[0]; $idx = [int]$r[1]; $p = [double]$r[2]
+        $list = $times[$idx]
+        # The first time at or after $at; the one before it is the last time before $at, or $at itself.
+        $after = [Array]::BinarySearch($list, $at)
+        if ($after -lt 0) { $after = -bnot $after; $before = $after - 1 } else { $before = $after }
+        $have = $before -ge 0 -and $after -lt $list.Count -and $at - $list[$before] -le $script:FeedReadingWindow -and $list[$after] - $at -le $script:FeedReadingWindow
+        if ($have) {
+            $lo = [double]$State.meter["$($list[$before])"][$idx]; $hi = [double]$State.meter["$($list[$after])"][$idx]
+            if ($lo -le $hi) {
+                $s.readings_checked++
+                if (-not ($p -lt $hi + 0.5 -and $lo - 0.5 -lt $p + 1)) { $s.readings_apart++ }
+            }
+            else { $s.readings_unchecked++ }
+        }
+        elseif ($Now - $at -gt 2 * $script:FeedReadingWindow) { $s.readings_unchecked++ }
+        else { $keep.Add($r) }
+    }
+    $s.pending = @($keep)
+}
+
+# The counters as the document says them: the numbers, when counting began and when a difference was last seen, and
+# how many readings still wait for the meter. The examples of a difference (a run's id) stay in the state. $null while
+# no file with a block has been read.
+function Get-FeedCheck($State) {
+    $s = Get-Key $State 'feed_shadow'
+    if ($s -isnot [Collections.IDictionary] -or -not $s['since']) { return $null }
+    $out = [ordered]@{ since = [long]$s['since'] }
+    foreach ($name in 'compared', 'differing', 'differing_identity', 'differing_entry', 'differing_rows', 'matched', 'mismatched', 'not_compared', 'no_block', 'invalid_block', 'readings_checked', 'readings_apart', 'readings_unchecked', 'errors') {
+        $out[$name] = [int](Get-Key $s $name)
+    }
+    $out['readings_waiting'] = @(Get-Key $s 'pending').Count
+    if ($s['last_differing']) { $out['last_differing'] = [long]$s['last_differing'] }
+    $out
+}
+
 # Takes back from the rows what one summary added to them, from $From on. A row from before the daily files begin
 # stays as it is: its week's file was made from it, and what leaves the state for the archive must match that file.
 function Remove-EvalRows($State, $Record, [long]$From) {
@@ -1077,6 +1529,8 @@ function Add-EvalSummary {
     $was = Get-Key $evals.paths $where
     $sum = ConvertFrom-EvalSummary $Text
     if (-not $sum) {
+        # A block the legacy parser has no result for is a difference too (an aggregate that carries one, say).
+        Add-FeedShadow -State $State -Text $Text -Legacy $null -Now $Now
         # No plan-billed trial as it now reads. Its own run's word takes back what the file stood for (billed
         # otherwise, an aggregate); another run's file here leaves the earlier run counted, and so does a text that
         # names no run (cut off half way, not JSON): nothing says the earlier run did not happen. A file that was not
@@ -1103,6 +1557,9 @@ function Add-EvalSummary {
             if ($was) { if ([string]$was.s -ceq $slot) { Remove-EvalPlace $State $where $From } else { $evals.paths.Remove($where) } }
             return
         }
+        # A new summary is read by its block too, and the two are compared; only the legacy result is filed. A summary
+        # filed in an earlier form is being filed again, not read for the first time.
+        if (-not $filed) { Add-FeedShadow -State $State -Text $Text -Legacy $sum -Now $Now }
         $sid = $sum.session
         if ($sid) {
             # A session no log has named yet still needs a record to be named by; the session list fills it in
@@ -3393,6 +3850,10 @@ function ConvertTo-TimelineDocument {
                 ForEach-Object { , @($_.surface, @($_.times | Where-Object { $_ -ge $from -and $_ -lt $until }), @($_.skills | Select-Object -First 5), $_.id, @(@(Get-Key $_ 'repos') | Where-Object { $_ } | Select-Object -First 8), $checkedAt[$_.id]) })
         routines = @($Cloud.routines | Where-Object { $_.end -ge $from -and $_.start -lt $until -and -not ($_.id -and $logged.Contains([string]$_.id)) } | ForEach-Object { , @($_.start, $_.end, ($routineNames.triggers[[string](Get-Key $_ 'trigger')] ?? $(if ($RoutineAliases -and $RoutineAliases.ContainsKey([string]$_.name)) { $RoutineAliases[[string]$_.name] } else { $_.name })), $_.model, $_.usd) })
     }
+    # What the shadow reader of the usage feed block has counted (Add-FeedShadow): numbers and one time, kept for the
+    # page to show later. Nothing is said while no block has been read.
+    $check = Get-FeedCheck $State
+    if ($check) { $doc['feed_check'] = $check }
     if ($DuetCredit) {
         # The credit's dates and amount, Duet's own readings with the estimate at their time (the newest 400), and each
         # week's ratio.
@@ -3649,6 +4110,9 @@ function Send-Timeline {
     }
     $duet = Get-Key $Doc 'duet_credit'
     if ($duet) { $index['duet_credit'] = $duet }
+    # Counters only; they change on most runs, so they stay out of what decides whether the index is sent (`$core`).
+    $feedCheck = Get-Key $Doc 'feed_check'
+    if ($feedCheck) { $index['feed_check'] = $feedCheck }
     if ($listed) { $index['archive'] = $listed }
     # How much is unread is part of what the index says: the page's notice follows it.
     $core = Get-ShortHash ($index.complete, $index.roots, $index.days, [int]$index.pending_cloud, [int]$index.pending_files, $duet, $listed | ConvertTo-Json -Depth 6 -Compress)
@@ -3737,6 +4201,8 @@ function Invoke-AiUsageTimeline {
         $csv += Join-Path $ConfigDir 'meter-pending.csv'
     }
     Update-TimelineMeter -State $state -ClaudeSource $ClaudeSource -CsvPaths $csv -Now $Now
+    # The CLI readings the run summaries carry, against the meter just read; a fault here never stops the run.
+    try { Test-FeedReadings -State $state -Now $Now.ToUnixTimeSeconds() } catch { Write-Warning "timeline: feed readings ($(Get-ErrorKind $_))" }
     if (-not $own) { Add-DesktopTitles $state }
     Update-TaskLines $state
     if ($complete -and (Get-Key $state 'rows_prev')) { $state.Remove('rows_prev') }
@@ -3788,6 +4254,6 @@ function Invoke-AiUsageTimeline {
     Save-TimelineState $state $statePath
 }
 
-Export-ModuleMember -Function Invoke-AiUsageTimeline, Update-FromStream, Get-ExperimentRoots, Update-EvalRuns, Get-EvalRunRoots, ConvertFrom-EvalSummary, New-TimelineState, Read-TimelineState, Save-TimelineState, Update-FromTranscript,
+Export-ModuleMember -Function Invoke-AiUsageTimeline, Update-FromStream, Get-ExperimentRoots, Update-EvalRuns, Get-EvalRunRoots, ConvertFrom-EvalSummary, ConvertFrom-UsageFeed, Test-FeedReadings, New-TimelineState, Read-TimelineState, Save-TimelineState, Update-FromTranscript,
     Update-TimelineTranscripts, Remove-OldTimelineData, Update-ServiceGaps, Get-ServiceUsage, Send-Timeline, Update-TimelineMeter, Get-CloudActivity, Get-CloudAliases, Get-CallPoints, Get-TimelineWeights,
     ConvertTo-TimelineDocument, Get-RoutinePromptRules, Get-RoutineAliases, Update-RoutinePrompts, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Format-TaskLine, Update-TaskLines, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows, Save-TimelineBlocks, Get-WeekStart, Get-PublishFrom, Send-TimelineArchive, Start-ContextRebuild, Get-TimelineView, Get-DuetCredit, Get-ListCost, Get-DuetCreditSummary, Get-DuetReadings, Save-DuetReading, Get-GuidanceFacts, Add-GuidanceEntry, Update-GuidanceVersions, Update-CloudGuidance, Update-SealedGuidance, Update-SealedEvals, Get-TimelineDays
