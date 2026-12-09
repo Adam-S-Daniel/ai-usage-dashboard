@@ -760,8 +760,29 @@ function Get-DuetSource([string]$ConfigDir, $Config, [datetimeoffset]$Now) {
     }
 }
 
+# RUN TIMES: one JSON line {ts, seconds, timeline_seconds} per run in run-times.jsonl in the config folder, so a later
+# change can be measured against how long a run took. Capped at the last $MaxLines lines. A failure to write it never
+# fails the run.
+function Add-RunTiming {
+    param([string]$ConfigDir, [datetimeoffset]$Now, [double]$Seconds, [double]$TimelineSeconds, [int]$MaxLines = 20000)
+    try {
+        $path = Join-Path $ConfigDir 'run-times.jsonl'
+        $line = [ordered]@{ ts = ConvertTo-IsoUtc $Now; seconds = [math]::Round($Seconds, 1); timeline_seconds = [math]::Round($TimelineSeconds, 1) } | ConvertTo-Json -Compress
+        Add-Content -LiteralPath $path -Value $line -Encoding utf8
+        $lines = [IO.File]::ReadAllLines($path)
+        if ($lines.Count -gt $MaxLines) {
+            $tmp = "$path.tmp"
+            [IO.File]::WriteAllLines($tmp, [string[]]$lines[($lines.Count - $MaxLines)..($lines.Count - 1)])
+            Move-Item -LiteralPath $tmp -Destination $path -Force
+        }
+    }
+    catch { "$(ConvertTo-IsoUtc $Now) run times: $($_.Exception.GetType().Name)" | Add-Content (Join-Path $ConfigDir 'error.log') -ErrorAction SilentlyContinue }
+}
+
 function Invoke-AiUsageCollect {
     param([string]$ConfigDir = (Join-Path $HOME '.config/ai-usage'), [switch]$NoPublish)
+    $runTimer = [Diagnostics.Stopwatch]::StartNew()
+    $timelineSeconds = 0.0
     $config = Get-Content -Raw (Join-Path $ConfigDir 'config.json') | ConvertFrom-Json
     $statePath = Join-Path $ConfigDir 'usage.json'
     $prev = if (Test-Path $statePath) { try { (Get-Content -Raw $statePath | ConvertFrom-Json).sources } catch { $null } }
@@ -800,6 +821,7 @@ function Invoke-AiUsageCollect {
     # WEEKLY TIMELINE (optional, config.json "timeline"): last, so a slow first read cannot delay the numbers above.
     # See Timeline.psm1. A failure is logged and never stops the collector.
     if ($null -ne (Get-Prop $config 'timeline')) {
+        $timelineTimer = [Diagnostics.Stopwatch]::StartNew()
         try {
             Import-Module (Join-Path $PSScriptRoot 'Timeline.psm1')
             # The task is killed at 3 minutes; what the sources above took comes out of the timeline's time.
@@ -815,7 +837,9 @@ function Invoke-AiUsageCollect {
             $what = if ($_.Exception.Message -like 'timeline: *') { $_.Exception.Message } else { "timeline: $($_.Exception.GetType().Name) at line $($_.InvocationInfo.ScriptLineNumber)" }
             "$(ConvertTo-IsoUtc $now) $what" | Add-Content (Join-Path $ConfigDir 'error.log')
         }
+        $timelineSeconds = $timelineTimer.Elapsed.TotalSeconds
     }
+    Add-RunTiming -ConfigDir $ConfigDir -Now $now -Seconds $runTimer.Elapsed.TotalSeconds -TimelineSeconds $timelineSeconds
     $payload.json
 }
 
@@ -916,4 +940,4 @@ function Invoke-MeterHistory {
     else { "$(ConvertTo-IsoUtc $Now) meter history: push failed; $($pending.Count) row(s) kept for the next try" | Add-Content (Join-Path $ConfigDir 'error.log') }
 }
 
-Export-ModuleMember -Function ConvertTo-*, ConvertFrom-Base64Url, New-UsageKey, Protect-UsageJson, Unprotect-UsageJson, Get-WindowLabel, New-Wif*, Select-PlatformAuth, Get-WifKey, Merge-Source, Get-ErrorText, New-PublishPayload, Get-CollectDays, Get-ClaudePaceFrom, Set-ClaudePace, Select-ClaudeCredential, Get-CodexCredential, Save-AdminKey, Read-AdminKey, Invoke-AiUsageCollect, Get-LoopSource, Get-DuetSource, Get-ClaudeRetryAfter, Add-PlatformHistory, Push-MeterRows, Invoke-MeterHistory, Update-ClaudeLogin
+Export-ModuleMember -Function ConvertTo-*, ConvertFrom-Base64Url, New-UsageKey, Protect-UsageJson, Unprotect-UsageJson, Get-WindowLabel, New-Wif*, Select-PlatformAuth, Get-WifKey, Merge-Source, Get-ErrorText, New-PublishPayload, Get-CollectDays, Get-ClaudePaceFrom, Set-ClaudePace, Select-ClaudeCredential, Get-CodexCredential, Save-AdminKey, Read-AdminKey, Invoke-AiUsageCollect, Get-LoopSource, Get-DuetSource, Get-ClaudeRetryAfter, Add-PlatformHistory, Push-MeterRows, Invoke-MeterHistory, Update-ClaudeLogin, Add-RunTiming

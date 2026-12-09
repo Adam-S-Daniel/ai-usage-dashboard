@@ -926,3 +926,42 @@ Describe 'Platform history' {
         (Get-Content -Raw (Join-Path $dir 'platform-history.json')).Trim() | Should -Be 'not json'
     }
 }
+
+Describe 'Add-RunTiming' {
+    It 'appends one JSON line with ts, seconds and timeline_seconds' {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        Add-RunTiming -ConfigDir $dir -Now ([datetimeoffset]'2026-12-08T12:00:00Z') -Seconds 12.34 -TimelineSeconds 5.06
+        Add-RunTiming -ConfigDir $dir -Now ([datetimeoffset]'2026-12-08T12:05:00Z') -Seconds 3 -TimelineSeconds 0
+        $lines = @([IO.File]::ReadAllLines((Join-Path $dir 'run-times.jsonl')))
+        $lines.Count | Should -Be 2
+        $keys = (($lines[0] | ConvertFrom-Json).PSObject.Properties.Name) -join ','
+        $keys | Should -Be 'ts,seconds,timeline_seconds'
+        $lines[0].StartsWith('{"ts":"2026-12-08T12:00:00Z","seconds":12.3,"timeline_seconds":5.1') | Should -Be $true
+        $second = $lines[1] | ConvertFrom-Json
+        [double]$second.seconds | Should -Be 3
+        [double]$second.timeline_seconds | Should -Be 0
+        Remove-Item -Recurse -Force $dir
+    }
+    It 'keeps only the last MaxLines lines' {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        foreach ($i in 1..7) { Add-RunTiming -ConfigDir $dir -Now ([datetimeoffset]'2026-12-08T12:00:00Z') -Seconds $i -TimelineSeconds 0 -MaxLines 5 }
+        $lines = @([IO.File]::ReadAllLines((Join-Path $dir 'run-times.jsonl')))
+        $lines.Count | Should -Be 5
+        [double]($lines[0] | ConvertFrom-Json).seconds | Should -Be 3
+        [double]($lines[4] | ConvertFrom-Json).seconds | Should -Be 7
+        Test-Path (Join-Path $dir 'run-times.jsonl.tmp') | Should -Be $false
+        Remove-Item -Recurse -Force $dir
+    }
+    It 'never throws when the file cannot be written, and says so in error.log' {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $dir 'run-times.jsonl') | Out-Null
+        $threw = $false
+        try { Add-RunTiming -ConfigDir $dir -Now ([datetimeoffset]'2026-12-08T12:00:00Z') -Seconds 1 -TimelineSeconds 0 } catch { $threw = $true }
+        $threw | Should -Be $false
+        (Get-Content -Raw (Join-Path $dir 'error.log')).Contains('run times') | Should -Be $true
+        Remove-Item -Recurse -Force $dir
+    }
+}
