@@ -813,6 +813,273 @@ Describe 'Loop status source' {
     }
 }
 
+Describe 'Loop status file' {
+    BeforeAll {
+        $script:PortsDir = (Resolve-Path "$PSScriptRoot/../../tests/fixtures/ports").Path
+        $script:StatusDir = Join-Path $script:PortsDir 'loop-status-file'
+        $script:FileCases = Get-Content -Raw (Join-Path $script:StatusDir 'cases.json') | ConvertFrom-Json
+        $script:FileNow = [datetimeoffset]$script:FileCases.now
+        $script:FileTmp = Join-Path ([IO.Path]::GetTempPath()) ("loop-file-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $script:FileTmp | Out-Null
+        $script:FileRan = 0
+        $script:FileCommand = { param($Command, $TimeoutSeconds) $script:FileRan++; @{ ExitCode = 0; Output = '{"schema":1,"computed_at":"2026-12-09T11:59:00Z","guard":{"verdict":"from-command"}}' } }
+        $script:FileSettings = { param($Path, $MaxAge) $o = [ordered]@{ file = $Path }; if ($null -ne $MaxAge) { $o.maxAgeMinutes = $MaxAge }; $o | ConvertTo-Json | ConvertFrom-Json }
+        $script:FileError = { param($Settings) try { $null = Get-LoopSource -Now $script:FileNow -Settings $Settings -ClaudeSource $null -Invoke $script:FileCommand; 'no error' } catch { $_.Exception.Message } }
+    }
+    AfterAll { Remove-Item -LiteralPath $script:FileTmp -Recurse -Force -ErrorAction SilentlyContinue }
+    It 'answers every case of the port as its fixtures say' {
+        $phrase = @{ missing = 'loop: status file is missing'; invalid = 'loop: status file is not a schema 1 document' }
+        foreach ($c in $script:FileCases.cases) {
+            $max = $c.max_age_minutes
+            $settings = & $script:FileSettings (Join-Path $script:StatusDir $c.file) $max
+            $got = & $script:FileError $settings
+            $want = switch ($c.result) {
+                'ok' { 'no error' }
+                'stale' { "loop: status file is older than $(if ($max) { $max } else { $script:FileCases.default_max_age_minutes }) minutes" }
+                default { $phrase[$c.result] }
+            }
+            "$($c.file) $max -> $got" | Should -Be "$($c.file) $max -> $want"
+        }
+    }
+    It 'returns the document whole, with the collector time, and runs no command' {
+        $script:FileRan = 0
+        $settings = & $script:FileSettings (Join-Path $script:StatusDir 'valid-more-keys.status.json') $null
+        $s = Get-LoopSource -Now $script:FileNow -Settings $settings -ClaudeSource $script:LoopClaude -Invoke $script:FileCommand
+        $s.ok | Should -Be $true
+        $s.fetched_at | Should -Be '2026-12-09T12:00:00Z'
+        $s.status.schema | Should -Be 1
+        $s.status.guard.verdict | Should -Be 'open'
+        $s.status.note | Should -Be 'keys the transport does not read'
+        $script:FileRan | Should -Be 0
+    }
+    It 'prefers the file when the command is set too, and falls back to the command without a file' {
+        $script:FileRan = 0
+        $both = '{"command":["status-tool","collect"],"file":"' + ((Join-Path $script:StatusDir 'valid-minimal.status.json') -replace '\\', '\\') + '"}' | ConvertFrom-Json
+        $s = Get-LoopSource -Now $script:FileNow -Settings $both -ClaudeSource $null -Invoke $script:FileCommand
+        (ConvertTo-IsoUtc $s.status.computed_at) | Should -Be '2026-12-09T11:55:00Z'
+        $script:FileRan | Should -Be 0
+        # A stale file is an error even though the command would have worked: the file wins in failure too.
+        $staleBoth = '{"command":["status-tool"],"file":"' + ((Join-Path $script:StatusDir 'limit-stale.status.json') -replace '\\', '\\') + '"}' | ConvertFrom-Json
+        (& $script:FileError $staleBoth) | Should -Be 'loop: status file is older than 20 minutes'
+        $script:FileRan | Should -Be 0
+        $nullFile = '{"command":["status-tool"],"file":null}' | ConvertFrom-Json
+        $s = Get-LoopSource -Now $script:FileNow -Settings $nullFile -ClaudeSource $null -Invoke $script:FileCommand
+        $s.status.guard.verdict | Should -Be 'from-command'
+        $script:FileRan | Should -Be 1
+    }
+    It 'accepts a document of exactly 256 KB and refuses one byte more, without parsing it' {
+        $head = '{"schema":1,"computed_at":"2026-12-09T11:59:00Z","pad":"'
+        foreach ($extra in 0, 1) {
+            $path = Join-Path $script:FileTmp "size-$extra.json"
+            $body = $head + ('x' * (262144 - $head.Length - 2 + $extra)) + '"}'
+            [IO.File]::WriteAllText($path, $body)
+            ([IO.FileInfo]$path).Length | Should -Be (262144 + $extra)
+            $want = if ($extra) { 'loop: status file is too large' } else { 'no error' }
+            (& $script:FileError (& $script:FileSettings $path $null)) | Should -Be $want
+        }
+        # Past the cap, even text that is not JSON gets the size answer.
+        $junk = Join-Path $script:FileTmp 'junk.json'
+        [IO.File]::WriteAllText($junk, ('x' * 300000))
+        (& $script:FileError (& $script:FileSettings $junk $null)) | Should -Be 'loop: status file is too large'
+    }
+    It 'reads a file with a byte order mark' {
+        $path = Join-Path $script:FileTmp 'bom.json'
+        [IO.File]::WriteAllText($path, '{"schema":1,"computed_at":"2026-12-09T11:59:00Z"}', [Text.UTF8Encoding]::new($true))
+        (& $script:FileError (& $script:FileSettings $path $null)) | Should -Be 'no error'
+    }
+    It 'refuses an empty file, a folder, an empty or relative path with fixed phrases' {
+        $empty = Join-Path $script:FileTmp 'empty.json'
+        [IO.File]::WriteAllText($empty, '')
+        (& $script:FileError (& $script:FileSettings $empty $null)) | Should -Be 'loop: status file is not a schema 1 document'
+        (& $script:FileError (& $script:FileSettings $script:FileTmp $null)) | Should -Be 'loop: status file could not be read'
+        foreach ($bad in '', 'status.json', './status.json') {
+            (& $script:FileError (& $script:FileSettings $bad $null)) | Should -Be 'loop: loopStatus.file in config.json is invalid; see the README'
+        }
+        (Get-ErrorText ([Exception]::new('loop: status file is missing')) 'loop') | Should -Be 'loop: status file is missing'
+    }
+    It 'uses 20 minutes for a missing, zero, negative or non-numeric maxAgeMinutes' {
+        $stale = Join-Path $script:StatusDir 'limit-stale.status.json'
+        foreach ($m in $null, 0, -5, 'soon') {
+            (& $script:FileError (& $script:FileSettings $stale $m)) | Should -Be 'loop: status file is older than 20 minutes'
+        }
+        (& $script:FileError (& $script:FileSettings $stale 45)) | Should -Be 'no error'
+    }
+    It 'keeps the last good status when the file is refused' {
+        $prev = [ordered]@{ ok = $true; fetched_at = '2026-12-09T11:00:00Z'; status = [ordered]@{ schema = 1; computed_at = '2026-12-09T10:59:00Z' } }
+        $msg = & $script:FileError (& $script:FileSettings (Join-Path $script:StatusDir 'limit-stale.status.json') $null)
+        $m = Merge-Source -Previous $prev -Result @{ ok = $false; error = (Get-ErrorText ([Exception]::new($msg)) 'loop') }
+        $m.ok | Should -Be $false
+        $m.status.computed_at | Should -Be '2026-12-09T10:59:00Z'
+        $m.error | Should -Be 'loop: status file is older than 20 minutes'
+    }
+    It 'agrees with the schema on every fixture, as its name says' {
+        $schema = Join-Path $script:StatusDir 'schema.json'
+        foreach ($f in Get-ChildItem -LiteralPath $script:StatusDir -Filter '*.status.json') {
+            $ok = Test-Json -Json (Get-Content -Raw -LiteralPath $f.FullName) -SchemaFile $schema -ErrorAction SilentlyContinue
+            "$($f.Name) $ok" | Should -Be "$($f.Name) $(-not $f.Name.StartsWith('invalid-'))"
+        }
+    }
+}
+
+Describe 'Meter export' {
+    BeforeAll {
+        $script:PortsDir = (Resolve-Path "$PSScriptRoot/../../tests/fixtures/ports").Path
+        $script:MeterDir = Join-Path $script:PortsDir 'meter-latest'
+        $script:MeterSchema = Join-Path $script:MeterDir 'schema.json'
+        $script:MeterTmp = Join-Path ([IO.Path]::GetTempPath()) ("meter-export-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $script:MeterTmp | Out-Null
+        $script:MeterClaude = [ordered]@{
+            ok = $true; fetched_at = '2026-11-20T18:44:35Z'
+            windows = @(
+                [ordered]@{ id = 'five_hour'; label = 'Session (5 h)'; used_pct = 5.0; resets_at = '2026-11-20T22:00:00Z'; period_seconds = 18000 }
+                [ordered]@{ id = 'seven_day'; label = 'Week, all models'; used_pct = 76.53125; resets_at = '2026-11-23T17:00:00Z'; period_seconds = 604800 }
+                [ordered]@{ id = 'seven_day_fable'; label = 'Week, Fable'; used_pct = 1.0000000001; resets_at = $null; period_seconds = 604800 }
+                [ordered]@{ id = 'Not A Port Id'; label = 'x'; used_pct = 1; resets_at = $null })
+        }
+        $script:MeterCfg = { param($Dir) [ordered]@{ export = [ordered]@{ dir = $Dir } } | ConvertTo-Json | ConvertFrom-Json }
+        $script:MeterRun = { param($Cfg, $Claude, $Cdir) Invoke-MeterExport -ConfigDir $Cdir -Config $Cfg -ClaudeSource $Claude -Now $script:Now }
+        $script:NewCdir = { $d = Join-Path $script:MeterTmp ([guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $d | Out-Null; $d }
+    }
+    AfterAll { Remove-Item -LiteralPath $script:MeterTmp -Recurse -Force -ErrorAction SilentlyContinue }
+    It 'writes the windows of the fresh reading, at full precision, in a folder it creates' {
+        $cdir = & $script:NewCdir
+        $dir = Join-Path $cdir 'a/b/export'
+        & $script:MeterRun (& $script:MeterCfg $dir) $script:MeterClaude $cdir
+        $path = Join-Path $dir 'meter-latest.json'
+        $text = [IO.File]::ReadAllText($path)
+        $text.EndsWith("`n") | Should -Be $true
+        $text.TrimEnd("`n").Contains("`n") | Should -Be $false
+        ($text[0] -eq [char]0xFEFF) | Should -Be $false
+        $d = $text | ConvertFrom-Json
+        $d.schema | Should -Be 1
+        # ConvertFrom-Json reads a time as a DateTime: back to the text the file holds.
+        (ConvertTo-IsoUtc $d.fetched_at) | Should -Be '2026-11-20T18:44:35Z'
+        # Not the page's label or period: numbers the port names, and only windows whose id has the port's shape.
+        @($d.windows).Count | Should -Be 3
+        ($d.windows[0].PSObject.Properties.Name -join ',') | Should -Be 'id,used_pct,resets_at'
+        $d.windows[0].id | Should -Be 'five_hour'
+        $d.windows[0].used_pct | Should -Be 5
+        (ConvertTo-IsoUtc $d.windows[0].resets_at) | Should -Be '2026-11-20T22:00:00Z'
+        $d.windows[1].id | Should -Be 'seven_day'
+        $d.windows[1].used_pct | Should -Be 76.53125
+        (ConvertTo-IsoUtc $d.windows[1].resets_at) | Should -Be '2026-11-23T17:00:00Z'
+        $d.windows[2].id | Should -Be 'seven_day_fable'
+        $d.windows[2].used_pct | Should -Be 1.0000000001
+        $null -eq $d.windows[2].resets_at | Should -Be $true
+        (Test-Json -Json $text -SchemaFile $script:MeterSchema -ErrorAction SilentlyContinue) | Should -Be $true
+        (Test-Path (Join-Path $cdir 'error.log')) | Should -Be $false
+    }
+    It 'passes the weekly values the loop command gets today' {
+        $cdir = & $script:NewCdir
+        & $script:MeterRun (& $script:MeterCfg (Join-Path $cdir 'out')) $script:MeterClaude $cdir
+        $d = Get-Content -Raw (Join-Path $cdir 'out/meter-latest.json') | ConvertFrom-Json
+        $week = @($d.windows) | Where-Object id -eq 'seven_day'
+        $run = { param($Command, $TimeoutSeconds) $script:MeterSeen = $Command -join ' '; @{ ExitCode = 0; Output = '{"schema":1}' } }
+        $null = Get-LoopSource -Now $script:Now -Settings ('{"command":["t"]}' | ConvertFrom-Json) -ClaudeSource $script:MeterClaude -Invoke $run
+        $script:MeterSeen | Should -Be "t --week-used $($week.used_pct) --week-at $(ConvertTo-IsoUtc $d.fetched_at) --week-resets $(ConvertTo-IsoUtc $week.resets_at)"
+    }
+    It 'replaces the file by rename and leaves no temp file or part of one' {
+        $cdir = & $script:NewCdir
+        $dir = Join-Path $cdir 'out'
+        & $script:MeterRun (& $script:MeterCfg $dir) $script:MeterClaude $cdir
+        $newer = [ordered]@{ ok = $true; fetched_at = '2026-11-20T18:49:35Z'; windows = @([ordered]@{ id = 'seven_day'; used_pct = 77.0; resets_at = '2026-11-23T17:00:00Z' }) }
+        & $script:MeterRun (& $script:MeterCfg $dir) $newer $cdir
+        @(Get-ChildItem -LiteralPath $dir -Force).Name -join ',' | Should -Be 'meter-latest.json'
+        $d = Get-Content -Raw (Join-Path $dir 'meter-latest.json') | ConvertFrom-Json
+        (ConvertTo-IsoUtc $d.fetched_at) | Should -Be '2026-11-20T18:49:35Z'
+        @($d.windows).Count | Should -Be 1
+        $d.windows[0].used_pct | Should -Be 77
+    }
+    It 'writes a one-window reading as an array' {
+        $cdir = & $script:NewCdir
+        $one = [ordered]@{ ok = $true; fetched_at = '2026-11-20T18:49:35Z'; windows = @([ordered]@{ id = 'seven_day'; used_pct = 77.0; resets_at = '2026-11-23T17:00:00Z' }) }
+        & $script:MeterRun (& $script:MeterCfg (Join-Path $cdir 'o')) $one $cdir
+        $text = [IO.File]::ReadAllText((Join-Path $cdir 'o/meter-latest.json'))
+        $text.StartsWith('{"schema":1,"fetched_at":"2026-11-20T18:49:35Z","windows":[{"id":"seven_day","used_pct":77', [StringComparison]::Ordinal) | Should -Be $true
+        $text.EndsWith(',"resets_at":"2026-11-23T17:00:00Z"}]}' + "`n", [StringComparison]::Ordinal) | Should -Be $true
+    }
+    It 'writes nothing for a failed or time-less reading, and keeps the file it has' {
+        $cdir = & $script:NewCdir
+        $dir = Join-Path $cdir 'out'
+        $failed = [ordered]@{ ok = $false; error = 'claude: HTTP 401'; fetched_at = '2026-11-20T18:00:00Z'; windows = $script:MeterClaude.windows }
+        & $script:MeterRun (& $script:MeterCfg $dir) $failed $cdir
+        (Test-Path -LiteralPath $dir) | Should -Be $false
+        & $script:MeterRun (& $script:MeterCfg $dir) $script:MeterClaude $cdir
+        $before = [IO.File]::ReadAllText((Join-Path $dir 'meter-latest.json'))
+        foreach ($c in $failed, $null, [ordered]@{ ok = $true; windows = $script:MeterClaude.windows }) { & $script:MeterRun (& $script:MeterCfg $dir) $c $cdir }
+        [IO.File]::ReadAllText((Join-Path $dir 'meter-latest.json')) | Should -Be $before
+        (Test-Path (Join-Path $cdir 'error.log')) | Should -Be $false
+    }
+    It 'does nothing when export is not set' {
+        $cdir = & $script:NewCdir
+        & $script:MeterRun ('{"gistId":"x"}' | ConvertFrom-Json) $script:MeterClaude $cdir
+        @(Get-ChildItem -LiteralPath $cdir -Force).Count | Should -Be 0
+    }
+    It 'logs one fixed line for a dir that is not an absolute path, and does not throw' {
+        foreach ($bad in '', 'relative/out', './out', 7) {
+            $cdir = & $script:NewCdir
+            & $script:MeterRun (& $script:MeterCfg $bad) $script:MeterClaude $cdir
+            @(Get-Content -LiteralPath (Join-Path $cdir 'error.log')) -join '|' | Should -Be '2026-10-02T12:00:00Z export: export.dir in config.json is invalid; see the README'
+        }
+        $cdir = & $script:NewCdir
+        & $script:MeterRun ('{"export":{}}' | ConvertFrom-Json) $script:MeterClaude $cdir
+        @(Get-Content -LiteralPath (Join-Path $cdir 'error.log')).Count | Should -Be 1
+    }
+    It 'logs one line with the exception type when it cannot write, and never fails the run' {
+        $cdir = & $script:NewCdir
+        # A file where the folder should be; then a folder where the file should be (the rename fails).
+        $blocker = Join-Path $cdir 'blocker'
+        Set-Content -LiteralPath $blocker -Value 'x'
+        & $script:MeterRun (& $script:MeterCfg (Join-Path $blocker 'sub')) $script:MeterClaude $cdir
+        $dir = Join-Path $cdir 'out'
+        New-Item -ItemType Directory -Path (Join-Path $dir 'meter-latest.json') | Out-Null
+        & $script:MeterRun (& $script:MeterCfg $dir) $script:MeterClaude $cdir
+        $lines = @(Get-Content -LiteralPath (Join-Path $cdir 'error.log'))
+        $lines.Count | Should -Be 2
+        foreach ($l in $lines) { ($l -match '^2026-10-02T12:00:00Z export: could not write meter-latest\.json \(\w+\)$') | Should -Be $true }
+        # The failed rename took its temp file with it.
+        @(Get-ChildItem -LiteralPath $dir -Force).Name -join ',' | Should -Be 'meter-latest.json'
+    }
+    It 'agrees with the schema on every fixture, as its name says' {
+        foreach ($f in Get-ChildItem -LiteralPath $script:MeterDir -Filter '*.json' | Where-Object Name -ne 'schema.json') {
+            $ok = Test-Json -Json (Get-Content -Raw -LiteralPath $f.FullName) -SchemaFile $script:MeterSchema -ErrorAction SilentlyContinue
+            "$($f.Name) $ok" | Should -Be "$($f.Name) $($f.Name.StartsWith('valid-'))"
+        }
+    }
+    It 'names no other system in the port files' {
+        $docs = (Resolve-Path (Join-Path $script:PortsDir '../../../docs/ports')).Path
+        $files = @(Join-Path $docs 'meter-latest.md'; Join-Path $docs 'loop-status-file.md')
+        $files += (Get-ChildItem -LiteralPath (Join-Path $script:PortsDir 'meter-latest'), (Join-Path $script:PortsDir 'loop-status-file') -File).FullName
+        foreach ($f in $files) {
+            $hit = Select-String -LiteralPath $f -Pattern 'skills-evals|loop_status|self-improvement|forecast' -SimpleMatch:$false -Quiet
+            "$(Split-Path $f -Leaf) $hit" | Should -Be "$(Split-Path $f -Leaf) False"
+        }
+    }
+    It 'runs inside a collector run: the file appears with a fresh reading, and only when export is set' {
+        $home2 = Join-Path $script:MeterTmp ("run-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path "$home2/cfg" | Out-Null
+        $mod = (Resolve-Path "$PSScriptRoot/../AiUsage.psm1").Path
+        $fake = $script:MeterClaude | ConvertTo-Json -Depth 5 -Compress
+        $run = {
+            param($Extra)
+            Set-Content -LiteralPath "$home2/cfg/config.json" -Value ('{"gistId":"x"' + $Extra + '}')
+            $env:HOME = $home2
+            # The Claude fetch is replaced inside the module so the run needs no login; everything else fails as it does without one.
+            $cmd = "Import-Module '$mod'; `$fake = '$fake' | ConvertFrom-Json -AsHashtable; & (Get-Module AiUsage) { param(`$f) Set-Item Function:\Get-ClaudeSource { `$f }.GetNewClosure() } `$fake; Invoke-AiUsageCollect -ConfigDir '$home2/cfg' -NoPublish"
+            $json = pwsh -NoProfile -Command $cmd
+            ($json -join '') | ConvertFrom-Json
+        }
+        $without = & $run ''
+        $without.sources.claude.ok | Should -Be $true
+        (Test-Path -LiteralPath "$home2/export") | Should -Be $false
+        $with = & $run (',"export":{"dir":"' + "$home2/export" + '"}')
+        $with.sources.claude.ok | Should -Be $true
+        $d = Get-Content -Raw "$home2/export/meter-latest.json" | ConvertFrom-Json
+        (ConvertTo-IsoUtc $d.fetched_at) | Should -Be '2026-11-20T18:44:35Z'
+        @($d.windows).Count | Should -Be 3
+    }
+}
+
 Describe 'Claude login renewal' {
     BeforeAll {
         $script:RenewDir = Join-Path ([IO.Path]::GetTempPath()) ("renew-" + [guid]::NewGuid())

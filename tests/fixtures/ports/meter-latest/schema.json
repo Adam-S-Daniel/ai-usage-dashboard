@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "meter-latest.schema.json",
+  "title": "Latest account meter reading, version 1",
+  "description": "The file meter-latest.json (see docs/ports/meter-latest.md): the newest reading of an account's usage meters, as numbers only. This schema holds the keys, the types and the shape of a time. Rules it cannot state (a time that is a real date, an id used twice) are in docs/ports/meter-latest.md, 'Checks beyond the schema'.",
+  "type": "object",
+  "required": ["schema", "fetched_at", "windows"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": 1 },
+    "fetched_at": { "$ref": "#/$defs/time" },
+    "windows": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "required": ["id", "used_pct", "resets_at"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" },
+          "used_pct": { "type": "number", "minimum": 0, "maximum": 100000 },
+          "resets_at": { "oneOf": [{ "$ref": "#/$defs/time" }, { "type": "null" }] }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "time": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" }
+  }
+}
