@@ -4176,11 +4176,12 @@ function Get-SealedFillCount([string]$ArchiveDir) {
 }
 
 # The file as an ordered table. `logged` is what the Week page's own estimate holds, which `entries()` and `weekModel()`
-# in week.html make of the document's rows: a row at its points (place 11, the weights, unscaled), without one a
-# Claude Duet credit paid for (place 19, which `entries()` drops) and without what the page infers from the meter, which
-# is no row of the document. Cloud routine runs are a list of their own in the document and are not rows. A row the
-# table does not price (no points) adds nothing. $AgentFeeds maps an agent's place in the document to its source's name
-# (ConvertTo-TimelineDocument).
+# in week.html make of the document: its rows at their points (place 11, the weights, unscaled), without one a Claude
+# Duet credit paid for (place 19, which `entries()` drops), and its cloud routine runs, each at its dollars over the
+# table's dollars a point, spread evenly over the five-minute buckets it ran in (at most 288), as `entries()` does. What
+# the page infers from the meter is no part of the document and is not here. A row the table does not price, and a
+# routine run with no cost, add nothing. Routine runs are in no feed. $AgentFeeds maps an agent's place in the document
+# to its source's name (ConvertTo-TimelineDocument).
 function Get-UsageHourly {
     param($State, $Doc, [hashtable]$AgentFeeds, [string[]]$FeedNames, [datetimeoffset]$Now, [int]$Days, $Weights, [int]$SealedWeeks)
     $logged = @{}
@@ -4196,6 +4197,20 @@ function Get-UsageHourly {
         if ($ai -ge 0 -and $AgentFeeds.ContainsKey($ai)) {
             $by = $feeds[$AgentFeeds[$ai]]
             if ($null -ne $by) { $by[$hour] = [double]$by[$hour] + [double]$points }
+        }
+    }
+    # Cloud routine runs: [start, end, name, model, usd].
+    if ([double]$Weights.usd_per_point -gt 0) {
+        foreach ($run in @(Get-Key $Doc 'routines')) {
+            if ($null -eq $run -or $null -eq $run[4]) { continue }
+            $points = [double]$run[4] / [double]$Weights.usd_per_point
+            $first = [long]$run[0] - [long]$run[0] % 300
+            $n = [int][Math]::Min(288, [Math]::Max(1, [Math]::Ceiling(([long]$run[1] - $first) / 300.0)))
+            for ($k = 0; $k -lt $n; $k++) {
+                $t = $first + 300L * $k
+                $hour = $t - $t % 3600
+                $logged[$hour] = [double]$logged[$hour] + $points / $n
+            }
         }
     }
     $iso = { param([long]$t) [datetimeoffset]::FromUnixTimeSeconds($t).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ') }

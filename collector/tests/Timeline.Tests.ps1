@@ -4379,8 +4379,14 @@ Describe 'Eval runs: the usage feed block, read beside the legacy parser (shadow
                 $state.meter[[string](ConvertTo-Epoch '2026-09-25T10:00:00Z')] = @(20.0, $null, (ConvertTo-Epoch '2026-09-28T17:00:00Z'))
                 $state.meter[[string](ConvertTo-Epoch '2026-10-03T10:00:00Z')] = @(50.0, $null, (ConvertTo-Epoch '2026-10-05T17:00:00Z'))
                 Save-TimelineState $state (Join-Path $Dir 'timeline-state.json')
+                # The account's ledger of routine runs, in the clone the meter history keeps: one at a cost that spans two hours (05:40
+                # to 06:40) and one with no cost recorded.
+                $clone = Join-Path $Dir 'clone'; $null = New-Item -ItemType Directory -Force -Path (Join-Path $clone 'spend')
+                [IO.File]::WriteAllText((Join-Path $clone 'spend/routine-fires.jsonl'), (@(
+                            '{"fired_at":"2026-10-02T05:40:00Z","finished_at":"2026-10-02T06:40:00Z","session_usage_cost_usd":1.85,"name":"Example routine","trigger_id":"trig_example","session_id":"cse_EXAMPLEROUTINE001","last_served_model":"claude-opus-5-5"}',
+                            '{"fired_at":"2026-10-03T08:00:00Z","finished_at":"2026-10-03T08:20:00Z","name":"Example routine","trigger_id":"trig_example","session_id":"cse_EXAMPLEROUTINE002","last_served_model":"claude-opus-5-5"}') -join "`n") + "`n")
                 $export = Join-Path $Dir 'export'
-                $config = [pscustomobject]@{ key = 'A' * 43; gistId = 'abc'; timeline = [pscustomobject]@{ days = 7; evalRuns = @(
+                $config = [pscustomobject]@{ key = 'A' * 43; gistId = 'abc'; meterHistory = [pscustomobject]@{ clone = $clone; path = 'spend/meter-history.csv' }; timeline = [pscustomobject]@{ days = 7; evalRuns = @(
                             [pscustomobject]@{ path = $public; name = 'public-results' }, [pscustomobject]@{ path = $other; name = 'other-results' }, [pscustomobject]@{ path = $plain }) } }
                 if (-not $NoExport) { $config | Add-Member export ([pscustomobject]@{ dir = $export }) }
                 $roots = @(@{ name = 'windows'; path = $projects; ok = $true })
@@ -4416,14 +4422,27 @@ Describe 'Eval runs: the usage feed block, read beside the legacy parser (shadow
             foreach ($h in @($x.logged.Keys) + @($x.feeds.Values | ForEach-Object { $_.by_hour.Keys })) { $h | Should -Match '^2026-\d\d-\d\dT\d\d:00:00Z$' }
             @($x.logged.Keys) -join ',' | Should -Be ((@($x.logged.Keys) | Sort-Object) -join ',')
             # The logs' hours add up to the document's own unscaled points, for the whole span.
+            # The rows, and the routine runs the page's estimate adds: a run's dollars over the table's dollars a point, spread over
+            # the five-minute buckets it lasted (week.html, entries()).
             $rows = Get-DocRows $doc
             $rows.Count | Should -BeGreaterThan 10
-            $want = ($rows | ForEach-Object { [double]$_[11] } | Measure-Object -Sum).Sum
-            $got = ($x.logged.Values | Measure-Object -Sum).Sum
-            (& $script:Close $got $want) | Should -Be $true -Because "$got for $want"
-            # And hour by hour.
+            $doc.routines.Count | Should -Be 2
             $byHour = @{}
             foreach ($r in $rows) { $h = ConvertTo-Hour ([datetimeoffset]::FromUnixTimeSeconds([long]$r[0]).ToString('o')); $byHour[$h] = [double]$byHour[$h] + [double]$r[11] }
+            foreach ($run in $doc.routines) {
+                if ($null -eq $run[4]) { continue }
+                $first = [long]$run[0] - [long]$run[0] % 300
+                $n = [Math]::Min(288, [Math]::Max(1, [Math]::Ceiling(([long]$run[1] - $first) / 300.0)))
+                for ($k = 0; $k -lt $n; $k++) { $h = ConvertTo-Hour ([datetimeoffset]::FromUnixTimeSeconds($first + 300 * $k).ToString('o')); $byHour[$h] = [double]$byHour[$h] + $run[4] / $doc.usd_per_point / $n }
+            }
+            # The routine run of an hour (05:40 to 06:40) is in both of the hours it lasted in: 4 buckets of its 12 in the first.
+            $x.logged['2026-10-02T05:00:00Z'] | Should -BeGreaterThan 0.04
+            $x.logged['2026-10-02T05:00:00Z'] | Should -BeLessThan 0.06
+            $x.logged['2026-10-02T06:00:00Z'] | Should -BeGreaterThan 0.09
+            # The hours add up to the document's own unscaled points, for the whole span, and hour by hour.
+            $want = ($byHour.Values | Measure-Object -Sum).Sum
+            $got = ($x.logged.Values | Measure-Object -Sum).Sum
+            (& $script:Close $got $want) | Should -Be $true -Because "$got for $want"
             $byHour.Count | Should -Be $x.logged.Count
             foreach ($h in $byHour.Keys) { (& $script:Close $x.logged[$h] $byHour[$h]) | Should -Be $true -Because $h }
             # A named source holds its own runs' hours only: one at the hour its calls ended, with the transcripts' own use
@@ -4453,7 +4472,7 @@ Describe 'Eval runs: the usage feed block, read beside the legacy parser (shadow
             $unnamed = @($harness | Where-Object { $doc.agents[$_[2]].desc -like '* r-e' }) | ForEach-Object { [double]$_[11] } | Measure-Object -Sum
             (& $script:Close (($harness | ForEach-Object { [double]$_[11] } | Measure-Object -Sum).Sum) ($named + $unnamed.Sum)) | Should -Be $true
             # Nothing that names anything: no session, run, skill, title, project or path.
-            foreach ($word in 'cse_', 'SAMPLE', 'r-a', 'r-e', 'sample-skill', 'sample-repo', 'session-aaaa', 'SECRET', $dir, 'agent', 'judge') { $text.Contains($word) | Should -Be $false -Because $word }
+            foreach ($word in 'cse_', 'SAMPLE', 'r-a', 'r-e', 'sample-skill', 'sample-repo', 'session-aaaa', 'SECRET', 'EXAMPLEROUTINE', 'Example routine', 'trig_', $dir, 'agent', 'judge') { $text.Contains($word) | Should -Be $false -Because $word }
         }
         It 'leaves out what Claude Duet''s credit paid for, a row with no price and what the page infers; adds what the table prices from dollars' {
             $weights = Get-TimelineWeights
@@ -4472,6 +4491,99 @@ Describe 'Eval runs: the usage feed block, read beside the legacy parser (shadow
             $x.feeds['public-results'].sealed_weeks | Should -Be 3
             $x.feeds['quiet'].by_hour.Count | Should -Be 0
             "$($x.feeds['quiet'].files) $($x.feeds['quiet'].mismatched) $($x.feeds['quiet'].not_compared)" | Should -Be '0 0 0'
+        }
+        It 'adds the cloud routine runs as the page''s estimate does: dollars over the table''s rate, spread over the buckets they lasted, none for a run with no cost, none to a feed' {
+            $weights = Get-TimelineWeights
+            $t = [long](ConvertTo-Epoch '2026-10-03T10:50:00Z')
+            $routines = [Collections.Generic.List[object]]::new()
+            # Three buckets (10:50, 10:55, 11:00); a start inside a bucket begins at the bucket's start.
+            $routines.Add(@(($t + 100), ($t + 700), 'x', 'm', 12.35))
+            $routines.Add(@($t, ($t + 60), 'y', 'm', $null))
+            # A run that ends before it starts is one bucket; one longer than a day is 288.
+            $routines.Add(@($t, ($t - 500), 'z', 'm', 12.35))
+            $routines.Add(@($t, ($t + 10 * 86400), 'w', 'm', (12.35 * 288)))
+            $doc = @{ complete = $true; rows = @(); routines = $routines.ToArray() }
+            $x = Get-UsageHourly -State (New-TimelineState) -Doc $doc -AgentFeeds @{} -FeedNames @('public-results') -Now $script:HourNow -Days 7 -Weights $weights -SealedWeeks 0
+            (& $script:Close $x.logged['2026-10-03T10:00:00Z'] (2 / 3 + 1 + 2)) | Should -Be $true
+            (& $script:Close $x.logged['2026-10-03T11:00:00Z'] (1 / 3 + 12)) | Should -Be $true
+            (& $script:Close (($x.logged.Values | Measure-Object -Sum).Sum) (1 + 1 + 288)) | Should -Be $true
+            $x.feeds['public-results'].by_hour.Count | Should -Be 0
+        }
+        It 'files the runs again for their source''s name in the open weeks only: every sealed week stays byte for byte, and the open rows stay as they were but for the new mark' {
+            # A form-2 state: three weeks of runs, one week sealed already (09-14), one to be sealed by the run that files again (09-21).
+            $dir = New-Dir; $folder = Join-Path $dir 'public'
+            $canon = {
+                param($v)
+                if ($v -is [Collections.IDictionary]) { '{' + ((@($v.Keys | Sort-Object { [string]$_ }) | ForEach-Object { "$_`:" + (& $canon $v[$_]) }) -join ',') + '}' }
+                elseif ($v -is [Collections.IList]) { '[' + ((@($v) | ForEach-Object { & $canon $_ }) -join ',') + ']' }
+                else { ConvertTo-Json $v -Compress }
+            }
+            $rowsOf = { param($st) (@($st.rows.Keys | Sort-Object) | ForEach-Object { "$_=$(& $canon $st.rows[$_])" }) -join "`n" }
+            $config = [pscustomobject]@{ key = 'A' * 43; gistId = 'abc'; timeline = [pscustomobject]@{ days = 7; evalRuns = @([pscustomobject]@{ path = $folder; name = 'public-results' }) } }
+            $publish = { param($Id, $Files) }
+            $run = { param($at) Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $at -Roots @() -Publish $publish }
+            Write-ShadowFile $folder 'results/r-0/x/a/summary.json' (New-AtSummary 'r-0' '2026-09-16' '10' -Scale 6000)
+            & $run ([datetimeoffset]'2026-09-24T12:00:00Z')
+            Write-ShadowFile $folder 'results/r-a/x/a/summary.json' (New-AtSummary 'r-a' '2026-09-24' '14' -Scale 8000)
+            Write-ShadowFile $folder 'results/r-b/x/a/summary.json' (New-AtSummary 'r-b' '2026-09-30' '09' -Scale 12000)
+            Write-ShadowFile $folder 'results/r-c/x/a/summary.json' (New-AtSummary 'r-c' '2026-10-03' '22' -Scale 9000 -DollarJudge)
+            & $run ([datetimeoffset]'2026-10-04T12:00:00Z')
+            $archive = Join-Path $dir 'archive'
+            @(Get-ChildItem -LiteralPath $archive -Filter 'block-*.json').Name -join ' ' | Should -Be 'block-2026-09-14.json'
+            $sealed = [IO.File]::ReadAllBytes((Join-Path $archive 'block-2026-09-14.json'))
+            # The state as form 2 left it, kept to be put back.
+            $keep = New-Dir; Copy-Item -LiteralPath $dir -Destination $keep -Recurse
+            $kept = Join-Path $keep (Split-Path -Leaf $dir)
+            $statePath = Join-Path $dir 'timeline-state.json'
+            $st = Read-TimelineState $statePath
+            foreach ($a in $st.agents.Values) { $a.Remove('feed') }
+            $st.feed_shadow.Remove('by_name')
+            foreach ($r in $st.evals.runs.Values) { $r.f = 2 }
+            foreach ($k in @($st.evals.forms.Keys)) { $st.evals.forms[$k] = 2 }
+            Save-TimelineState $st $statePath
+            $before = Read-TimelineState $statePath
+            $beforeRows = & $rowsOf $before
+            @($before.agents.Values | Where-Object { $_.ContainsKey('feed') }).Count | Should -Be 0
+            # The run that files them again, a week later in the plan's weeks: it seals the week of the 21st as well.
+            $later = [datetimeoffset]'2026-10-06T12:00:00Z'
+            & $run $later
+            $after = Read-TimelineState $statePath
+            # Counted by name once, for the two runs filed again (the two in the open weeks), and not again in the whole counters.
+            $after.feed_shadow.by_name['public-results'].files | Should -Be 2
+            $after.feed_shadow.compared | Should -Be $before.feed_shadow.compared
+            # What was read in form 2 is read in form 3 now, and nothing is left to read.
+            (@($after.evals.runs.Values | ForEach-Object { $_.f } | Select-Object -Unique) -join ' ') | Should -Be '3'
+            $after.files_pending | Should -BeLessOrEqual 0
+            # 1. Sealed weeks: the week sealed before is untouched, and the weeks sealed by this run are what they are when no run files anything again.
+            [IO.File]::ReadAllBytes((Join-Path $archive 'block-2026-09-14.json')) -join ',' | Should -Be ($sealed -join ',')
+            @(Get-ChildItem -LiteralPath $archive -Filter 'block-*.json').Name -join ' ' | Should -Be 'block-2026-09-14.json block-2026-09-21.json'
+            $refiled = @{}
+            foreach ($f in Get-ChildItem -LiteralPath $archive -Filter 'block-*.json') { $refiled[$f.Name] = [IO.File]::ReadAllBytes($f.FullName) -join ',' }
+            $refiledDoc = [IO.File]::ReadAllText((Join-Path $dir 'timeline.json'))
+            $refiledRows = & $rowsOf $after
+            $refiledAgents = $after.agents
+            # The control: the same state, in form 3, and the same run.
+            Remove-Item -LiteralPath $dir -Recurse -Force
+            Copy-Item -LiteralPath $kept -Destination (Split-Path -Parent $dir) -Recurse
+            & $run $later
+            foreach ($f in Get-ChildItem -LiteralPath $archive -Filter 'block-*.json') { ([IO.File]::ReadAllBytes($f.FullName) -join ',') | Should -Be $refiled[$f.Name] -Because $f.Name }
+            # 2. The open weeks: the document is the same, and so is every row of the state, which is what the rows were before.
+            [IO.File]::ReadAllText((Join-Path $dir 'timeline.json')) | Should -Be $refiledDoc
+            $control = Read-TimelineState $statePath
+            $refiledRows | Should -Be (& $rowsOf $control)
+            $refiledRows | Should -Be $beforeRows
+            # 3. The one new thing is the mark on the entries of the runs filed again, which are those with a row in the open weeks
+            # (from the 28th); an entry that only sealed weeks use is as it was. Every other field of an entry is as it was.
+            $from = [long](ConvertTo-Epoch '2026-09-28T00:00:00Z')
+            $openAgents = @($refiledRows.Split("`n") | Where-Object { [long]$_.Split('|')[0] -ge $from } | ForEach-Object { $_.Split('|')[2] } | Select-Object -Unique)
+            $openAgents.Count | Should -Be 4
+            $before.agents.Count | Should -Be $refiledAgents.Count
+            foreach ($aid in $before.agents.Keys) {
+                $now = $refiledAgents[$aid]
+                if ($openAgents -contains $aid) { $now['feed'] | Should -Be 'public-results' } else { $now.ContainsKey('feed') | Should -Be $false }
+                $copy = @{}; foreach ($k in $now.Keys) { if ($k -ne 'feed') { $copy[$k] = $now[$k] } }
+                (& $canon $copy) | Should -Be (& $canon $before.agents[$aid])
+            }
         }
         It 'counts the weeks the sealed-week fill filled from the copies it keeps, and only those' {
             $archive = Join-Path (New-Dir) 'archive'

@@ -73,17 +73,19 @@ can hold, and a reader of this file does its own scaling or none. A call priced 
 were not kept, or on a model the table lacks) counts at its dollars over `usd_per_point`, as the page prices it.
 
 `logged` is what the Week page's own estimate holds, which is what the page's `entries()` and `weekModel()` make of
-the rows of the timeline document, and each of these is a rule of the file:
+the timeline document, and each of these is a rule of the file:
 
 1. **Rows at the weights.** Every row the document holds that the table prices, at its points, filed at the start of
    the UTC hour its five-minute bucket falls in. A row the table has no weight for, and no dollars to price from, adds
    nothing.
 2. **Without work Claude Duet's credit paid for.** A row the credit paid for never touched the plan meter, so it is
    no part of anything in points; the page leaves it out of its estimate, and so does this file.
-3. **Without inferred use.** What the page puts down to the meter rising beyond the logs ("Cloud, inferred", "one of
-   several sessions", traced use) is made from the meter and is no row of the document, so it is not here. Nor are
-   the cloud routine runs the collector prices from their dollars: they are a list of their own in the document, not
-   rows.
+3. **With cloud routine runs.** The document lists the routine runs it knows from the account's ledger, and the page
+   adds each to its estimate at its cost in dollars over `usd_per_point`, spread evenly over the five-minute buckets the
+   run lasted (at most 288, from the bucket its start falls in). So does this file. A run with no cost adds nothing.
+   Routine runs are in no feed.
+4. **Without inferred use.** What the page puts down to the meter rising beyond the logs ("Cloud, inferred", "one of
+   several sessions", traced use) is made from the meter and is no part of the document, so it is not here.
 
 A reader that needs the meter's own rise reads [`meter-latest.json`](meter-latest.md) and its own history; this file
 holds what the logs account for.
@@ -114,8 +116,8 @@ are not points.
 
 - Hours in `logged` and in each `by_hour` are in ascending order and lie in `[from, to]`.
 - Every hour of a feed's `by_hour` is also an hour of `logged`, and is not above it beyond rounding.
-- The hours of `logged` add up to the unscaled points of the rows of the timeline document for the same span, with the
-  rules above (the fixture pair checks this to a part in a billion).
+- The hours of `logged` add up to the unscaled points of the rows and routine runs of the timeline document for the
+  same span, with the rules above (the fixture pair checks this to a part in a billion).
 - A week of a feed's `by_hour`, in the reader's own calendar, adds up to the points of that week's eval runs in the
   same document, where every run belongs to a named source.
 - A reader decides for itself how old the file may be before it stops using it, from `generated_at` and its own clock.

@@ -33,6 +33,7 @@ that has these sources:
 - `other-results`: one run (`r-g`).
 - a source with no name: a run of its own (`r-e`) and a copy of `r-b`, which `public-results` read first.
 - transcripts of the machine's own, one of them in the same hour as a run of `public-results`.
+- two cloud routine runs from the account's ledger: one of $1.85 from 05:40 to 06:40 UTC on October 2 (so it is split over two hours), one with no cost recorded.
 
 `collector/tests/Timeline.Tests.ps1` ("usage-hourly.json") makes the pair again and requires both files to be what it
 makes; to write them anew after a change of the collector, run that file with `AIU_WRITE_PORT_FIXTURES=1`, read the

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { page } from "../tools/page.mjs";
 
 // The account export's hourly file (docs/ports/account-export.md): the schema and its cases, and one real pair of files
 // from one run of the collector (the timeline document and the export beside it), against which the sums the page
@@ -136,24 +137,61 @@ test("the checks beyond the schema find what they say", () => {
 });
 
 // ---- the sums the page promises, on the pair ----
-// What the Week page's estimate holds of the document's rows: at the weights (place 11), without what Claude Duet's
-// credit paid for (place 19), without inferred use (made from the meter, in no row).
+// What the Week page's estimate holds of the document (week.html, entries()): its rows at the weights (place 11), without
+// what Claude Duet's credit paid for (place 19), and each cloud routine run at its dollars over the table's rate, spread
+// evenly over the five-minute buckets it lasted (at most 288). Inferred use is made from the meter and is in neither.
+const BUCKET = 300;
 const logged = timeline.rows.filter((r) => r[11] != null && !(r.length > 19 && r[19] != null));
 const hourOf = (t) => t - (t % HOUR);
+function pageEstimate(doc) {
+  const parts = doc.rows.filter((r) => r[11] != null && !(r.length > 19 && r[19] != null)).map((r) => [r[0], r[11]]);
+  for (const [start, end, , , usd] of doc.routines) {
+    if (usd == null) continue;
+    const first = start - (start % BUCKET), n = Math.min(288, Math.max(1, Math.ceil((end - first) / BUCKET)));
+    for (let k = 0; k < n; k++) parts.push([first + k * BUCKET, usd / doc.usd_per_point / n]);
+  }
+  return parts;
+}
 const iso = (t) => new Date(t * 1000).toISOString().replace(".000Z", "Z");
 const sum = (a) => a.reduce((t, x) => t + x, 0);
 const near = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
 
 test("the hours add up to the timeline document's unscaled points for the same span, and hour by hour", () => {
   assert.ok(logged.length > 8);
-  assert.ok(near(sum(Object.values(exported.logged)), sum(logged.map((r) => r[11]))));
+  assert.equal(timeline.routines.length, 2);
+  assert.ok(timeline.routines.some((r) => r[4] == null) && timeline.routines.some((r) => r[4] > 0));
+  const parts = pageEstimate(timeline);
+  assert.ok(parts.length > logged.length);
+  assert.ok(near(sum(Object.values(exported.logged)), sum(parts.map((p) => p[1]))));
   const want = new Map();
-  for (const r of logged) want.set(iso(hourOf(r[0])), (want.get(iso(hourOf(r[0]))) ?? 0) + r[11]);
+  for (const [t, p] of parts) want.set(iso(hourOf(t)), (want.get(iso(hourOf(t))) ?? 0) + p);
   assert.deepEqual([...want.keys()].sort(), Object.keys(exported.logged));
   for (const [h, p] of want) assert.ok(near(exported.logged[h], p), h);
   assert.equal(exported.from, "2026-09-21T00:00:00Z");
   assert.equal(exported.generated_at, timeline.generated_at.replace(/\.\d+/, ""));
   assert.equal(epoch(exported.from), timeline.from);
+});
+
+test("the hours are the page's own entries(), summed by UTC hour, before the page scales them", () => {
+  // week.html's script run as it is (tools/page.mjs): entries() is what its estimate is made of.
+  const run = page();
+  const list = run("entries(input)", run("validate(input)", structuredClone(timeline)));
+  const byHour = new Map();
+  // A routine run with no cost is an entry of no points, and an hour of none is absent from the file.
+  for (const e of list.filter((x) => x.points > 0)) byHour.set(iso(hourOf(e.t)), (byHour.get(iso(hourOf(e.t))) ?? 0) + e.points);
+  assert.deepEqual([...byHour.keys()].sort(), Object.keys(exported.logged));
+  for (const [h, p] of byHour) assert.ok(near(exported.logged[h], p), h);
+});
+
+test("a routine run of one hour is in both hours it lasted, and in no feed", () => {
+  const run = timeline.routines.find((r) => r[4] > 0);
+  assert.equal(run[1] - run[0], HOUR);
+  const own = run[4] / timeline.usd_per_point;
+  const first = hourOf(run[0]);
+  const here = (h) => exported.logged[iso(h)] ?? 0;
+  assert.ok(here(first) > 0 && here(first + HOUR) > 0);
+  assert.ok(near(here(first) + here(first + HOUR), own) );
+  for (const f of Object.values(exported.feeds)) assert.ok(!(iso(first) in f.by_hour) && !(iso(first + HOUR) in f.by_hour));
 });
 
 test("the logged hours leave out what Claude Duet's credit paid for, and a row the table does not price", () => {
