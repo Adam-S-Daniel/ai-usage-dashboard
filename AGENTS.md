@@ -42,6 +42,10 @@ file you read; only in replies to the user.
 
 Chart, axis, legend, gridline, color or any other visualization work on either page loads the `dataviz` skill before the first line of chart code. Adding a workflow, changing a workflow's steps or triggers, or moving a file a workflow depends on: run `/adam-coding-anywhere:workflow-path-audit` first and keep the salient-path table under "CI salient paths" current.
 
+### PowerShell is required by the tests
+
+Some `tests/*.test.mjs` run the collector's PowerShell modules. A missing `pwsh` fails them; it is never a skip, because `pwsh` can be installed anywhere. `tests/pwsh.mjs` finds it (`PATH`, then `/snap/bin` and the other usual places, which a non-login shell lacks) and, on Linux, runs `tools/ensure-pwsh.sh` to install it under `~/.local/powershell` when absent (`PWSH_VERSION` overrides the pinned release). In a fresh container or cloud session just run `node --test tests/*.test.mjs`; if the install cannot run, run the script by hand. Never reintroduce `t.skip` for a missing `pwsh`, and report any non-zero "skipped" count as a problem.
+
 ### Skill use on the Week page
 
 "Skill use" (`skillUseBlock()` in `week.html`) counts sessions, not meter: a session with its subagents used a skill when its log puts one on any call. Its surfaces and exclusions are skills-evals' `harness/session_surface.py` rules, kept in step by hand: scheduled work and harness runs (a registered experiment, or `temp` from `Test-TempCwd` in `collector/Timeline.psm1`) are left out of the rates by default, and a session whose only skills are `ORCHESTRATION` (launch-top-level-claude-session, schedule, loop) counts as using none. A `bridge-session` entry is never a Remote Control mark: Remote Control is on by default, so most terminal and Desktop sessions carry one. Sessions read before the collector marked `temp` are not marked.
