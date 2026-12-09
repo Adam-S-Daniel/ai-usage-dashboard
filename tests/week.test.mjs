@@ -101,7 +101,9 @@ test("an encrypted, gzipped timeline is drawn with its work, model, effort and c
   assert.match(p.app(), /class="conf high"/);
   const links = [...p.app().matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
   assert.ok(links.some((h) => h === "https://github.com/example/sample-repo/pull/4"));
-  assert.equal(p.store.size, 0, "this page never saves a link");
+  // All it keeps is each series' look, by hash: no link, no key and no name.
+  assert.deepEqual([...p.store.keys()], ["seriesLooks"], "this page never saves a link");
+  assert.ok(![A, KEY, "Sample work", "abc"].some((v) => p.store.get("seriesLooks").includes(v)));
 });
 
 test("hostile strings are escaped and a hostile number is refused", async () => {
@@ -1097,9 +1099,8 @@ test("the legend, totals, two-way table, model and top work all list a dimension
   assert.deepEqual(plain(p.run("state.cube.cols.map((r) => r.key).filter((k) => !k.startsWith('~'))")), wantEfforts);
   const bar = p.app().match(/<button data-top="0">[\s\S]*?<span class="share">([\s\S]*?)<\/span>/)[1];
   const colors = plain(p.run("groups('model', state.all).filter((g) => !g.hatch).map((g) => g.color)"));
-  assert.deepEqual([...bar.matchAll(/background:([^"]*)"/g)].map((m) => m[1]), colors);
-  // Color still goes by use, not by place: the model used most has the first one.
-  assert.deepEqual(colors, ["var(--c3)", "var(--c2)", "var(--c1)", "var(--c0)"]);
+  assert.deepEqual([...bar.matchAll(/background-color:([^"]*)"/g)].map((m) => m[1]), colors);
+  assert.equal(new Set(colors).size, 4, "every model has a color of its own");
 });
 
 // ---------- the order, its row and the nested totals ----------
@@ -1126,7 +1127,7 @@ test("the page is read by one order: it opens as parent surface then where it ra
   assert.match(p.app(), /<span class="ord" aria-hidden="true">3<\/span>Ran on<\/button>/);
   assert.match(p.app(), /<button data-dim="repo" aria-pressed="false">Repo<\/button>/);
   // The order is kept on the device, and nothing else is.
-  assert.deepEqual([...p.store], [["sliceOrder", '["model","project","where"]']]);
+  assert.deepEqual([...p.store].filter(([k]) => k !== "seriesLooks"), [["sliceOrder", '["model","project","where"]']]);
   // A category the page does not have is refused.
   click(p, { dim: "constructor" });
   assert.deepEqual(order(p), ["model", "project", "where"]);
@@ -1304,7 +1305,7 @@ test("totals nest in the order: a line opens to the next level's groups, which a
     if (kids.length) assert.ok(Math.abs(kids.reduce((a, k) => a + k.value, 0) - l.value) < 1e-9, l.key);
   });
   assert.deepEqual(lines.slice(0, 4).map((l) => l.color), Array(4).fill(lines[0].color));
-  assert.ok(weekTotals(p).includes(`<span class="what">Project threads</span><span class="share"><i style="width:${(lines[2].value / top) * 100}%;background:${lines[0].color}"></i></span><span class="num">2.0%</span>`));
+  assert.ok(weekTotals(p).includes(`<span class="what">Project threads</span><span class="share"><i${lines[0].pat ? ` class="pt-${lines[0].pat}"` : ""} style="width:${(lines[2].value / top) * 100}%;background-color:${lines[0].color}"></i></span><span class="num">2.0%</span>`));
   assert.match(weekTotals(p), /<li class="l3 end" style="--in:2"><span><\/span><button data-path=[^>]*><span class="what">Subagents</);
   click(p, { openall: "w" });
   assert.match(weekTotals(p), /<button data-openall="w">Open all<\/button>/);
@@ -1345,7 +1346,7 @@ test("past eight groups under a line the rest are one last line, so the lines st
   assert.ok(Math.abs(under[8].value - lines[at].value * (6 / 66)) < 1e-9);
   // The folded line is not one group, so it is not a button, and it closes its parent's lines.
   click(p, { openall: "w" });
-  assert.match(weekTotals(p), /<li class="l2 more end" style="--in:1"><span><\/span><span class="line"><span class="what">3 more<\/span><span class="share"><i style="width:[\d.e-]+%;background:var\(--c\d\)"><\/i><\/span><span class="num">[\d.]+%<\/span><\/span><\/li>/);
+  assert.match(weekTotals(p), /<li class="l2 more end" style="--in:1"><span><\/span><span class="line"><span class="what">3 more<\/span><span class="share"><i(?: class="pt-[a-z]+")? style="width:[\d.e-]+%;background-color:var\(--s\d+\)"><\/i><\/span><span class="num">[\d.]+%<\/span><\/span><\/li>/);
   assert.equal((weekTotals(p).match(/class="l2 more end"/g) || []).length, 9);
   // One past the limit is shown as itself: a line saying "1 more" would take the same room.
   p.run("setOrder(['model', 'project']); render()");
@@ -1364,7 +1365,8 @@ test("with one level in the order, Totals are the plain list they always were", 
   assert.equal(nested.length, 8, "four lines for the week and four for the zoom");
   click(p, { unlevel: "where" });
   assert.deepEqual(order(p), ["project"]);
-  assert.match(p.app(), /<h2>Totals <span class="sub">week, % of meter<\/span><\/h2><ul class="bars"><li><button data-only="Project A" aria-pressed="false"><span class="what"><span class="sw" style="background-color:var\(--c0\)"><\/span>Project A<\/span><span class="share"><i style="width:100%;background:var\(--c0\)"><\/i><\/span><span class="num">2\.3%<\/span><\/button><\/li>/);
+  const A_ = plain(p.run("groups('project', state.all).find((g) => g.key === 'Project A')")), cls = A_.pat ? ` pt-${A_.pat}` : "";
+  assert.ok(p.app().includes(`<h2>Totals <span class="sub">week, % of meter</span></h2><ul class="bars"><li><button data-only="Project A" aria-pressed="false"><span class="what"><span class="sw${cls}" style="background-color:${A_.color}"></span>Project A</span><span class="share"><i${cls ? ` class="${cls.trim()}"` : ""} style="width:100%;background-color:${A_.color}"></i></span><span class="num">2.3%</span></button></li>`));
   assert.match(p.app(), /<h2>Totals <span class="sub">zoom<\/span><\/h2><ul class="bars"><li><button data-only=/);
   assert.doesNotMatch(p.app(), /class="tw"|data-openall|class="headrow"|bars tree|data-path/);
   // The same lines, names, bars and figures as level 1 of the outline.
@@ -1605,7 +1607,7 @@ test("session is a slice: each session with its subagents is one group, a ledger
   const made = plain(p.run("groups('session', state.all)"));
   assert.deepEqual(made.map((g) => g.key), ["session:o", "session:r1", "routine:Morning digest", "session:r2", "routine:Unnamed routine", "session:h", "session:l", "session:u", "~several", "~cloud", "~none"]);
   assert.deepEqual(made.map((g) => g.label).slice(0, 8), ["Ordinary work", "⚡ Morning digest", "Morning digest", "⚡ Dependency watch", "Unnamed routine", "Script run", "Named by the ledger", "Nightly run"]);
-  assert.deepEqual(made.map((g) => g.color).slice(0, 3), ["var(--c0)", "var(--c1)", "var(--c2)"]);
+  assert.equal(new Set(made.slice(0, 8).map((g) => g.color)).size, 8, "every session has a color of its own");
   // It is in the strip, and a group can be shown alone like any other.
   click(p, { dim: "session" });
   assert.match(p.app(), /<button data-dim="session" aria-pressed="true">Session<\/button>/);
@@ -1654,8 +1656,9 @@ test("routines stand by use over everything on record, then entrypoint labels, t
   const made = plain(p.run("groups('routine', state.all)"));
   assert.deepEqual(made.map((g) => g.key), ["Morning digest", "Dependency watch", "Ledger named", "sdk-cli", "Unnamed routine", "Not a routine", "~several", "~cloud", "~none"]);
   assert.deepEqual(made.map((g) => g.label), ["Morning digest", "Dependency watch", "Ledger named", "sdk-cli", "Unnamed routine", "Not a routine", "Cloud, one of several sessions", "Cloud, inferred", "Chats or other apps, inferred"]);
-  // A routine keeps the color of its place by use, the unnamed ones together too; work no routine started is the neutral one.
-  assert.deepEqual(made.slice(0, 6).map((g) => g.color), ["var(--c0)", "var(--c2)", "var(--c4)", "var(--c5)", "var(--c3)", "var(--other)"]);
+  // Every routine has a color of its own, the unnamed ones together too; work no routine started is the neutral one.
+  assert.equal(new Set(made.slice(0, 5).map((g) => g.color)).size, 5);
+  assert.equal(made[5].color, "var(--other)");
   assert.deepEqual(plain(p.run("sortKeys('routine', input)", ["~none", "Not a routine", "Unnamed routine", "Ledger named", "~cloud", "Morning digest"])),
     ["Morning digest", "Ledger named", "Unnamed routine", "Not a routine", "~cloud", "~none"]);
   // The chip comes right after Scheduled, and choosing it lists the groups in that order everywhere.
@@ -2549,9 +2552,10 @@ test("eval is a slice: each harness call stands by what its run tested and its a
   const made = plain(p.run("groups('eval', state.all)"));
   assert.deepEqual(made.map((g) => g.key), [BASELINE, SECTION, WITH, NO_ARM, UNNAMED_EVAL, NO_EVAL, "~several", "~cloud", "~none"]);
   assert.deepEqual(made.slice(0, 6).map((g) => g.label), [BASELINE, SECTION, WITH, NO_ARM, UNNAMED_EVAL, NO_EVAL]);
-  // A run's color is its place by use among the runs, not among everything: the group that is no eval run is the
-  // largest by far and is the neutral one. The runs with no target keep the color of their use, wherever they stand.
-  assert.deepEqual(made.slice(0, 6).map((g) => g.color), ["var(--c0)", "var(--c1)", "var(--c2)", "var(--c4)", "var(--c3)", "var(--other)"]);
+  // Every run has a color of its own, the runs with no target too; the group that is no eval run is the largest by far
+  // and is the neutral one.
+  assert.equal(new Set(made.slice(0, 5).map((g) => g.color)).size, 5);
+  assert.equal(made[5].color, "var(--other)");
   assert.deepEqual(plain(p.run("sortKeys('eval', input)", ["~none", NO_EVAL, UNNAMED_EVAL, WITH, "~cloud", BASELINE])), [BASELINE, WITH, UNNAMED_EVAL, NO_EVAL, "~cloud", "~none"]);
   // The chip comes right after Skill, and choosing it lists the groups in that order in the legend and the table.
   assert.match(p.app(), /<button data-dim="skill" aria-pressed="false">Skill<\/button><button data-dim="eval" aria-pressed="false">Eval<\/button><button data-dim="client"/);
@@ -2682,12 +2686,13 @@ test("under the Eval slice the zoom lists each run's calls under its own group i
   const parts = work.split('<div class="group">').slice(1).map((part) => [part.slice(part.indexOf("</span>") + 7, part.indexOf("</div>")), part.match(/background-color:([^"]*)"/)[1],
     [...part.matchAll(/class="lane( child)?[^"]*" data-lane="([^"]*)"/g)].map((m) => m[2] + (m[1] ? " under its session" : ""))]);
   // A harness call's lane stands in its run's group; the session's own lane and its subagent's are no eval run.
-  assert.deepEqual(parts.filter(([, , lanes]) => lanes.some((l) => l.startsWith("0/"))), [[BASELINE, "var(--c0)", ["0/1"]], [SECTION, "var(--c1)", ["0/2"]], [WITH, "var(--c2)", ["0/0"]],
-    [NO_ARM, "var(--c4)", ["0/4"]], [UNNAMED_EVAL, "var(--c3)", ["0/3"]], [NO_EVAL, "var(--other)", ["0/-1", "0/5 under its session"]]]);
+  const wears = plain(p.run("Object.fromEntries(groups('eval', state.all).map((g) => [g.label, g.color]))"));
+  assert.deepEqual(parts.filter(([, , lanes]) => lanes.some((l) => l.startsWith("0/"))), [[BASELINE, wears[BASELINE], ["0/1"]], [SECTION, wears[SECTION], ["0/2"]], [WITH, wears[WITH], ["0/0"]],
+    [NO_ARM, wears[NO_ARM], ["0/4"]], [UNNAMED_EVAL, wears[UNNAMED_EVAL], ["0/3"]], [NO_EVAL, "var(--other)", ["0/-1", "0/5 under its session"]]]);
   // Top work: the session's one bar, cut by what was tested in the same order and colors, each part as wide as its use.
   const bar = p.app().match(/<ul class="bars">([\s\S]*?)<\/li>/)[1];
-  assert.deepEqual([...bar.matchAll(/<i style="width:([\d.]+)%;background:([^"]*)">/g)].map((m) => [+(+m[1]).toFixed(6), m[2]]),
-    [[20, "var(--c0)"], [15, "var(--c1)"], [10, "var(--c2)"], [2.5, "var(--c4)"], [5, "var(--c3)"], [47.5, "var(--other)"]]);
+  assert.deepEqual([...bar.matchAll(/<i(?: class="[^"]*")? style="width:([\d.]+)%;background-color:([^"]*)">/g)].map((m) => [+(+m[1]).toFixed(6), m[2]]),
+    [[20, wears[BASELINE]], [15, wears[SECTION]], [10, wears[WITH]], [2.5, wears[NO_ARM]], [5, wears[UNNAMED_EVAL]], [47.5, "var(--other)"]]);
 });
 
 // Where the weights could not price a harness call from tokens, the collector priced it from the dollars its run's
@@ -2867,4 +2872,111 @@ test("a session's temp mark must be a boolean", async () => {
   bad.sessions[0].temp = "yes";
   const p = await boot({ file: seal(bad) });
   assert.match(p.app(), /timeline\.json is malformed: sessions/);
+});
+
+// ---------- series looks ----------
+
+const keysOf = (n) => Array.from({ length: n }, (_, i) => `session:s${i}`);
+const inOneWeek = "assignLooks(input, new Map(input.map((k) => [k, new Set([1])])))";
+
+test("looks: every series of a week has one of its own, color before pattern, and the same each time", async () => {
+  const p = await boot({ hash: "#demo" });
+  const [colors, total] = plain(p.run("[SERIES_COLORS, LOOKS]"));
+  assert.ok(total >= 250);
+  for (const n of [1, colors, 100, total]) {
+    const made = plain(p.run(`[...${inOneWeek}]`, keysOf(n)));
+    assert.equal(made.length, n);
+    assert.equal(new Set(made.map(([, look]) => look)).size, n, `${n} series, ${n} looks`);
+    assert.equal(new Set(made.map(([, look]) => look % colors)).size, Math.min(n, colors), "colors run out before one repeats");
+    assert.deepEqual(plain(p.run(`[...${inOneWeek}]`, keysOf(n))), made);
+  }
+  // Past every look they repeat evenly, and nothing is left without one.
+  const many = plain(p.run(`[...${inOneWeek}]`, keysOf(total + 40)));
+  assert.equal(many.length, total + 40);
+  assert.ok(many.every(([, look]) => Number.isInteger(look) && look >= 0 && look < total));
+});
+
+test("looks: a series keeps what it was given when others come and go, and after a reload", async () => {
+  const p = await boot({ hash: "#demo" });
+  const run = "[...assignLooks(input.keys, new Map(input.keys.map((k) => [k, new Set([1])])), new Map(input.kept))]";
+  const first = plain(p.run(run, { keys: keysOf(30), kept: [] })), kept = plain(p.run("input.map(([k, n]) => [hashKey(k), n])", first));
+  const later = new Map(plain(p.run(run, { keys: ["session:new", ...keysOf(30).slice(10)], kept })));
+  for (const [key, look] of first.slice(10)) assert.equal(later.get(key), look, key);
+  assert.ok(!first.slice(10).some(([, look]) => look === later.get("session:new")));
+  const looks = (page) => plain(page.run("groups('session', state.all).filter((g) => !g.hatch).map((g) => [g.key, g.color, g.pat])"));
+  const a = await boot({ file: seal(routined()) }), made = looks(a);
+  const b = await boot({ file: seal(routined()), saved: Object.fromEntries(a.store) });
+  assert.deepEqual(looks(b), made);
+  assert.equal(new Set(made.map(([, c, pat]) => c + pat)).size, made.length);
+});
+
+test("looks: what the browser kept is checked before it is used, and holds no name", async () => {
+  for (const bad of ["not json", "[1]", '{"session":"x"}', '{"session":[[1],null,[2,-1],[3,99999],["a",1]]}']) {
+    const p = await boot({ saved: { seriesLooks: bad }, file: seal(routined()) });
+    for (const g of plain(p.run("groups('session', state.all)")).filter((g) => !g.hatch)) {
+      assert.match(g.color, /^var\(--(s\d+|other)\)$/, bad + " " + JSON.stringify(g));
+      assert.ok(p.run("PATTERNS.includes(input)", g.pat), bad + " " + JSON.stringify(g));
+    }
+    assert.doesNotMatch(p.store.get("seriesLooks"), /Ordinary|session:|routine:/);
+  }
+});
+
+test("looks: surfaces that share a color differ by pattern, and a group wears one look in its chip, bar and chart", async () => {
+  const p = await boot({ file: seal(routined()) });
+  const surfaces = plain(p.run("groups('surface', state.all).filter((g) => !g.hatch).map((g) => g.color + g.pat)"));
+  assert.equal(new Set(surfaces).size, surfaces.length);
+  click(p, { dim: "session" });
+  const g = plain(p.run("state.groups.find((g) => g.pat && !g.hatch)"));
+  assert.ok(p.app().includes(`<span class="sw pt-${g.pat}" style="background-color:${g.color}"></span>`));
+  const id = `s-${g.color.replace(/[^a-z0-9]/g, "")}-${g.pat}`;
+  assert.ok(p.app().includes(`<pattern id="${id}"`) && p.app().includes(`fill="url(#${id})"`));
+});
+
+test("looks: patterns and vivid color start on and shimmer off, and each switch is kept", async () => {
+  const p = await boot({ file: seal(doc()) });
+  assert.deepEqual(plain(p.run("state.look")), { patterns: true, vivid: true, shimmer: false });
+  click(p, { look: "shimmer" });
+  click(p, { look: "patterns" });
+  click(p, { look: "constructor" });
+  assert.deepEqual(JSON.parse(p.store.get("look")), { patterns: false, vivid: true, shimmer: true });
+  assert.match(p.app(), /<button data-look="shimmer" aria-pressed="true">Shimmer<\/button>/);
+  assert.match(html, /@media \(prefers-reduced-motion:no-preference\)\{:root\.shimmer/);
+  assert.match(html, /@media \(color-gamut:p3\)\{:root\.vivid\{/);
+});
+
+test("looks: the page's series colors are the ones the palette tool makes, and stand apart in both themes", async () => {
+  const { palette, seen, apart, rgbOfHex, COUNT } = await import("../tools/series-palette.mjs");
+  const made = palette();
+  for (const [name, colors] of Object.entries(made)) assert.ok(html.includes(colors.map((c, i) => `--s${i}:${c}`).join(";") + ";"), name);
+  for (const mode of ["light", "dark"]) {
+    const eyes = made[mode].map((h) => seen(rgbOfHex(h)));
+    assert.equal(new Set(made[mode]).size, COUNT);
+    for (const [i, a] of eyes.entries()) for (const b of eyes.slice(i + 1)) {
+      assert.ok(apart(a, b).full >= 8, `${mode} ${made[mode][i]}: ${apart(a, b).full}`);
+      assert.ok(apart(a, b).cvd >= 5, `${mode} ${made[mode][i]} under color blindness: ${apart(a, b).cvd}`);
+    }
+  }
+});
+
+test("looks: what is on the page is never dropped from what is kept, however much there is", async () => {
+  const p = await boot({ hash: "#demo" });
+  const entries = keysOf(1700).map((k, i) => ({ t: T - (i % 5) * 7 * 86400, session: { key: k.slice(8) } }));
+  p.store.delete("seriesLooks");
+  const run = () => plain(p.run("[...looksFor('session', input.map((e) => 'session:' + e.session.key), input)]", entries));
+  const first = run();
+  assert.deepEqual(run(), first, "a reload gives every one of them the same look");
+  assert.equal(JSON.parse(p.store.get("seriesLooks")).session.length, 1700);
+});
+
+test("looks: beside the fixed colors, a series is not given one that reads like them", async () => {
+  const { palette, seen, apart, rgbOfHex } = await import("../tools/series-palette.mjs");
+  const made = palette(), near = new Set();
+  [...html.matchAll(/--c0:#[0-9a-f]{6}[^\n]*--other:#[0-9a-f]{6};/g)].forEach((m, theme) => {
+    const fixed = [...m[0].matchAll(/#[0-9a-f]{6}/g)].map((x) => seen(rgbOfHex(x[0])));
+    made[theme ? "dark" : "light"].forEach((h, i) => { if (fixed.some((f) => apart(f, seen(rgbOfHex(h))).full < 6)) near.add(i); });
+  });
+  const p = await boot({ hash: "#demo" });
+  assert.deepEqual(plain(p.run("[...NEAR_FIXED]")), [...near].sort((a, b) => a - b));
+  const looks = plain(p.run("[...assignLooks(input, new Map(), new Map(), NEAR_FIXED).values()]", keysOf(100)));
+  assert.ok(looks.every((n) => !near.has(n % 24)));
 });
