@@ -4,6 +4,7 @@
   "counted": true,
   "group": "20261208T140000Z-cc56ab",
   "session": "cse_01ExampleSessionCC",
+  "place": "cloud",
   "table": "2026-11-20",
   "usd_per_point": 12.35,
   "rows": [
@@ -18,12 +19,10 @@
         "cache_write_5m": 700,
         "cache_write_1h": 0
       },
-      "effort": "low",
-      "tags": {
-        "subject": "example-skill",
-        "arm": "with",
-        "effort": "low"
-      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "",
       "calls": 5,
       "usd": null,
       "basis": "tokens",
@@ -40,16 +39,15 @@
         "cache_write_5m": 0,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "",
-      "tags": {
-        "subject": "example-skill",
-        "arm": "with",
-        "effort": "advisor"
-      },
       "calls": 0,
       "usd": 0.05454545454545454,
       "basis": "dollars",
-      "points": 0.0044166359955833635
+      "points": 0.0044166359955833635,
+      "assumed": 1.0
     },
     {
       "record": "guard",
@@ -62,16 +60,15 @@
         "cache_write_5m": 0,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "",
-      "tags": {
-        "subject": "example-skill",
-        "arm": "with",
-        "effort": "advisor"
-      },
       "calls": 2,
       "usd": 0.24545454545454545,
       "basis": "dollars",
-      "points": 0.019874861980125138
+      "points": 0.019874861980125138,
+      "assumed": 1.0
     }
   ],
   "hourly": [

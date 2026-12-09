@@ -4,6 +4,7 @@
   "counted": true,
   "group": "20261208T170000Z-ff12ab",
   "session": "cse_01ExampleSessionJJ",
+  "place": "cloud",
   "table": "2026-11-20",
   "usd_per_point": 12.35,
   "rows": [
@@ -18,25 +19,10 @@
         "cache_write_5m": 43,
         "cache_write_1h": 0
       },
-      "effort": "",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "r0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "r1": "value 1",
-        "r2": "value 2",
-        "r3": "value 3",
-        "r4": "value 4",
-        "r5": "value 5",
-        "r6": "value 6",
-        "r7": "value 7"
-      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "max",
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -53,25 +39,10 @@
         "cache_write_5m": 42,
         "cache_write_1h": 0
       },
-      "effort": "",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "r0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "r1": "value 1",
-        "r2": "value 2",
-        "r3": "value 3",
-        "r4": "value 4",
-        "r5": "value 5",
-        "r6": "value 6",
-        "r7": "value 7"
-      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "max",
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -88,25 +59,10 @@
         "cache_write_5m": 40,
         "cache_write_1h": 0
       },
-      "effort": "",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "r0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "r1": "value 1",
-        "r2": "value 2",
-        "r3": "value 3",
-        "r4": "value 4",
-        "r5": "value 5",
-        "r6": "value 6",
-        "r7": "value 7"
-      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "max",
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -123,25 +79,10 @@
         "cache_write_5m": 41,
         "cache_write_1h": 0
       },
-      "effort": "",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "r0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "r1": "value 1",
-        "r2": "value 2",
-        "r3": "value 3",
-        "r4": "value 4",
-        "r5": "value 5",
-        "r6": "value 6",
-        "r7": "value 7"
-      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "max",
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -158,29 +99,15 @@
         "cache_write_5m": 44,
         "cache_write_1h": 0
       },
-      "effort": "",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "r0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "r1": "value 1",
-        "r2": "value 2",
-        "r3": "value 3",
-        "r4": "value 4",
-        "r5": "value 5",
-        "r6": "value 6",
-        "r7": "value 7"
-      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "max",
       "calls": 1,
       "usd": 0.25,
       "basis": "dollars",
-      "points": 0.020242914979757085
+      "points": 0.020242914979757085,
+      "assumed": 1.0
     },
     {
       "record": "role-0",
@@ -193,29 +120,15 @@
         "cache_write_5m": 45,
         "cache_write_1h": 0
       },
-      "effort": "",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "r0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "r1": "value 1",
-        "r2": "value 2",
-        "r3": "value 3",
-        "r4": "value 4",
-        "r5": "value 5",
-        "r6": "value 6",
-        "r7": "value 7"
-      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "max",
       "calls": 1,
       "usd": 0.30000000000000004,
       "basis": "dollars",
-      "points": 0.024291497975708506
+      "points": 0.024291497975708506,
+      "assumed": 1.0
     },
     {
       "record": "role-0",
@@ -228,29 +141,15 @@
         "cache_write_5m": 46,
         "cache_write_1h": 0
       },
-      "effort": "",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "r0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "r1": "value 1",
-        "r2": "value 2",
-        "r3": "value 3",
-        "r4": "value 4",
-        "r5": "value 5",
-        "r6": "value 6",
-        "r7": "value 7"
-      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "max",
       "calls": 1,
       "usd": 0.35000000000000003,
       "basis": "dollars",
-      "points": 0.028340080971659923
+      "points": 0.028340080971659923,
+      "assumed": 1.0
     },
     {
       "record": "role-0",
@@ -263,29 +162,15 @@
         "cache_write_5m": 47,
         "cache_write_1h": 0
       },
-      "effort": "",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "r0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "r1": "value 1",
-        "r2": "value 2",
-        "r3": "value 3",
-        "r4": "value 4",
-        "r5": "value 5",
-        "r6": "value 6",
-        "r7": "value 7"
-      },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "max",
       "calls": 3,
       "usd": 0.4,
       "basis": "dollars",
-      "points": 0.032388663967611336
+      "points": 0.032388663967611336,
+      "assumed": 1.0
     },
     {
       "record": "role-1",
@@ -298,18 +183,10 @@
         "cache_write_5m": 43,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -326,18 +203,10 @@
         "cache_write_5m": 42,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -354,18 +223,10 @@
         "cache_write_5m": 40,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -382,18 +243,10 @@
         "cache_write_5m": 41,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -410,22 +263,15 @@
         "cache_write_5m": 44,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": 0.25,
       "basis": "dollars",
-      "points": 0.020242914979757085
+      "points": 0.020242914979757085,
+      "assumed": 1.0
     },
     {
       "record": "role-1",
@@ -438,22 +284,15 @@
         "cache_write_5m": 45,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": 0.30000000000000004,
       "basis": "dollars",
-      "points": 0.024291497975708506
+      "points": 0.024291497975708506,
+      "assumed": 1.0
     },
     {
       "record": "role-1",
@@ -466,22 +305,15 @@
         "cache_write_5m": 46,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": 0.35000000000000003,
       "basis": "dollars",
-      "points": 0.028340080971659923
+      "points": 0.028340080971659923,
+      "assumed": 1.0
     },
     {
       "record": "role-1",
@@ -494,22 +326,15 @@
         "cache_write_5m": 47,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 4,
       "usd": 0.4,
       "basis": "dollars",
-      "points": 0.032388663967611336
+      "points": 0.032388663967611336,
+      "assumed": 1.0
     },
     {
       "record": "role-2",
@@ -522,18 +347,10 @@
         "cache_write_5m": 43,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -550,18 +367,10 @@
         "cache_write_5m": 42,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -578,18 +387,10 @@
         "cache_write_5m": 40,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -606,18 +407,10 @@
         "cache_write_5m": 41,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -634,22 +427,15 @@
         "cache_write_5m": 44,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": 0.25,
       "basis": "dollars",
-      "points": 0.020242914979757085
+      "points": 0.020242914979757085,
+      "assumed": 1.0
     },
     {
       "record": "role-2",
@@ -662,22 +448,15 @@
         "cache_write_5m": 45,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": 0.30000000000000004,
       "basis": "dollars",
-      "points": 0.024291497975708506
+      "points": 0.024291497975708506,
+      "assumed": 1.0
     },
     {
       "record": "role-2",
@@ -690,22 +469,15 @@
         "cache_write_5m": 46,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": 0.35000000000000003,
       "basis": "dollars",
-      "points": 0.028340080971659923
+      "points": 0.028340080971659923,
+      "assumed": 1.0
     },
     {
       "record": "role-2",
@@ -718,22 +490,15 @@
         "cache_write_5m": 47,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 5,
       "usd": 0.4,
       "basis": "dollars",
-      "points": 0.032388663967611336
+      "points": 0.032388663967611336,
+      "assumed": 1.0
     },
     {
       "record": "role-3",
@@ -746,18 +511,10 @@
         "cache_write_5m": 43,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -774,18 +531,10 @@
         "cache_write_5m": 42,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -802,18 +551,10 @@
         "cache_write_5m": 40,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -830,18 +571,10 @@
         "cache_write_5m": 41,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -858,22 +591,15 @@
         "cache_write_5m": 44,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": 0.25,
       "basis": "dollars",
-      "points": 0.020242914979757085
+      "points": 0.020242914979757085,
+      "assumed": 1.0
     },
     {
       "record": "role-3",
@@ -886,22 +612,15 @@
         "cache_write_5m": 45,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": 0.30000000000000004,
       "basis": "dollars",
-      "points": 0.024291497975708506
+      "points": 0.024291497975708506,
+      "assumed": 1.0
     },
     {
       "record": "role-3",
@@ -914,22 +633,15 @@
         "cache_write_5m": 46,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": 0.35000000000000003,
       "basis": "dollars",
-      "points": 0.028340080971659923
+      "points": 0.028340080971659923,
+      "assumed": 1.0
     },
     {
       "record": "role-3",
@@ -942,22 +654,15 @@
         "cache_write_5m": 47,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 6,
       "usd": 0.4,
       "basis": "dollars",
-      "points": 0.032388663967611336
+      "points": 0.032388663967611336,
+      "assumed": 1.0
     },
     {
       "record": "role-4",
@@ -970,18 +675,10 @@
         "cache_write_5m": 43,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -998,18 +695,10 @@
         "cache_write_5m": 42,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -1026,18 +715,10 @@
         "cache_write_5m": 40,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -1054,18 +735,10 @@
         "cache_write_5m": 41,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -1082,22 +755,15 @@
         "cache_write_5m": 44,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": 0.25,
       "basis": "dollars",
-      "points": 0.020242914979757085
+      "points": 0.020242914979757085,
+      "assumed": 1.0
     },
     {
       "record": "role-4",
@@ -1110,22 +776,15 @@
         "cache_write_5m": 45,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": 0.30000000000000004,
       "basis": "dollars",
-      "points": 0.024291497975708506
+      "points": 0.024291497975708506,
+      "assumed": 1.0
     },
     {
       "record": "role-4",
@@ -1138,22 +797,15 @@
         "cache_write_5m": 46,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": 0.35000000000000003,
       "basis": "dollars",
-      "points": 0.028340080971659923
+      "points": 0.028340080971659923,
+      "assumed": 1.0
     },
     {
       "record": "role-4",
@@ -1166,22 +818,15 @@
         "cache_write_5m": 47,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 7,
       "usd": 0.4,
       "basis": "dollars",
-      "points": 0.032388663967611336
+      "points": 0.032388663967611336,
+      "assumed": 1.0
     },
     {
       "record": "role-5",
@@ -1194,18 +839,10 @@
         "cache_write_5m": 43,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -1222,18 +859,10 @@
         "cache_write_5m": 42,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -1250,18 +879,10 @@
         "cache_write_5m": 40,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -1278,18 +899,10 @@
         "cache_write_5m": 41,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -1306,22 +919,15 @@
         "cache_write_5m": 44,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": 0.25,
       "basis": "dollars",
-      "points": 0.020242914979757085
+      "points": 0.020242914979757085,
+      "assumed": 1.0
     },
     {
       "record": "role-5",
@@ -1334,22 +940,15 @@
         "cache_write_5m": 45,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": 0.30000000000000004,
       "basis": "dollars",
-      "points": 0.024291497975708506
+      "points": 0.024291497975708506,
+      "assumed": 1.0
     },
     {
       "record": "role-5",
@@ -1362,22 +961,15 @@
         "cache_write_5m": 46,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": 0.35000000000000003,
       "basis": "dollars",
-      "points": 0.028340080971659923
+      "points": 0.028340080971659923,
+      "assumed": 1.0
     },
     {
       "record": "role-5",
@@ -1390,22 +982,15 @@
         "cache_write_5m": 47,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 8,
       "usd": 0.4,
       "basis": "dollars",
-      "points": 0.032388663967611336
+      "points": 0.032388663967611336,
+      "assumed": 1.0
     },
     {
       "record": "role-6",
@@ -1418,18 +1003,10 @@
         "cache_write_5m": 43,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -1446,18 +1023,10 @@
         "cache_write_5m": 42,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -1474,18 +1043,10 @@
         "cache_write_5m": 40,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -1502,18 +1063,10 @@
         "cache_write_5m": 41,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -1530,22 +1083,15 @@
         "cache_write_5m": 44,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": 0.25,
       "basis": "dollars",
-      "points": 0.020242914979757085
+      "points": 0.020242914979757085,
+      "assumed": 1.0
     },
     {
       "record": "role-6",
@@ -1558,22 +1104,15 @@
         "cache_write_5m": 45,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": 0.30000000000000004,
       "basis": "dollars",
-      "points": 0.024291497975708506
+      "points": 0.024291497975708506,
+      "assumed": 1.0
     },
     {
       "record": "role-6",
@@ -1586,22 +1125,15 @@
         "cache_write_5m": 46,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 1,
       "usd": 0.35000000000000003,
       "basis": "dollars",
-      "points": 0.028340080971659923
+      "points": 0.028340080971659923,
+      "assumed": 1.0
     },
     {
       "record": "role-6",
@@ -1614,22 +1146,15 @@
         "cache_write_5m": 47,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "high"
-      },
       "calls": 9,
       "usd": 0.4,
       "basis": "dollars",
-      "points": 0.032388663967611336
+      "points": 0.032388663967611336,
+      "assumed": 1.0
     },
     {
       "record": "role-7",
@@ -1642,18 +1167,10 @@
         "cache_write_5m": 12152,
         "cache_write_1h": 1388
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "max",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "max"
-      },
       "calls": 10,
       "usd": null,
       "basis": "tokens",
@@ -1670,18 +1187,10 @@
         "cache_write_5m": 12153,
         "cache_write_1h": 1389
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "max",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "max"
-      },
       "calls": 10,
       "usd": null,
       "basis": "tokens",
@@ -1698,18 +1207,10 @@
         "cache_write_5m": 12152,
         "cache_write_1h": 1389
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "max",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "max"
-      },
       "calls": 10,
       "usd": null,
       "basis": "tokens",
@@ -1726,18 +1227,10 @@
         "cache_write_5m": 12153,
         "cache_write_1h": 1389
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "max",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "max"
-      },
       "calls": 10,
       "usd": null,
       "basis": "tokens",
@@ -1754,18 +1247,10 @@
         "cache_write_5m": 12153,
         "cache_write_1h": 1388
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "max",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "max"
-      },
       "calls": 10,
       "usd": null,
       "basis": "tokens",
@@ -1782,18 +1267,10 @@
         "cache_write_5m": 12152,
         "cache_write_1h": 1389
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "max",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "max"
-      },
       "calls": 10,
       "usd": null,
       "basis": "tokens",
@@ -1810,18 +1287,10 @@
         "cache_write_5m": 4862,
         "cache_write_1h": 556
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "max",
-      "tags": {
-        "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
-        "t1": "value 1",
-        "t2": "value 2",
-        "t3": "value 3",
-        "t4": "value 4",
-        "t5": "value 5",
-        "t6": "value 6",
-        "t7": "value 7",
-        "effort": "max"
-      },
       "calls": 4,
       "usd": null,
       "basis": "tokens",

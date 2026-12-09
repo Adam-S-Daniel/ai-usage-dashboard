@@ -4,6 +4,7 @@
   "counted": true,
   "group": "20261208T160000Z-ee90ef",
   "session": null,
+  "place": null,
   "table": "2026-11-20",
   "usd_per_point": 12.35,
   "rows": [
@@ -18,8 +19,10 @@
         "cache_write_5m": 0,
         "cache_write_1h": 0
       },
+      "subject": "",
+      "target": "",
+      "arm": "",
       "effort": "",
-      "tags": {},
       "calls": 2,
       "usd": null,
       "basis": "tokens",
@@ -36,27 +39,11 @@
         "cache_write_5m": 0,
         "cache_write_1h": 0
       },
+      "subject": "",
+      "target": "",
+      "arm": "",
       "effort": "",
-      "tags": {},
       "calls": 1,
-      "usd": null,
-      "basis": "none",
-      "points": null
-    },
-    {
-      "record": "judge",
-      "bucket": "2026-12-08T16:00:00Z",
-      "model": "",
-      "tokens": {
-        "input": 0,
-        "output": 0,
-        "cache_read": 0,
-        "cache_write_5m": 0,
-        "cache_write_1h": 0
-      },
-      "effort": "",
-      "tags": {},
-      "calls": 4,
       "usd": null,
       "basis": "none",
       "points": null
@@ -68,7 +55,7 @@
       "points_tokens": 0.0035852150399370273,
       "points_dollars": 0.0,
       "points": 0.0035852150399370273,
-      "unpriced_calls": 5
+      "unpriced_calls": 1
     }
   ],
   "compare": null

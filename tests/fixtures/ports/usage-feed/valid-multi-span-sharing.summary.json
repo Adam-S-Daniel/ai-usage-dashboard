@@ -12,17 +12,15 @@
     "group": "20261208T130000Z-bb34ef",
     "billing": "subscription",
     "tags": {
-      "subject": "example-skill",
-      "arm": "without"
+      "subject": "guidance",
+      "target": "example-section",
+      "arm": "without",
+      "effort": "xhigh"
     },
     "records": [
       {
         "id": "agent",
         "calls": 7,
-        "tags": {
-          "role": "agent",
-          "effort": "xhigh"
-        },
         "spans": [
           [
             "2026-12-08T11:52:00Z",
@@ -67,8 +65,8 @@
         "id": "judge",
         "calls": 2,
         "tags": {
-          "role": "judge",
-          "arm": "judge-arm"
+          "effort": "low",
+          "role": "judge"
         },
         "spans": [
           [

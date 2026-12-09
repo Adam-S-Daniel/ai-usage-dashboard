@@ -4,6 +4,7 @@
   "counted": true,
   "group": "20261208T120000Z-ab12cd",
   "session": "cse_01ExampleSessionAA",
+  "place": "cloud",
   "table": "2026-11-20",
   "usd_per_point": 12.35,
   "rows": [
@@ -18,14 +19,10 @@
         "cache_write_5m": 12000,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
       "effort": "high",
-      "tags": {
-        "subject": "example-skill",
-        "arm": "with",
-        "trial": "3",
-        "role": "agent",
-        "effort": "high"
-      },
       "calls": 3,
       "usd": null,
       "basis": "tokens",

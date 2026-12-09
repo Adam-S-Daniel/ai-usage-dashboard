@@ -4,6 +4,7 @@
   "counted": false,
   "group": "20261208T120000Z-ab12cd",
   "session": "cse_01ExampleSessionAA",
+  "place": "cloud",
   "table": "2026-11-20",
   "usd_per_point": 12.35,
   "rows": [],

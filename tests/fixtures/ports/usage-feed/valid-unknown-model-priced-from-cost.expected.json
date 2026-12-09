@@ -4,6 +4,7 @@
   "counted": true,
   "group": "20261208T150000Z-dd78cd",
   "session": null,
+  "place": null,
   "table": "2026-11-20",
   "usd_per_point": 12.35,
   "rows": [
@@ -18,14 +19,15 @@
         "cache_write_5m": 9000,
         "cache_write_1h": 0
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "without",
       "effort": "medium",
-      "tags": {
-        "effort": "medium"
-      },
       "calls": 3,
       "usd": 1.25,
       "basis": "dollars",
-      "points": 0.10121457489878542
+      "points": 0.10121457489878542,
+      "assumed": 1.0
     },
     {
       "record": "agent",
@@ -38,10 +40,10 @@
         "cache_write_5m": 0,
         "cache_write_1h": 1000
       },
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "without",
       "effort": "medium",
-      "tags": {
-        "effort": "medium"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",

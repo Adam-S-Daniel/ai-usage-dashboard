@@ -12,17 +12,14 @@
     "session": "cse_01ExampleSessionAA",
     "billing": "subscription",
     "tags": {
-      "subject": "example-skill",
+      "subject": "skill",
+      "target": "example-skill",
       "arm": "with",
-      "trial": "3"
+      "effort": "high"
     },
     "records": [
       {
         "id": "agent",
-        "tags": {
-          "role": "agent",
-          "effort": "high"
-        },
         "spans": [
           [
             "2026-12-08T12:00:00Z",

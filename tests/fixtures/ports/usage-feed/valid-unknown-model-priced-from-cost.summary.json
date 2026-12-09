@@ -10,13 +10,16 @@
     "v": 1,
     "group": "20261208T150000Z-dd78cd",
     "billing": "subscription",
+    "tags": {
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "without",
+      "effort": "medium"
+    },
     "records": [
       {
         "id": "agent",
         "calls": 4,
-        "tags": {
-          "effort": "medium"
-        },
         "spans": [
           [
             "2026-12-08T15:00:00Z",

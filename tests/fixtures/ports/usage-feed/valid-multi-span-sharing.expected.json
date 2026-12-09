@@ -4,6 +4,7 @@
   "counted": true,
   "group": "20261208T130000Z-bb34ef",
   "session": null,
+  "place": null,
   "table": "2026-11-20",
   "usd_per_point": 12.35,
   "rows": [
@@ -18,13 +19,10 @@
         "cache_write_5m": 24623,
         "cache_write_1h": 3004
       },
+      "subject": "guidance",
+      "target": "example-section",
+      "arm": "without",
       "effort": "xhigh",
-      "tags": {
-        "subject": "example-skill",
-        "arm": "without",
-        "role": "agent",
-        "effort": "xhigh"
-      },
       "calls": 3,
       "usd": null,
       "basis": "tokens",
@@ -41,13 +39,10 @@
         "cache_write_5m": 1501,
         "cache_write_1h": 0
       },
+      "subject": "guidance",
+      "target": "example-section",
+      "arm": "without",
       "effort": "xhigh",
-      "tags": {
-        "subject": "example-skill",
-        "arm": "without",
-        "role": "agent",
-        "effort": "xhigh"
-      },
       "calls": 0,
       "usd": null,
       "basis": "tokens",
@@ -64,13 +59,10 @@
         "cache_write_5m": 16379,
         "cache_write_1h": 1999
       },
+      "subject": "guidance",
+      "target": "example-section",
+      "arm": "without",
       "effort": "xhigh",
-      "tags": {
-        "subject": "example-skill",
-        "arm": "without",
-        "role": "agent",
-        "effort": "xhigh"
-      },
       "calls": 3,
       "usd": null,
       "basis": "tokens",
@@ -87,13 +79,10 @@
         "cache_write_5m": 1000,
         "cache_write_1h": 0
       },
+      "subject": "guidance",
+      "target": "example-section",
+      "arm": "without",
       "effort": "xhigh",
-      "tags": {
-        "subject": "example-skill",
-        "arm": "without",
-        "role": "agent",
-        "effort": "xhigh"
-      },
       "calls": 1,
       "usd": null,
       "basis": "tokens",
@@ -110,12 +99,10 @@
         "cache_write_5m": 2000,
         "cache_write_1h": 0
       },
-      "effort": "",
-      "tags": {
-        "subject": "example-skill",
-        "arm": "judge-arm",
-        "role": "judge"
-      },
+      "subject": "guidance",
+      "target": "example-section",
+      "arm": "without",
+      "effort": "low",
       "calls": 2,
       "usd": null,
       "basis": "tokens",

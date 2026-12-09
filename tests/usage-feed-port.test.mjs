@@ -8,13 +8,13 @@ import fs from "node:fs";
 
 const here = new URL("./fixtures/ports/usage-feed/", import.meta.url);
 const portDir = new URL("../docs/ports/", import.meta.url);
-const schema = JSON.parse(fs.readFileSync(new URL("usage-feed.schema.json", portDir), "utf8"));
+const schema = JSON.parse(fs.readFileSync(new URL("schema.json", here), "utf8"));
 const load = (name) => JSON.parse(fs.readFileSync(new URL(name, here), "utf8"));
 const names = fs.readdirSync(here).filter((n) => n.endsWith(".summary.json")).map((n) => n.slice(0, -".summary.json".length)).sort();
 
 // ---- a small validator for the keywords the schema uses (the repo has no schema library and takes none) ----
 const KEYWORDS = new Set(["$schema", "$id", "$defs", "$ref", "title", "description", "type", "const", "properties", "required",
-  "additionalProperties", "patternProperties", "maxProperties", "items", "minItems", "maxItems", "minimum", "maximum",
+  "additionalProperties", "patternProperties", "maxProperties", "enum", "items", "minItems", "maxItems", "minimum", "maximum",
   "maxLength", "pattern"]);
 
 function typeOk(type, v) {
@@ -38,6 +38,7 @@ function validate(node, value, path = "", root = node) {
     return validate(target, value, path, root);
   }
   if ("const" in node && value !== node.const) bad(`expected ${JSON.stringify(node.const)}`);
+  if (node.enum && !node.enum.includes(value)) bad(`expected one of ${node.enum.join(", ")}`);
   if (node.type && !typeOk(node.type, value)) { bad(`expected ${node.type}`); return errors; }
   if (typeof value === "number") {
     if ("minimum" in node && value < node.minimum) bad("below the minimum");
@@ -105,12 +106,14 @@ test("the schema states every cap of the port", () => {
   assert.deepEqual(Object.keys(tags.patternProperties), ["^[a-z][a-z0-9_]{0,23}$"]);
   assert.equal(Object.values(tags.patternProperties)[0].maxLength, 96);
   assert.equal(block.properties.v.const, 1);
+  assert.deepEqual(block.properties.location.enum, ["cloud", "local"]);
 });
 
 test("the fixtures cover each case the port names", () => {
   for (const n of ["valid-single-record", "valid-multi-span-sharing", "valid-no-usage-priced-from-cost", "valid-unknown-model-priced-from-cost",
     "valid-unpriced", "valid-billing-api", "valid-billing-absent", "valid-publisher-mismatch", "valid-publisher-other-table",
-    "valid-caps-at-limit", "valid-at-size-cap", "invalid-unknown-version", "invalid-too-many-records", "invalid-too-many-usage-entries",
+    "valid-caps-at-limit", "valid-at-size-cap", "valid-ignored-tag", "valid-tags-out-of-shape", "valid-location-cloud", "valid-location-local",
+    "valid-location-ignored-with-session", "valid-no-session", "invalid-location-value", "invalid-unknown-version", "invalid-too-many-records", "invalid-too-many-usage-entries",
     "invalid-too-many-spans", "invalid-too-many-tags", "limit-over-size-cap"]) assert.ok(names.includes(n), n);
   for (const n of names) assert.match(n, /^(valid|invalid|limit)-/, n);
 });
@@ -175,11 +178,26 @@ for (const name of names.filter((n) => n.startsWith("valid-"))) {
       } else {
         assert.ok(rows.every((r) => r.model === "" && TOKEN_KEYS.every((k) => r.tokens[k] === 0)));
       }
-      const filed = rows.length ? sum((r) => r.calls) : 0;
+      const filed = sum((r) => r.calls);
       const turns = rec.calls || rec.spans.length;
-      const named = rec.usage ? rec.usage.filter((u) => Object.values(u.tokens).some((n) => n > 0) || u.cost_usd > 0).length : 1;
-      assert.equal(filed, Math.max(1, turns - (named - 1)) + (named - 1), `${rec.id} calls`);
+      const named = rec.usage ? rec.usage.filter((u) => Object.values(u.tokens).some((n) => n > 0) || u.cost_usd > 0).length : (rec.cost_usd > 0 && rec.calls > 0 ? 1 : 0);
+      assert.equal(filed, named ? Math.max(1, turns - (named - 1)) + (named - 1) : 0, `${rec.id} calls`);
+      if (!named) assert.deepEqual(rows, [], `${rec.id} files nothing`);
     }
+    // A row says what it is known by: the four tags the reader keeps, in the shape the collector takes, and no other key.
+    const SHAPE = { target: /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/, arm: /^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$/, effort: /^[a-z]{1,12}$/ };
+    for (const r of exp.rows) {
+      assert.equal(r.tags, undefined);
+      const rec = block.records.find((x) => x.id === r.record);
+      const t = { ...(block.tags ?? {}), ...(rec.tags ?? {}) };
+      const named = (t.subject === "skill" || t.subject === "guidance") && SHAPE.target.test(t.target ?? "");
+      assert.equal(r.subject, named ? t.subject : "");
+      assert.equal(r.target, named ? t.target : "");
+      assert.equal(r.arm, SHAPE.arm.test(t.arm ?? "") ? t.arm : "");
+      assert.equal(r.effort, SHAPE.effort.test(t.effort ?? "") && t.effort !== "advisor" ? t.effort : "");
+    }
+    // The place of a piece of work with no session: its own location; with a session, the session's (cloud).
+    assert.equal(exp.place, block.session ? "cloud" : block.location === "cloud" ? "cloud" : null);
     // Hourly points are the rows' points, hour by hour.
     const hours = new Map();
     for (const r of exp.rows) {
@@ -197,7 +215,11 @@ for (const name of names.filter((n) => n.startsWith("valid-"))) {
       assert.equal(h.unpriced_calls, w.unpriced);
     }
     // A dollar-priced row is its dollars over the table's usd_per_point.
-    for (const r of exp.rows.filter((x) => x.basis === "dollars")) assert.ok(near(r.points, r.usd / exp.usd_per_point));
+    for (const r of exp.rows.filter((x) => x.basis === "dollars")) {
+      assert.ok(near(r.points, r.usd / exp.usd_per_point));
+      assert.equal(r.assumed, 1, "a row priced from dollars is marked as resting wholly on assumed weights");
+    }
+    for (const r of exp.rows.filter((x) => x.basis !== "dollars")) assert.equal(r.assumed, undefined);
     // The publisher check.
     const pub = block.publisher;
     assert.equal(exp.compare === null, pub === undefined);
@@ -214,9 +236,19 @@ for (const name of names.filter((n) => n.startsWith("valid-"))) {
   });
 }
 
+test("an ignored tag changes nothing a reader files", () => {
+  const a = load("valid-single-record.expected.json");
+  const b = load("valid-ignored-tag.expected.json");
+  assert.deepEqual(b.rows, a.rows);
+  assert.deepEqual(b.hourly, a.hourly);
+  assert.deepEqual(b.compare, a.compare);
+  const sum = load("valid-ignored-tag.summary.json").usage_feed;
+  assert.ok(Object.keys(sum.tags).some((k) => !["subject", "target", "arm", "effort"].includes(k)));
+  assert.ok(Object.keys(sum.records[0].tags).length > 0);
+});
+
 test("the port's files never name the system that writes the feed", () => {
-  const files = [new URL("usage-feed.md", portDir), new URL("usage-feed.schema.json", portDir),
-    ...fs.readdirSync(here).map((n) => new URL(n, here))];
+  const files = [new URL("usage-feed.md", portDir), ...fs.readdirSync(here).map((n) => new URL(n, here))];
   for (const f of files) {
     const text = fs.readFileSync(f, "utf8");
     assert.doesNotMatch(text, /skills-evals|\bevals?\b|harness|self-improvement/i, f.pathname);

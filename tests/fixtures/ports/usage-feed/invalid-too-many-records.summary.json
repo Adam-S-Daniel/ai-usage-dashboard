@@ -12,18 +12,15 @@
     "session": "cse_01ExampleSessionAA",
     "billing": "subscription",
     "tags": {
-      "subject": "example-skill",
+      "subject": "skill",
+      "target": "example-skill",
       "arm": "with",
-      "trial": "3"
+      "effort": "high"
     },
     "records": [
       {
         "id": "role-0",
         "calls": 3,
-        "tags": {
-          "role": "agent",
-          "effort": "high"
-        },
         "spans": [
           [
             "2026-12-08T12:00:00Z",
@@ -49,10 +46,6 @@
       {
         "id": "role-1",
         "calls": 3,
-        "tags": {
-          "role": "agent",
-          "effort": "high"
-        },
         "spans": [
           [
             "2026-12-08T12:00:00Z",
@@ -78,10 +71,6 @@
       {
         "id": "role-2",
         "calls": 3,
-        "tags": {
-          "role": "agent",
-          "effort": "high"
-        },
         "spans": [
           [
             "2026-12-08T12:00:00Z",
@@ -107,10 +96,6 @@
       {
         "id": "role-3",
         "calls": 3,
-        "tags": {
-          "role": "agent",
-          "effort": "high"
-        },
         "spans": [
           [
             "2026-12-08T12:00:00Z",
@@ -136,10 +121,6 @@
       {
         "id": "role-4",
         "calls": 3,
-        "tags": {
-          "role": "agent",
-          "effort": "high"
-        },
         "spans": [
           [
             "2026-12-08T12:00:00Z",
@@ -165,10 +146,6 @@
       {
         "id": "role-5",
         "calls": 3,
-        "tags": {
-          "role": "agent",
-          "effort": "high"
-        },
         "spans": [
           [
             "2026-12-08T12:00:00Z",
@@ -194,10 +171,6 @@
       {
         "id": "role-6",
         "calls": 3,
-        "tags": {
-          "role": "agent",
-          "effort": "high"
-        },
         "spans": [
           [
             "2026-12-08T12:00:00Z",
@@ -223,10 +196,6 @@
       {
         "id": "role-7",
         "calls": 3,
-        "tags": {
-          "role": "agent",
-          "effort": "high"
-        },
         "spans": [
           [
             "2026-12-08T12:00:00Z",
@@ -252,10 +221,6 @@
       {
         "id": "role-8",
         "calls": 3,
-        "tags": {
-          "role": "agent",
-          "effort": "high"
-        },
         "spans": [
           [
             "2026-12-08T12:00:00Z",

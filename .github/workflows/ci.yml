@@ -41,7 +41,7 @@ jobs:
               run=false
               while IFS= read -r -d '' path; do
                 case "$path" in
-                  index.html|week.html|vendor/*|tests/*|tools/*|docs/ports/*|collector/timeline-weights.json|collector/AiUsage.psm1|collector/Timeline.psm1|.github/workflows/ci.yml|.github/workflows/actions.lock) run=true; break ;;
+                  index.html|week.html|vendor/*|tests/*|tools/*|collector/timeline-weights.json|collector/AiUsage.psm1|collector/Timeline.psm1|.github/workflows/ci.yml|.github/workflows/actions.lock) run=true; break ;;
                 esac
               done < "$RUNNER_TEMP/changed-paths"
             fi

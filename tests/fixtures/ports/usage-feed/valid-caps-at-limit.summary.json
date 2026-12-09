@@ -12,14 +12,14 @@
     "session": "cse_01ExampleSessionJJ",
     "billing": "subscription",
     "tags": {
+      "subject": "skill",
+      "target": "example-skill",
+      "arm": "with",
+      "effort": "max",
       "t0": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
       "t1": "value 1",
       "t2": "value 2",
-      "t3": "value 3",
-      "t4": "value 4",
-      "t5": "value 5",
-      "t6": "value 6",
-      "t7": "value 7"
+      "t3": "value 3"
     },
     "records": [
       {
