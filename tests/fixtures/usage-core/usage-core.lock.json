@@ -1,0 +1,9 @@
+{
+ "repo": "Adam-S-Daniel/claude-plan-usage-estimator",
+ "commit": "bc07345119bdf051e1840c41902d6dcfa4a4cba0",
+ "files": {
+  "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+  "usage_weights/data/vectors/v1.json": "727c1a395bfb86d4c6e06c310a4487df48137ca000b75f1a63881fa6889bb9f4",
+  "usage_weights/data/weights/2026-11-20.json": "89c138959fa40c5aebadacdd8569ef51912f26b16c2e88f620dbcc814d754dd3"
+ }
+}

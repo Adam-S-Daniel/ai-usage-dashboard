@@ -1,0 +1,15 @@
+{
+ "table": "2026-11-20",
+ "source": "usage-weights table 2026-11-20 (Apache-2.0), as vendored by Adam-S-Daniel/skills-evals",
+ "unit": "points_per_million_tokens (1 point = 1% of the weekly all-models allowance, measured on one Ultra account)",
+ "usd_per_point": 12.35,
+ "list_usd_per_million": {
+  "source": "Anthropic first-party list prices in US dollars per million tokens, as of 2026-11-03; claude-haiku-5-5 is its rate for prompts up to 100k. Used only to estimate what Claude Duet's credit paid for.",
+  "models": {
+   "claude-fable-5-2": { "input": 8, "cache_write_5m": 10, "cache_write_1h": 16, "cache_read": 0.2, "output": 40 },
+   "claude-opus-5-5": { "input": 4, "cache_write_5m": 5, "cache_write_1h": 8, "cache_read": 0.2, "output": 20 },
+   "claude-sonnet-5-5": { "input": 2, "cache_write_5m": 2.5, "cache_write_1h": 4, "cache_read": 0.1, "output": 10 },
+   "claude-haiku-5-5": { "input": 0.1, "cache_write_5m": 0.125, "cache_write_1h": 0.2, "cache_read": 0.01, "output": 0.5 }
+  }
+ }
+}

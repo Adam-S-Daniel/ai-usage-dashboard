@@ -10,3 +10,5 @@ index.html text eol=lf
 week.html text eol=lf
 # three.js is kept byte for byte as published, so its hashes hold on every checkout
 vendor/** -text linguist-vendored
+# the vendored usage core is kept byte for byte as pinned, so the lock's sha256 values hold on every checkout
+tests/fixtures/usage-core/** -text
