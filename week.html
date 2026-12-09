@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-N1LeksGHMrqKSh5S82NPp+pJwYNtNiH/Kfh2UeQbDDY=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-tdXPfHTvs7wPhrQS9osGpAqsXKn9+TBuQxuTfckBiFE=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -10,6 +10,8 @@
 :root{
   --paper:#f3eee2;--sheet:#f8f4ea;--ink:#1d1a14;--ink2:#55503f;--faint:#7d7662;--rule:#d9d1bd;--rule2:#ebe5d5;--mark:#c23b22;--zoom:#1747d1;--zoomwash:#1747d114;
   --c0:#1f5fa8;--c1:#d9581e;--c2:#0f8f72;--c3:#a87a08;--c4:#b23f7c;--c5:#4f7d1e;--c6:#6a4fb0;--c7:#8a8a00;--c8:#c2185b;--c9:#4d82fc;--other:#8b8470;
+  /* Series colors, for any group with no color of its own (tools/series-palette.mjs). */
+  --s0:#0b6eae;--s1:#eb881f;--s2:#a12437;--s3:#58b9a0;--s4:#ab8efe;--s5:#d71663;--s6:#045d35;--s7:#846313;--s8:#6a59f2;--s9:#6e1895;--s10:#f97772;--s11:#2196a7;--s12:#b6770b;--s13:#6880d4;--s14:#a72d91;--s15:#137b5e;--s16:#5fafda;--s17:#6e3562;--s18:#37b05d;--s19:#b766fd;--s20:#a25e82;--s21:#d569b0;--s22:#a140d2;--s23:#282fc2;
   --display:Bahnschrift,"DIN Alternate","DIN Condensed","Franklin Gothic Medium","Arial Narrow",sans-serif;
   --text:"Sitka Text",Charter,"Iowan Old Style",Cambria,Georgia,serif;
   --mono:"Cascadia Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
@@ -17,6 +19,16 @@
 @media (prefers-color-scheme:dark){:root{
   --paper:#15191b;--sheet:#1b2022;--ink:#ece6d6;--ink2:#b9b3a2;--faint:#948e7c;--rule:#363c3d;--rule2:#262c2e;--mark:#ef6a4c;--zoom:#7fa2ff;--zoomwash:#7fa2ff22;
   --c0:#4a8bd6;--c1:#d9672f;--c2:#1f9e80;--c3:#b88a14;--c4:#cc5f98;--c5:#6f9a35;--c6:#8f78d0;--c7:#9a9a20;--c8:#e5578c;--c9:#1c58fc;--other:#857f6f;
+  --s0:#407ea7;--s1:#9a5505;--s2:#cc3c47;--s3:#70ddb1;--s4:#666acd;--s5:#ee5c77;--s6:#137d4a;--s7:#a87f19;--s8:#bca4f7;--s9:#923daa;--s10:#f79782;--s11:#14bbc0;--s12:#dd9314;--s13:#6098de;--s14:#d442a9;--s15:#529772;--s16:#81d1f0;--s17:#b6127e;--s18:#84e040;--s19:#d574fd;--s20:#c07e9c;--s21:#f98ac5;--s22:#9760f2;--s23:#3458df;
+}}
+/* Vivid color: the same hues with more chroma, on screens that can show Display P3. Others keep the sRGB values. */
+@media (color-gamut:p3){:root.vivid{
+  --c0:color(display-p3 0.09 0.35 0.732);--c1:color(display-p3 0.843 0.319 0);--c2:color(display-p3 0.059 0.575 0.443);--c3:color(display-p3 0.65 0.478 0.013);--c4:color(display-p3 0.71 0.163 0.492);--c5:color(display-p3 0.324 0.498 0.017);--c6:color(display-p3 0.406 0.26 0.761);--c7:color(display-p3 0.546 0.543 0.02);--c8:color(display-p3 0.739 0.027 0.346);--c9:color(display-p3 0.329 0.494 0.999);
+  --s0:color(display-p3 0 0.416 0.748);--s1:color(display-p3 0.911 0.527 0.016);--s2:color(display-p3 0.642 0.003 0.178);--s3:color(display-p3 0.341 0.74 0.626);--s4:color(display-p3 0.655 0.549 0.999);--s5:color(display-p3 0.814 0.02 0.378);--s6:color(display-p3 0.031 0.374 0.189);--s7:color(display-p3 0.514 0.387 0.03);--s8:color(display-p3 0.401 0.301 0.996);--s9:color(display-p3 0.413 0.007 0.607);--s10:color(display-p3 0.991 0.415 0.395);--s11:color(display-p3 0.103 0.596 0.689);--s12:color(display-p3 0.698 0.466 0.032);--s13:color(display-p3 0.391 0.479 0.911);--s14:color(display-p3 0.656 0.002 0.6);--s15:color(display-p3 0.08 0.494 0.361);--s16:color(display-p3 0.358 0.686 0.905);--s17:color(display-p3 0.433 0.178 0.399);--s18:color(display-p3 0.235 0.706 0.32);--s19:color(display-p3 0.685 0.392 0.995);--s20:color(display-p3 0.641 0.341 0.515);--s21:color(display-p3 0.842 0.357 0.712);--s22:color(display-p3 0.63 0.031 0.913);--s23:color(display-p3 0.142 0.004 0.84);
+}}
+@media (color-gamut:p3) and (prefers-color-scheme:dark){:root.vivid{
+  --c0:color(display-p3 0.267 0.529 0.916);--c1:color(display-p3 0.864 0.363 0.006);--c2:color(display-p3 0.1 0.636 0.498);--c3:color(display-p3 0.715 0.54 0.02);--c4:color(display-p3 0.81 0.316 0.604);--c5:color(display-p3 0.443 0.615 0.073);--c6:color(display-p3 0.552 0.437 0.884);--c7:color(display-p3 0.611 0.606 0.016);--c8:color(display-p3 0.911 0.26 0.538);--c9:color(display-p3 0.155 0.318 0.993);
+  --s0:color(display-p3 0.239 0.492 0.701);--s1:color(display-p3 0.59 0.331 0);--s2:color(display-p3 0.818 0.113 0.219);--s3:color(display-p3 0.436 0.884 0.68);--s4:color(display-p3 0.387 0.373 0.893);--s5:color(display-p3 0.949 0.282 0.434);--s6:color(display-p3 0.085 0.503 0.267);--s7:color(display-p3 0.655 0.496 0.037);--s8:color(display-p3 0.726 0.629 0.995);--s9:color(display-p3 0.57 0.137 0.727);--s10:color(display-p3 0.983 0.562 0.458);--s11:color(display-p3 0.008 0.746 0.78);--s12:color(display-p3 0.853 0.574 0.053);--s13:color(display-p3 0.358 0.581 0.941);--s14:color(display-p3 0.843 0.098 0.688);--s15:color(display-p3 0.325 0.604 0.434);--s16:color(display-p3 0.493 0.823 0.984);--s17:color(display-p3 0.687 0.02 0.492);--s18:color(display-p3 0.541 0.896 0.05);--s19:color(display-p3 0.798 0.443 0.998);--s20:color(display-p3 0.757 0.473 0.615);--s21:color(display-p3 0.986 0.492 0.783);--s22:color(display-p3 0.571 0.33 0.999);--s23:color(display-p3 0.175 0.251 1);
 }}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html{-webkit-text-size-adjust:100%}
@@ -146,8 +158,18 @@ svg text.day{font:600 12px var(--display);text-transform:uppercase;letter-spacin
 .rise{cursor:pointer}
 svg text.head{font:600 14px var(--display);fill:var(--ink);paint-order:stroke;stroke:var(--sheet);stroke-width:4px}
 svg text.what{font:italic 12px var(--text);paint-order:stroke;stroke:var(--sheet);stroke-width:4px}
-.sw{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:6px;vertical-align:-1px}
-.sw.hatch{background-image:repeating-linear-gradient(45deg,transparent 0 2px,var(--sheet) 2px 4px)}
+.sw{display:inline-block;width:16px;height:16px;border-radius:3px;margin-right:6px;vertical-align:-3px;flex:0 0 auto}
+/* Diagonal stripes mean inferred use, and no series pattern is one. */
+.sw.hatch,.share i.hatch{background-image:repeating-linear-gradient(45deg,transparent 0 2px,var(--sheet) 2px 4px)}
+.looks{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px;font:12px var(--display);text-transform:uppercase;letter-spacing:.08em;color:var(--ink2)}
+.looks button{min-height:44px;font-size:12px}
+/* A tile is 8px: it is centered on a bar, and made smaller for the thinner bars of nested lines. */
+.share i[class*="pt-"]{background-position:left center}
+.tree .l2 .share i[class*="pt-"]{background-size:6px 6px}
+.tree .l3 .share i[class*="pt-"]{background-size:4px 4px}
+/* Shimmer: off unless asked for, and never under Reduce Motion. Every color turns together, so they stay apart. */
+@media (prefers-reduced-motion:no-preference){:root.shimmer :is(.sw,.share i,.plot > svg,#cube canvas,.lane svg:not(.fill)){animation:shimmer 5s ease-in-out infinite alternate}}
+@keyframes shimmer{from{filter:hue-rotate(-10deg) brightness(.95)}to{filter:hue-rotate(10deg) brightness(1.12)}}
 .bars{list-style:none;margin:0;padding:0}
 /* Skill use: one table of sessions by surface, one list of skills by the sessions that used them. One series each, so one color. */
 .use{width:100%;border-collapse:collapse}
@@ -305,6 +327,8 @@ const SURFACES = [
   ["thread", "Project threads", 0], ["subagent", "Subagents", 1], ["desktop", "Desktop", 2], ["cli", "CLI", 3],
   ["coordinator", "Coordinators", 8], ["routine", "Routines", 5], ["mobile", "Phone & web", 6], ["cowork", "Cowork", 6], ["duet", "Claude Duet", 7], ["cloud", "Other cloud", 5], ["experiment", "Experiments", 4], ["evals", "Eval runs", 9]];
 const SURFACE = new Map(SURFACES.map(([k, label, c]) => [k, { label, color: `var(--c${c})` }]));
+// One pattern for each, in the same order: two pairs of surfaces share a color and are told apart by these.
+const SURFACE_PATTERNS = ["", "dots", "dashes", "rows", "plus", "rings", "stars", "waves", "cols", "checks", "triangles", ""];
 const KINDS = { "Project thread": "thread", "Project coordinator": "coordinator", "Claude Duet": "duet", Routine: "routine", iPhone: "mobile", Android: "mobile", Web: "mobile", Desktop: "desktop", "Claude Code": "cli" };
 // What the week can be sliced by. "surface" counts subagents on their own; "parent" counts them with their session.
 // An eval harness's calls (agent entries marked `harness`: they keep no log and are read from each run's summary) are
@@ -579,6 +603,125 @@ function keyOf(e, dim) {
   }
 }
 
+// ---------- series looks ----------
+// Every group wears a color and a pattern, the same in its chip, its bars and its charts. Surfaces and the other fixed
+// values keep colors of their own; every other group takes one of SERIES_COLORS colors (--s0 and on) with one of the
+// PATTERNS, which is SERIES_COLORS × PATTERNS.length looks. A group's look comes from a hash of its key, moved on only
+// as far as it takes to differ from the groups used in the same weeks, largest first; the color is made to differ
+// before the pattern. What a group was given is remembered in this browser (by hash, never by name), so it keeps its
+// look as data comes and goes.
+// Each tile is 8 by 8: a path, and a stroke width where it is drawn as a line.
+const TILES = {
+  dots: ["M.6 2a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0-2.8 0ZM4.6 6a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0-2.8 0Z"],
+  dashes: ["M0 1.4h4.5v1.8H0ZM4 5.4h4v1.8H4Z"],
+  stars: ["M4 .3L5 2.9L7.8 3L5.6 4.8L6.4 7.5L4 6L1.6 7.5L2.4 4.8L.2 3L3 2.9Z"],
+  rows: ["M0 3h8v2H0Z"],
+  cols: ["M3 0h2v8H3Z"],
+  plus: ["M3 .8h2V3h2.2v2H5v2.2H3V5H.8V3H3Z"],
+  checks: ["M0 0h4v4H0ZM4 4h4v4H4Z"],
+  rings: ["M1.5 4a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0Z", 1.3],
+  waves: ["M0 5Q2 1.5 4 5T8 5", 1.6],
+  triangles: ["M4 1L7.5 7H.5Z"],
+};
+const PATTERNS = ["", ...Object.keys(TILES)], SERIES_COLORS = 24, LOOKS = SERIES_COLORS * PATTERNS.length;
+const tilePath = (name, ink) => { const [d, line] = TILES[name]; return `<path d="${d}" ${line ? `fill="none" stroke="${ink}" stroke-width="${line}"` : `fill="${ink}"`}/>`; };
+// The swatches' and bars' patterns, as style rules: the marks are the sheet's color in either theme.
+function patternCss() {
+  const rules = (ink) => PATTERNS.slice(1).map((n) => `.pt-${n}{background-image:url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">${tilePath(n, ink)}</svg>`)}")}`).join("\n");
+  return `${rules("#f8f4ea")}\n@media (prefers-color-scheme:dark){${rules("#1b2022")}}\n:root.plain [class*="pt-"]{background-image:none}\n:root.plain .ink{display:none}`;
+}
+if (document.head) {
+  const style = document.createElement("style");
+  style.textContent = patternCss();
+  document.head.appendChild(style);
+}
+
+function hashKey(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+// The looks of some keys, each a number below LOOKS (its color is the remainder by SERIES_COLORS, its pattern the
+// quotient). `keys` come most important first, `weeks` says which weeks each was used in, and `kept` is what keys were
+// given before, by hash. A kept look stays; a new one is the least used among the keys of the same weeks.
+function assignLooks(keys, weeks, kept = new Map(), shun = new Set()) {
+  const out = new Map(), taken = new Map();
+  const of = (w) => { if (!taken.has(w)) taken.set(w, { look: new Map(), color: new Map(), pattern: new Map() }); return taken.get(w); };
+  const count = (map, k) => map.set(k, (map.get(k) || 0) + 1);
+  const give = (key, n) => {
+    out.set(key, n);
+    for (const w of weeks.get(key) || []) { const t = of(w); count(t.look, n); count(t.color, n % SERIES_COLORS); count(t.pattern, Math.floor(n / SERIES_COLORS)); }
+  };
+  for (const key of keys) { const n = kept.get(hashKey(key)); if (n !== undefined) give(key, n); }
+  for (const key of keys) {
+    if (out.has(key)) continue;
+    const h = hashKey(key), mine = [...(weeks.get(key) || [])].map(of);
+    const sum = (part, k) => mine.reduce((a, t) => a + (t[part].get(k) || 0), 0);
+    let best = 0, least = Infinity;
+    // 97 shares no factor with LOOKS, so the walk from the hash's own place meets every look once.
+    for (let i = 0; i < LOOKS && least > 0; i++) {
+      const n = ((h % LOOKS) + i * 97) % LOOKS;
+      if (shun.has(n % SERIES_COLORS)) continue;
+      const cost = sum("look", n) * 1e8 + sum("color", n % SERIES_COLORS) * 1e4 + sum("pattern", Math.floor(n / SERIES_COLORS));
+      if (cost < least) { least = cost; best = n; }
+    }
+    give(key, best);
+  }
+  return out;
+}
+// What this browser remembers: { slice: [[hash, look], …] }, newest last. Anything else read back is dropped.
+const KEEP_LOOKS = 1500;
+// Series colors that read much like one of the fixed ones (--c0 to --c9, --other) in a theme; a test finds them again.
+const NEAR_FIXED = new Set([0, 5, 7, 12, 13, 14, 15, 23]);
+function savedLooks() {
+  try {
+    const v = JSON.parse(localStorage.getItem("seriesLooks"));
+    return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+  } catch (e) { console.warn("The saved series looks could not be read:", e); return {}; }
+}
+// The week a time falls in, near enough: the meter's week turns over on a Monday, around midday Eastern.
+const weekNo = (t) => Math.floor((t - 4 * 86400 - 16 * HOUR) / WEEK);
+function looksFor(dim, keys, all) {
+  // A slice with no more groups than there are looks (projects, models, routines) gives each its own for good. A
+  // larger one (sessions) only has to tell apart the groups of the same weeks.
+  const small = keys.length <= LOOKS, weeks = new Map(keys.map((k) => [k, new Set(small ? [0] : [])]));
+  if (!small) for (const e of all) { const w = weeks.get(keyOf(e, dim)); if (w) w.add(weekNo(e.t)); }
+  const saved = savedLooks(), list = Array.isArray(saved[dim]) ? saved[dim] : [];
+  const kept = new Map(list.filter((p) => Array.isArray(p) && Number.isInteger(p[0]) && Number.isInteger(p[1]) && p[1] >= 0 && p[1] < LOOKS));
+  const beside = dim === "surface" || dim === "parent" || dim === "band";
+  const looks = assignLooks(keys, weeks, kept, beside ? NEAR_FIXED : undefined);
+  const here = new Map(keys.map((k) => [hashKey(k), looks.get(k)]));
+  if ([...here.keys()].some((h) => !kept.has(h))) {
+    // What is on the page now is always kept; the room left goes to the newest of the rest.
+    const rest = [...kept].filter(([h]) => !here.has(h)), room = Math.max(0, KEEP_LOOKS - here.size);
+    saved[dim] = [...(room ? rest.slice(-room) : []), ...here];
+    try { localStorage.setItem("seriesLooks", JSON.stringify(saved)); } catch (e) { console.warn("The series looks last this visit only:", e); }
+  }
+  return new Map([...looks].map(([k, n]) => [k, [`var(--s${n % SERIES_COLORS})`, PATTERNS[Math.floor(n / SERIES_COLORS)]]]));
+}
+
+// How the swatches look: patterns and vivid color are on, shimmer is off, until changed here.
+const LOOK = [["patterns", "Patterns", true], ["vivid", "Vivid color", true], ["shimmer", "Shimmer", false]];
+function savedLook() {
+  let v = null;
+  try { v = JSON.parse(localStorage.getItem("look")); } catch (e) { console.warn("The saved look could not be read:", e); }
+  return Object.fromEntries(LOOK.map(([k, , on]) => [k, v && typeof v[k] === "boolean" ? v[k] : on]));
+}
+function applyLook(look) {
+  const root = document.documentElement;
+  if (!root || !root.classList) return;
+  root.classList.toggle("plain", !look.patterns);
+  root.classList.toggle("vivid", look.vivid);
+  root.classList.toggle("shimmer", look.shimmer);
+}
+function setLook(name) {
+  if (!LOOK.some(([k]) => k === name)) return;
+  state.look = { ...state.look, [name]: !state.look[name] };
+  try { localStorage.setItem("look", JSON.stringify(state.look)); } catch (e) { console.warn("The look lasts this visit only:", e); }
+  applyLook(state.look);
+}
+const lookRow = () => `<div class="looks" role="group" aria-label="Swatch look"><span>Look</span>${LOOK.map(([k, label]) => `<button data-look="${k}" aria-pressed="${state.look[k]}">${label}</button>`).join("")}</div>`;
+
 // Groups of one dimension in their one order, each with its label and color. Every chart, table, legend and list of
 // groups takes its order from here. Color goes with the name, not its place: a fixed color for a fixed value, else by
 // use over everything on record, so a filter, a zoom or another week never repaints a group.
@@ -595,31 +738,39 @@ function makeGroups(dim, all) {
   const total = new Map();
   for (const e of all) if (!e.inferred || (dim === "project" && e.timed)) { const k = keyOf(e, dim); total.set(k, (total.get(k) || 0) + e.points); }
   const byUse = [...total].sort((a, b) => b[1] - a[1] || compareText(a[0], b[0])).map(([k]) => k);
-  const nth = (i) => (i >= 0 && i < 8 ? `var(--c${i})` : "var(--other)");
+  // [color, pattern] of the keys with no color of their own, the most used first in line.
+  const made = (keys) => looksFor(dim, keys, all);
   let named;
-  if (dim === "surface" || dim === "parent") named = SURFACES.map(([k]) => [k, SURFACE.get(k).label, SURFACE.get(k).color])
-    .concat(inOrder([...total.keys()].filter(isEntry), order).map((k) => [k, entryLabel(k), k.startsWith(ENTRY + "sdk") ? "var(--c4)" : "var(--other)"]));
+  if (dim === "surface" || dim === "parent") {
+    const own = made(byUse.filter(isEntry));
+    named = SURFACES.map(([k], i) => [k, SURFACE.get(k).label, SURFACE.get(k).color, SURFACE_PATTERNS[i]])
+      .concat(inOrder([...total.keys()].filter(isEntry), order).map((k) => [k, entryLabel(k), ...own.get(k)]));
+  }
   else if (dim === "conf" || dim === "sched") {
     const color = dim === "conf" ? { high: 0, medium: 1, low: 4 } : { "On demand": 0, Scheduled: 1, "Script-run, unknown": 4 };
-    named = order.known.map((k) => [k, k[0].toUpperCase() + k.slice(1), `var(--c${color[k]})`]);
+    named = order.known.map((k, i) => [k, k[0].toUpperCase() + k.slice(1), `var(--c${color[k]})`, PATTERNS[i]]);
   }
-  // A color for each of the first eight bands by size.
-  else if (dim === "band") named = inOrder(total.keys(), order).map((k, i) => [k, k, k === NO_BAND ? "var(--other)" : nth(i)]);
+  // The first eight bands by size have a color each; any past them are generated.
+  else if (dim === "band") {
+    const bands = inOrder(total.keys(), order), own = made(bands.filter((k, i) => i >= 8 && k !== NO_BAND));
+    named = bands.map((k, i) => (k === NO_BAND ? [k, k, "var(--other)", ""] : [k, k, ...(own.get(k) || [`var(--c${i})`, PATTERNS[i]])]));
+  }
   // A cost band keeps its color whichever others are on record.
-  else if (dim === "cost") named = inOrder(total.keys(), order).map((k) => [k, k, k === NO_COST ? "var(--other)" : `var(--c${order.known.indexOf(k)})`]);
+  else if (dim === "cost") named = inOrder(total.keys(), order).map((k) => (k === NO_COST ? [k, k, "var(--other)", ""] : [k, k, `var(--c${order.known.indexOf(k)})`, PATTERNS[order.known.indexOf(k) % PATTERNS.length]]));
   // Versions and publish times run oldest first; a version with no time on record follows the dated ones.
   else if (dim === "gver" || dim === "gpub") {
     const when = new Map();
     for (const e of all) if (!e.inferred && e.session?.guide_at != null) when.set(keyOf(e, dim), e.session.guide_at);
     const keys = inOrder(byUse, { rest: (a, b) => (when.get(a) ?? Infinity) - (when.get(b) ?? Infinity) || compareText(a, b), last: NOTHING });
-    named = keys.map((k) => [k, k.startsWith(PUB) ? fPublished(Number(k.slice(PUB.length))) : k, NOTHING.includes(k) ? "var(--other)" : nth(byUse.indexOf(k))]);
+    const own = made(byUse.filter((k) => !NOTHING.includes(k)));
+    named = keys.map((k) => [k, k.startsWith(PUB) ? fPublished(Number(k.slice(PUB.length))) : k, ...(own.get(k) || [])]);
   }
   // What was tested, by arm: by use like any names, then the runs that name no target, then all that is no eval run.
-  // That last group is far larger than any run and is the neutral one, so a run's color is its place by use among
-  // the runs alone; the runs with no target are colored as one of them, as unnamed routines are.
+  // That last group is far larger than any run and is the neutral one; the runs with no target are colored as one of
+  // the runs, as unnamed routines are.
   else if (dim === "eval") {
-    const runs = byUse.filter((k) => k !== NO_EVAL);
-    named = inOrder(byUse, { rest: (a, b) => byUse.indexOf(a) - byUse.indexOf(b), last: [EVAL_UNNAMED, NO_EVAL] }).map((k) => [k, k, k === NO_EVAL ? "var(--other)" : nth(runs.indexOf(k))]);
+    const own = made(byUse.filter((k) => k !== NO_EVAL));
+    named = inOrder(byUse, { rest: (a, b) => byUse.indexOf(a) - byUse.indexOf(b), last: [EVAL_UNNAMED, NO_EVAL] }).map((k) => [k, k, ...(own.get(k) || [])]);
   }
   // A session is named as everywhere else on the page; two that share a name are told apart by their short ids.
   else if (dim === "session") {
@@ -630,18 +781,22 @@ function makeGroups(dim, all) {
       if (!names.has(k)) names.set(k, e.session ? [sessionName(e.session), e.session.id] : [e.routine.name, null]);
     }
     for (const [name] of names.values()) uses.set(name, (uses.get(name) || 0) + 1);
+    const own = made(byUse);
     named = inOrder(byUse, { rest: (a, b) => byUse.indexOf(a) - byUse.indexOf(b) }).map((k) => {
       const [name, id] = names.get(k);
-      return [k, uses.get(name) > 1 && id ? `${name} · ${id}` : name, nth(byUse.indexOf(k))];
+      return [k, uses.get(name) > 1 && id ? `${name} · ${id}` : name, ...own.get(k)];
     });
   }
   else {
     // Under Routine, the entrypoint labels stand after the routines that have names and before the groups that name nothing.
     const labels = dim === "routine" ? inOrder(new Set(all.filter((e) => !e.inferred && !e.routine && isEntry(e.parent)).map((e) => entryLabel(e.parent)))).filter((k) => !NOTHING.includes(k)) : [];
     const keys = order ? inOrder(byUse, order) : inOrder(byUse, { rest: (a, b) => byUse.indexOf(a) - byUse.indexOf(b), last: labels.concat(NOTHING) });
-    named = keys.map((k) => [k, k, /^No[t ]/.test(k) ? "var(--other)" : nth(byUse.indexOf(k))]);
+    const own = made(byUse.filter((k) => !/^No[t ]/.test(k)));
+    named = keys.map((k) => [k, k, ...(own.get(k) || [])]);
   }
-  return named.map(([key, label, color]) => ({ key, label, color })).concat(
+  // A group with no look of its own names nothing (no project, no routine): the neutral color, told apart by pattern.
+  let neutral = 0;
+  return named.map(([key, label, color, pat]) => (color ? { key, label, color, pat } : { key, label, color: "var(--other)", pat: PATTERNS[neutral++ % PATTERNS.length] })).concat(
     { key: SEVERAL, label: "Cloud, one of several sessions", color: "var(--c6)", hatch: true }, { key: GUESS, label: "Cloud, inferred", color: "var(--c5)", hatch: true },
     { key: NONE, label: "Chats or other apps, inferred", color: "var(--other)", hatch: true });
 }
@@ -1107,8 +1262,9 @@ function savedOrder() {
   catch { return DEFAULT_ORDER.slice(); }
 }
 // The first three levels have names of their own; they are read from the order, so they cannot disagree with it.
-const state = { doc: null, all: null, split: null, week: -1, span: 3 * HOUR, from: null, bucket: null, lane: null, order: savedOrder(), filters: {}, layer: null, tower: null, cube: null, err: null, hours: null, groups: [], rateBy: savedRate(), refresh: null, full: false, opened: new Set(), lists: {}, duetAll: false, skillAll: false,
+const state = { doc: null, all: null, split: null, week: -1, span: 3 * HOUR, from: null, bucket: null, lane: null, order: savedOrder(), filters: {}, layer: null, tower: null, cube: null, err: null, hours: null, groups: [], rateBy: savedRate(), refresh: null, full: false, opened: new Set(), lists: {}, duetAll: false, skillAll: false, look: savedLook(),
   get dim() { return this.order[0]; }, get cross() { return this.order[1] ?? null; }, get depth() { return this.order[2] ?? null; } };
+applyLook(state.look);
 function setOrder(next) {
   if (!validOrder(next) || (next.length === state.order.length && next.every((k, i) => k === state.order[i]))) return false;
   const third = state.depth;
@@ -1180,10 +1336,22 @@ function sessionByKey(key) {
 const lineSession = (path) => { const [dim, key] = path.at(-1); return dim === "session" ? sessionByKey(key) : null; };
 
 const groupOf = (key) => state.groups.find((g) => g.key === key) || { key, label: key, color: "var(--other)" };
-const sw = (g) => `<span class="sw${g.hatch ? " hatch" : ""}" style="background-color:${g.color}"></span>`;
-const patternId = (g) => "h-" + (g.key === GUESS ? "cloud" : g.key === SEVERAL ? "several" : "none");
-const fill = (g) => (g.hatch ? `url(#${patternId(g)})` : g.color);
-const defs = () => `<defs>${state.groups.filter((g) => g.hatch).map((g) => `<pattern id="${patternId(g)}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="${g.color}"/><rect width="1.6" height="5" fill="var(--sheet)"/></pattern>`).join("")}</defs>`;
+// The class that draws a group's pattern, or its inferred hatching, over its color.
+const marks = (g) => (g.hatch ? "hatch" : g.pat ? "pt-" + g.pat : "");
+const sw = (g) => `<span class="sw${marks(g) ? " " + marks(g) : ""}" style="background-color:${g.color}"></span>`;
+const bit = (g, width) => `<i${marks(g) ? ` class="${marks(g)}"` : ""} style="width:${width}%;background-color:${g.color}"></i>`;
+const patternId = (g) => (g.hatch ? "h-" + (g.key === GUESS ? "cloud" : g.key === SEVERAL ? "several" : "none") : `s-${g.color.replace(/[^a-z0-9]/g, "")}-${g.pat}`);
+const fill = (g) => (g.hatch || g.pat ? `url(#${patternId(g)})` : g.color);
+// One pattern for each look the week draws, shared by the groups that wear it.
+function defs() {
+  const used = new Set();
+  for (const e of state.model?.list || []) used.add(keyOf(e, state.dim));
+  for (const c of state.model?.climb || []) used.add(keyOf(c.src || c, state.dim));
+  const by = new Map(state.groups.filter((g) => g.hatch || (g.pat && used.has(g.key))).map((g) => [patternId(g), g]));
+  return `<defs>${[...by].map(([id, g]) => (g.hatch
+    ? `<pattern id="${id}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="${g.color}"/><rect width="1.6" height="5" fill="var(--sheet)"/></pattern>`
+    : `<pattern id="${id}" width="8" height="8" patternUnits="userSpaceOnUse"><rect width="8" height="8" fill="${g.color}"/><g class="ink">${tilePath(g.pat, "var(--sheet)")}</g></pattern>`)).join("")}</defs>`;
+}
 // Filters stay when the slice changes, so one slice can be read within a group of another.
 const filtered = () => Object.keys(state.filters).length > 0;
 const matches = (e) => Object.entries(state.filters).every(([dim, key]) => keyOf(e, dim) === key);
@@ -1229,7 +1397,7 @@ function bars(slots, x, y, w) {
     for (const grp of state.groups) {
       const v = s.by[grp.key]; if (!(v > 0)) continue;
       const top = y(base + v), h = y(base) - top;
-      g += `<rect x="${x(s.t).toFixed(2)}" y="${top.toFixed(2)}" width="${w.toFixed(2)}" height="${Math.max(0.6, h - (h > 3 ? 1 : 0)).toFixed(2)}" fill="${fill(grp)}"/>`;
+      g += `<rect x="${x(s.t).toFixed(2)}" y="${top.toFixed(2)}" width="${w.toFixed(2)}" height="${Math.max(0.6, h - (h > 3 ? 1 : 0)).toFixed(2)}" fill="${grp.hatch || (h >= 4 && w >= 2.5) ? fill(grp) : grp.color}"/>`;
       base += v;
     }
   }
@@ -1579,7 +1747,7 @@ function crossTab(m) {
 const TOP_LINES = 12, KID_LINES = 8;
 function outline(list, order, isOpen) {
   const out = [];
-  const under = (part, path, color) => {
+  const under = (part, path, wear) => {
     const dim = order[path.length], level = path.length + 1, sum = new Map();
     for (const e of part) { const k = keyOf(e, dim); sum.set(k, (sum.get(k) || 0) + e.points); }
     const used = [...sum].sort((a, b) => b[1] - a[1]).filter(([, v]) => v > 0);
@@ -1587,12 +1755,12 @@ function outline(list, order, isOpen) {
     const known = groups(dim, state.all);
     // Largest first, as the bars read; groups with the same use keep the dimension's one order.
     for (const k of sortKeys(dim, kept.keys()).sort((x, y) => kept.get(y) - kept.get(x))) {
-      const g = named_(known, k), here = path.concat([[dim, k]]), shade = level === 1 ? g.color : color;
+      const g = named_(known, k), here = path.concat([[dim, k]]), shade = level === 1 ? g : wear;
       const kids = level < order.length && k !== GUESS && k !== SEVERAL && k !== NONE, open = kids && isOpen(here);
-      out.push({ level, path: here, key: k, label: g.label, color: shade, hatch: level === 1 && !!g.hatch, value: kept.get(k), kids, open });
+      out.push({ level, path: here, key: k, label: g.label, color: shade.color, pat: shade.pat, hatch: level === 1 && !!g.hatch, value: kept.get(k), kids, open });
       if (open) under(part.filter((e) => keyOf(e, dim) === k), here, shade);
     }
-    if (level > 1 && used.length > keep) out.push({ level, more: used.length - keep, color, value: used.slice(keep).reduce((a, [, v]) => a + v, 0) });
+    if (level > 1 && used.length > keep) out.push({ level, more: used.length - keep, color: wear.color, pat: wear.pat, value: used.slice(keep).reduce((a, [, v]) => a + v, 0) });
   };
   under(list, [], null);
   return out;
@@ -1631,7 +1799,7 @@ function totals(list, scope, sub) {
   const lines = outline(list, state.order, lineOpen(scope)), head = `<h2>Totals <span class="sub">${esc(sub)}</span></h2>`;
   if (!lines.length) return head + '<p class="sub">Nothing recorded.</p>';
   const max = Math.max(...lines.filter((l) => l.level === 1).map((l) => l.value)), nested = state.order.length > 1;
-  const bar = (l) => `<span class="share"><i style="width:${(l.value / max) * 100}%;background:${l.color}"></i></span><span class="num">${pts(l.value)}%</span>`;
+  const bar = (l) => `<span class="share">${bit(l, (l.value / max) * 100)}</span><span class="num">${pts(l.value)}%</span>`;
   const item = (l, i) => {
     const go = l.more ? "" : openLink(lineSession(l.path), "icon");
     if (l.level === 1 && !nested) return `<li${go ? ' class="linked"' : ""}><button data-only="${esc(l.key)}" aria-pressed="${picked_() === l.key}"><span class="what">${sw(l)}${esc(l.label)}</span>${bar(l)}</button>${go}</li>`;
@@ -1735,7 +1903,7 @@ function topList(m) {
     const by = new Map();
     for (const e of w.parts) { const k = keyOf(e, state.dim); by.set(k, (by.get(k) || 0) + e.points); }
     const go = openLink(w.e.session, "icon");
-    return `<li${go ? ' class="linked"' : ""}><button data-top="${i}"><span class="what">${esc(w.name)}</span><span class="share">${sortKeys(state.dim, by.keys()).map((k) => [k, by.get(k)]).map(([k, v]) => `<i style="width:${(v / max) * 100}%;background:${groupOf(k).color}"></i>`).join("")}</span><span class="num">${pts(w.points)}%</span></button>${go}</li>`;
+    return `<li${go ? ' class="linked"' : ""}><button data-top="${i}"><span class="what">${esc(w.name)}</span><span class="share">${sortKeys(state.dim, by.keys()).map((k) => [k, by.get(k)]).map(([k, v]) => bit(groupOf(k), (v / max) * 100)).join("")}</span><span class="num">${pts(w.points)}%</span></button>${go}</li>`;
   }).join("")}</ul>`;
 }
 
@@ -1967,7 +2135,7 @@ function render() {
   [...document.querySelectorAll(".strip")].forEach((el, i) => { el.scrollLeft = scrolled[i] || 0; });
   const slicer = $(".slicer");
   if (slicer && slicer.offsetHeight && document.documentElement) document.documentElement.style.setProperty("--slicer", slicer.offsetHeight + "px");
-  if (data && /^(lane|span|move|top|dim|only|step|cross|depth|layer|full|undo|drop|grip|unlevel|add|tw|path|openall)$/.test(data[0])) {
+  if (data && /^(lane|span|move|top|dim|only|step|cross|depth|layer|full|undo|drop|grip|unlevel|add|tw|path|openall|look)$/.test(data[0])) {
     const again = [...document.querySelectorAll(`[data-${data[0]}]`)].find((el) => el.dataset[data[0]] === data[1]);
     if (again && again.focus) again.focus({ preventScroll: true });
   }
@@ -2006,7 +2174,7 @@ function draw() {
   // A category at level 2 or deeper wears its number on the strip.
   const chip = ([k, n]) => { const at = state.order.indexOf(k); return at > 0 ? `<button data-dim="${esc(k)}" aria-pressed="false" class="in" aria-label="${esc(n)}, level ${at + 1} of the order"><span class="ord" aria-hidden="true">${at + 1}</span>${esc(n)}</button>` : `<button data-dim="${esc(k)}" aria-pressed="${at === 0}">${esc(n)}</button>`; };
   app.innerHTML = behind + `<div class="slicer"><div class="strip" role="group" aria-label="Slice by">${DIMS.map(chip).join("")}</div>${orderRow()}${state.full ? "" : filterBar()}</div>
-    <div class="legend" role="group" aria-label="Show only">${chips.shown.map((g) => `<button data-only="${esc(g.key)}" aria-pressed="${picked_() === g.key}" class="${picked_() != null && picked_() !== g.key ? "off" : ""}">${sw(g)}${esc(g.label)}</button>`).join("")}${chips.more ? `<span class="sub">+${chips.more} smaller</span>` : ""}</div>` +
+    <div class="legend" role="group" aria-label="Show only">${chips.shown.map((g) => `<button data-only="${esc(g.key)}" aria-pressed="${picked_() === g.key}" class="${picked_() != null && picked_() !== g.key ? "off" : ""}">${sw(g)}${esc(g.label)}</button>`).join("")}${chips.more ? `<span class="sub">+${chips.more} smaller</span>` : ""}</div>${lookRow()}` +
     (state.err ? `<p class="warn">▲ Refresh failed: ${esc(state.err)}</p>` : "") +
     (missing.length ? `<p class="warn">▲ Not read last run: ${esc(missing.join(", "))}</p>` : "") +
     (m.unmetered ? '<p class="sub">No meter readings from this week: the figures are estimates from the logs, not held to the meter.</p>' : "") +
@@ -2045,6 +2213,32 @@ const cube3d = (() => {
   const calm = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const inked = (v) => { const m = /^var\((--[\w-]+)\)$/.exec(v); return m ? css(m[1]) : v; };
+  // A wide-gamut value is given to three.js by its channels, which it reads as sRGB: a little less vivid, same hue.
+  const colorOf = (v) => {
+    const m = /^color\(display-p3 ([\d.]+) ([\d.]+) ([\d.]+)\)$/.exec(v);
+    return m ? new T.Color().setRGB(+m[1], +m[2], +m[3], T.SRGBColorSpace) : new T.Color(v);
+  };
+  // A block wears its group's pattern, laid on the screen rather than on its faces, so a tall block does not stretch it
+  // and it reads as the swatch does.
+  function tile(name, keep) {
+    const px = gl.renderer.getPixelRatio(), size = Math.round(8 * px), c = document.createElement("canvas");
+    c.width = c.height = size;
+    const g = c.getContext("2d"), [d, line] = TILES[name], path = new Path2D(d);
+    g.scale(size / 8, size / 8);
+    if (line) { g.lineWidth = line; g.strokeStyle = "#fff"; g.stroke(path); } else { g.fillStyle = "#fff"; g.fill(path); }
+    const map = keep(new T.CanvasTexture(c));
+    map.wrapS = map.wrapT = T.RepeatWrapping;
+    return { map, size };
+  }
+  function patterned(material, { map, size }, ink) {
+    material.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, { tile: { value: map }, tileInk: { value: ink }, tileSize: { value: size } });
+      shader.fragmentShader = "uniform sampler2D tile; uniform vec3 tileInk; uniform float tileSize;\n" + shader.fragmentShader
+        .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, tileInk, 0.85 * texture2D(tile, gl_FragCoord.xy / tileSize).a);");
+    };
+    material.customProgramCacheKey = () => "series-pattern";
+    return material;
+  }
   const frame = () => { if (!raf) raf = requestAnimationFrame(tick); };
   const fail = (host, why, e) => { failed = why; console.warn("The 3D view failed:", e); host.textContent = why; };
 
@@ -2121,10 +2315,12 @@ const cube3d = (() => {
     root.add(slab, new T.LineSegments(grid, keep(new T.LineBasicMaterial({ color: css("--rule") }))));
 
     // A stack that is not the tapped one fades toward the paper. An inferred group is paler than a logged one.
+    const tiles = new Map(), tileOf = (name) => tiles.get(name) || tiles.set(name, tile(name, keep)).get(name);
     const mats = new Map(model.layers.map((l) => {
-      const c = new T.Color(inked(l.color));
+      const c = colorOf(inked(l.color));
       if (l.hatch) c.lerp(sheet, 0.45);
-      return [l.key, { on: lambert(c), off: lambert(c.clone().lerp(sheet, 0.74)) }];
+      const wear = (material, ink) => (state.look.patterns && l.pat && !l.hatch ? patterned(material, tileOf(l.pat), ink) : material);
+      return [l.key, { on: wear(lambert(c), sheet), off: wear(lambert(c.clone().lerp(sheet, 0.74)), sheet) }];
     }));
     const was = new Map(old ? old.blocks.map((k) => [k.id, k]) : []), blocks = [];
     for (const t of model.towers) for (const [i, p] of t.parts.entries()) {
@@ -2319,7 +2515,7 @@ const cube3d = (() => {
         if (gl.canvas.parentNode !== host) { host.textContent = ""; host.appendChild(gl.canvas); }
         const w = host.clientWidth || 320, h = host.clientHeight || 330;
         if (w !== gl.w || h !== gl.h) { gl.w = w; gl.h = h; gl.renderer.setSize(w, h, false); }
-        const sig = JSON.stringify([model.rows, model.cols, model.layers, model.towers, css("--sheet"), phone()]);
+        const sig = JSON.stringify([model.rows, model.cols, model.layers, model.towers, css("--sheet"), phone(), state.look]);
         if (!built || built.sig !== sig) build(model, sig);
         aim();
         cancelAnimationFrame(raf); raf = 0;
@@ -2471,7 +2667,7 @@ document.addEventListener("pointermove", (e) => {
 });
 document.addEventListener("click", (e) => {
   if (!state.doc) return;
-  const el = e.target.closest && e.target.closest("[data-rise], svg.pick, rect.slot, button[data-span], button[data-move], button[data-clear], button[data-lane], button[data-top], button[data-dim], button[data-only], button[data-all], button[data-step], button[data-drop], button[data-cell], button[data-layer], button[data-rate], button[data-undo], button[data-full], button[data-unlevel], button[data-tw], button[data-path], button[data-openall], button[data-skillall], summary");
+  const el = e.target.closest && e.target.closest("[data-rise], svg.pick, rect.slot, button[data-span], button[data-move], button[data-clear], button[data-lane], button[data-top], button[data-dim], button[data-only], button[data-all], button[data-step], button[data-drop], button[data-cell], button[data-layer], button[data-rate], button[data-undo], button[data-full], button[data-unlevel], button[data-tw], button[data-path], button[data-openall], button[data-skillall], button[data-look], summary");
   if (!el) return;
   if (el.matches("summary")) { state[el.dataset.duet ? "duetAll" : "about"] = !el.parentElement.open; return; }
   if (el.dataset && el.dataset.rise != null) {
@@ -2493,6 +2689,7 @@ document.addEventListener("click", (e) => {
   else if (el.dataset.tw != null) { if (!state.opened.delete(el.dataset.tw)) state.opened.add(el.dataset.tw); }
   else if (el.dataset.openall != null) openAll(el.dataset.openall);
   else if (el.dataset.skillall != null) state.skillAll = !state.skillAll;
+  else if (el.dataset.look != null) setLook(el.dataset.look);
   else if (el.dataset.path != null) { if (!pickPath(el.dataset.path)) return; remember(); }
   else if (el.dataset.full != null) setFull(el.dataset.full === "1");
   else if (el.dataset.layer != null) { state.layer = state.layer === el.dataset.layer ? null : el.dataset.layer; state.tower = null; remember(); }
