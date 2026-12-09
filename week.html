@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-tdXPfHTvs7wPhrQS9osGpAqsXKn9+TBuQxuTfckBiFE=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-13D8cqMvxFA2femIokG5oyr8LWEz05JBUX4xk45ERRs=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -168,8 +168,8 @@ svg text.what{font:italic 12px var(--text);paint-order:stroke;stroke:var(--sheet
 .tree .l2 .share i[class*="pt-"]{background-size:6px 6px}
 .tree .l3 .share i[class*="pt-"]{background-size:4px 4px}
 /* Shimmer: off unless asked for, and never under Reduce Motion. Every color turns together, so they stay apart. */
-@media (prefers-reduced-motion:no-preference){:root.shimmer :is(.sw,.share i,.plot > svg,#cube canvas,.lane svg:not(.fill)){animation:shimmer 5s ease-in-out infinite alternate}}
-@keyframes shimmer{from{filter:hue-rotate(-10deg) brightness(.95)}to{filter:hue-rotate(10deg) brightness(1.12)}}
+@media (prefers-reduced-motion:no-preference){:root.shimmer :is(.sw,.share i,.plot > svg,#cube canvas,.lane svg:not(.fill)){animation:shimmer 1.8s ease-in-out infinite alternate}}
+@keyframes shimmer{from{filter:hue-rotate(-45deg) brightness(.85)}to{filter:hue-rotate(45deg) brightness(1.35)}}
 .bars{list-style:none;margin:0;padding:0}
 /* Skill use: one table of sessions by surface, one list of skills by the sessions that used them. One series each, so one color. */
 .use{width:100%;border-collapse:collapse}
@@ -720,7 +720,9 @@ function setLook(name) {
   try { localStorage.setItem("look", JSON.stringify(state.look)); } catch (e) { console.warn("The look lasts this visit only:", e); }
   applyLook(state.look);
 }
-const lookRow = () => `<div class="looks" role="group" aria-label="Swatch look"><span>Look</span>${LOOK.map(([k, label]) => `<button data-look="${k}" aria-pressed="${state.look[k]}">${label}</button>`).join("")}</div>`;
+// Shimmer asked for on a device set to reduce motion does nothing, so the row says why.
+const stilled = () => state.look.shimmer && typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+const lookRow = () => `<div class="looks" role="group" aria-label="Swatch look"><span>Look</span>${LOOK.map(([k, label]) => `<button data-look="${k}" aria-pressed="${state.look[k]}">${label}</button>`).join("")}${stilled() ? '<span role="status">Reduce Motion is on, so nothing moves</span>' : ""}</div>`;
 
 // Groups of one dimension in their one order, each with its label and color. Every chart, table, legend and list of
 // groups takes its order from here. Color goes with the name, not its place: a fixed color for a fixed value, else by
