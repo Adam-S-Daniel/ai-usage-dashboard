@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Rv9BpU6fYU3/T2sEfHm/a6lnMT+jiKwh81u+VomAGl4=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-z6nJPu6irljfukZNsl14udzIp8tM4QXL+JC2aab+yJ4=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -760,7 +760,7 @@ function motionCss() {
   const px = (p) => (f) => `${n(p * f)}px`, pc = (f) => `${n(f * 100)}%`;
   return MOTIONS.map((m, i) => {
     const way = m.bounce ? (m.back ? "alternate-reverse" : "alternate") : m.back ? "reverse" : "normal";
-    const run = `${m.period}s linear infinite ${way}`, me = `:root.shimmer .mv-${i}::after`, chart = `:root.shimmer .mvl.mv-${i}`;
+    const run = `${m.period}s linear var(--mvd,0s) infinite ${way}`, me = `:root.shimmer .mv-${i}::after`, chart = `:root.shimmer .mvl.mv-${i}`;
     let css;
     if (m.kind === "ripple") {
       // A swatch swells from its middle or a corner. A chart spreads rings from the middle or a corner of its marks: each
@@ -809,11 +809,14 @@ const resized = typeof ResizeObserver === "function" ? new ResizeObserver((seen)
 if (typeof matchMedia === "function") { const still = matchMedia("(prefers-reduced-motion: reduce)"); if (still && still.addEventListener) still.addEventListener("change", relay); }
 // What comes within a quarter screen of the view moves; what leaves it stops and gives its layers back.
 const near = (fn) => (typeof IntersectionObserver === "function" ? new IntersectionObserver((seen) => seen.forEach((e) => fn(e.target, e.isIntersecting)), { rootMargin: "25% 0px" }) : null);
-const marksSeen = near((el, on) => el.classList.toggle("vis", on));
+// A motion's phase is read off the page's own clock, not the moment its mark appeared: a mark that scrolls back into
+// view, or is drawn again, takes up the motion where every other mark of it is, with no jump back to the start.
+const inStep = (el) => { const t = typeof document === "object" && document.timeline ? document.timeline.currentTime : 0; if (el.style && el.style.setProperty) el.style.setProperty("--mvd", `${-(t || 0) / 1000}s`); };
+const marksSeen = near((el, on) => { if (on && !el.classList.contains("vis")) inStep(el); el.classList.toggle("vis", on); });
 // Marks drawn outside a redraw (the 3D model's read-out) are watched as they arrive.
 function watchMarks(root) {
   if (!root || !root.querySelectorAll || !state.look.shimmer) return;
-  for (const el of root.querySelectorAll(".mv")) if (marksSeen) marksSeen.observe(el); else el.classList.add("vis");
+  for (const el of root.querySelectorAll(".mv")) if (marksSeen) marksSeen.observe(el); else { inStep(el); el.classList.add("vis"); }
 }
 const plotsSeen = near((svg, on) => (on ? layerPlot(svg) : clearPlot(svg)));
 // A mark's outline in a layer's own pixels, for clip-path:path(). Safari composites a clip by shape, but repaints one
@@ -841,12 +844,24 @@ function clearPlot(svg) {
   const plot = svg.parentNode;
   if (plot) for (const el of [...plot.children]) if (el.classList.contains("mvl")) el.remove();
 }
+// A chart's layers are measured once per drawing and kept: scrolling a chart out of view and back only takes them off
+// and puts them back, with no measuring (which would force a layout) while the page moves.
+let built = new WeakMap();
 function layerPlot(svg) {
   clearPlot(svg);
   const plot = svg.parentNode;
   if (!plot || !svg.isConnected) return;
-  const box = svg.getBoundingClientRect(), at = plot.getBoundingClientRect(), by = new Map();
-  if (!box.width || !box.height) return;
+  // An empty result (a chart not laid out yet) is not kept, so the next time it comes into view is measured again.
+  const nodes = built.get(svg) || buildLayers(svg, plot);
+  if (nodes.length) built.set(svg, nodes);
+  for (const node of nodes) {
+    if (node.tagName === "DIV") inStep(node);
+    plot.appendChild(node);
+  }
+}
+function buildLayers(svg, plot) {
+  const nodes = [], box = svg.getBoundingClientRect(), at = plot.getBoundingClientRect(), by = new Map();
+  if (!box.width || !box.height) return nodes;
   for (const el of svg.querySelectorAll("rect[fill], path[fill]")) {
     const i = motionsOf.get(el.getAttribute("fill")), m = i === undefined || el.closest("defs, pattern, clipPath, mask") ? null : el.getScreenCTM();
     if (!m || m.b || m.c || (el.tagName.toLowerCase() === "path" && !DRAWN.test(el.getAttribute("d") || ""))) continue;
@@ -861,7 +876,7 @@ function layerPlot(svg) {
   // A motion whose marks lie outside the chart's box takes no place among the few that move.
   const inside = (g) => Math.min(g.r, box.right) > Math.max(g.l, box.left) && Math.min(g.b, box.bottom) > Math.max(g.t, box.top);
   const kept = [...by].filter(([, g]) => inside(g)).sort((x, y) => y[1].area - x[1].area).slice(0, chartLayers());
-  if (!kept.length) return;
+  if (!kept.length) return nodes;
   const dx = at.left + plot.clientLeft, dy = at.top + plot.clientTop;
   for (const [i, g] of kept) {
     // The layer covers the marks' bounds within the chart, and each mark is placed in the layer's own pixels.
@@ -872,7 +887,7 @@ function layerPlot(svg) {
     layer.className = `mvl mv vis mv-${i}`;
     layer.setAttribute("aria-hidden", "true");
     layer.style.cssText = `position:absolute;pointer-events:none;left:${l - dx}px;top:${t - dy}px;width:${w}px;height:${h}px;clip-path:path("${d}")`;
-    plot.appendChild(layer);
+    nodes.push(layer);
   }
   // The chart's words go back on top of the light, as they were over the marks: a copy of each, in a layer of their own.
   const words = [...svg.querySelectorAll("text")];
@@ -883,13 +898,15 @@ function layerPlot(svg) {
     top.setAttribute("aria-hidden", "true");
     top.setAttribute("style", `position:absolute;pointer-events:none;overflow:visible;left:${box.left - dx}px;top:${box.top - dy}px;width:${box.width}px;height:${box.height}px`);
     for (const word of words) top.appendChild(word.cloneNode(true));
-    plot.appendChild(top);
+    nodes.push(top);
   }
+  return nodes;
 }
 function animateCharts() {
   if (typeof document !== "object" || !document.querySelectorAll || !document.getElementById) return;
   for (const watch of [resized, marksSeen, plotsSeen]) if (watch) watch.disconnect();
   for (const el of document.querySelectorAll(".mvl")) el.remove();
+  built = new WeakMap();
   if (!state.look.shimmer || !document.body || !document.createElementNS) return;
   if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   watchMarks(document);
@@ -3241,7 +3258,10 @@ function demo(at = Date.now()) {
 }
 
 let resizing = null;
-addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(() => { if (state.doc) render(); }, 150); });
+// Only a change of width redraws: a phone's toolbar showing or hiding as the page scrolls changes the height alone, and
+// redrawing then would restart every motion mid-scroll.
+let drawnWidth = typeof innerWidth === "number" ? innerWidth : 0;
+addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(() => { if (state.doc && innerWidth !== drawnWidth) { drawnWidth = innerWidth; render(); } }, 150); });
 // Only a tap reports itself; the reloads the page does on its own stay quiet.
 let settle = null;
 function mark(v) {

@@ -3023,6 +3023,8 @@ test("looks: the shimmer moves only what the GPU composites, so nothing repaints
   const frames = [...css.matchAll(/@keyframes [\w-]+\{((?:[^{}]*\{[^{}]*\})*)\}/g)];
   assert.ok(frames.length > 24, "every motion has its own slide");
   assert.doesNotMatch(p.run("motionCss()"), /alternate/);
+  // Every motion keeps the page's clock (--mvd), so a mark drawn again or scrolled back in does not jump to the start.
+  for (const [, run] of p.run("motionCss()").matchAll(/animation:(mv-[\w-]+ [^;}]*)/g)) assert.match(run, /var\(--mvd,0s\)/, run);
   for (const [whole, body] of frames) for (const [, prop] of body.matchAll(/[{;]\s*([\w-]+)\s*:/g)) assert.ok(prop === "transform" || prop === "opacity", `${prop} in ${whole.slice(0, 40)}`);
   assert.doesNotMatch(css, /@property|--mvp/);
   // No script loop is left to move the charts: they slide on the compositor like the swatches.
