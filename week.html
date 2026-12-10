@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-X2B/F/ZHLc/al0sYDUIzQ0RWppQGVkggGc6b/dM7/T8=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-RUKs6XHt2cSSz7vUAIQigCsjaM0SIaj0FXFG15EVKcU=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -147,7 +147,7 @@ svg rect.daybox{fill:var(--rule2);stroke:var(--ink2);stroke-width:1}
 .duetline .cap{stroke:var(--rule);stroke-dasharray:3 3}
 .duetline .cum{fill:none;stroke:var(--ink);stroke-width:1.5}
 .duetline .said{fill:var(--mark)}
-.plot{background:var(--sheet);border:1px solid var(--rule);border-radius:12px;padding:4px 0 0;overflow:hidden}
+.plot{position:relative;background:var(--sheet);border:1px solid var(--rule);border-radius:12px;padding:4px 0 0;overflow:hidden}
 .readout{min-height:20px;font:12px/1.5 var(--mono);color:var(--ink2);padding:0 8px 4px;white-space:nowrap;overflow-x:auto;scrollbar-width:none}
 /* A day’s breakdown is long and does not change as a finger moves, so it wraps. */
 svg[data-by="day"]+.readout{white-space:normal}
@@ -167,16 +167,16 @@ svg text.what{font:italic 12px var(--text);paint-order:stroke;stroke:var(--sheet
 .share i[class*="pt-"]{background-position:left center}
 .tree .l2 .share i[class*="pt-"]{background-size:6px 6px}
 .tree .l3 .share i[class*="pt-"]{background-size:4px 4px}
-/* Shimmer: off unless asked for, and never under Reduce Motion. Light moving over a mark, never a change of color. Each
-   group has its own motion (MOTIONS), written out by motionCss(); --mvp is where the light has got to. */
-@property --mvp{syntax:"<percentage>";inherits:false;initial-value:0%}
+/* Shimmer: off unless asked for, and never under Reduce Motion. Light moving over a mark, never a change of color: a
+   raised ridge, lit on one face and shaded on the other, rolling under the surface. Each group has its own motion
+   (MOTIONS), written out by motionCss(). Every motion is painted once and moved only by transform and opacity, which
+   the compositor runs on the GPU with no repaint and no script; the charts get one clipped layer per motion (.mvl). */
 @media (prefers-reduced-motion:no-preference){
   :root.shimmer .mv{position:relative;overflow:hidden}
-  :root.shimmer .mv::after{content:"";position:absolute;inset:0;pointer-events:none}
+  :root.shimmer .mv::after{content:"";position:absolute;pointer-events:none}
 }
-@keyframes mv-gleam{from{--mvp:-30%}to{--mvp:130%}}
-@keyframes mv-wave{from{--mvp:0%}to{--mvp:50%}}
-@keyframes mv-ripple{from{--mvp:-20%}to{--mvp:120%}}
+@keyframes mv-swell{from{transform:scale(.15);opacity:1}to{transform:scale(1.5);opacity:0}}
+@keyframes mv-spread{from{transform:scale(1)}to{transform:scale(1.5)}}
 .bars{list-style:none;margin:0;padding:0}
 /* Skill use: one table of sessions by surface, one list of skills by the sessions that used them. One series each, so one color. */
 .use{width:100%;border-collapse:collapse}
@@ -745,15 +745,42 @@ function phaseOf(m, seconds) {
   const u = seconds / m.period, v = u % 2, p = m.bounce ? (v < 1 ? v : 2 - v) : u % 1;
   return m.back ? 1 - p : p;
 }
-// The swatches' and bars' motions. The charts and the 3D model draw the same list in their own ways.
+// The swatches', bars' and charts' motions, as CSS. Each is painted once and only moved: a translate of exactly one
+// period for repeating paint, so it loops without a seam, and a scale and fade for swells. Nothing here animates a
+// gradient, a custom property or a size, which would repaint every frame. The 3D model draws the same list in its shader.
+// In px: how far apart the ridges of a wave are on a swatch and in a chart, the gleams in a chart, and a chart's swells.
+const MV = { wave: 16, chartWave: 32, gleam: 96, swell: 48 };
+const SPREAD = (at) => `radial-gradient(circle at ${at},${Array.from({ length: 20 }, (_, k) => 1.5 ** k).map((r) => `#0000 ${+(r * 0.8).toFixed(2)}px,#fff8 ${+(r * 0.9).toFixed(2)}px,#0004 ${+(r * 0.98).toFixed(2)}px,#0000 ${+r.toFixed(2)}px`).join(",")})`;
+const RIDGE = (at) => `#0000 ${at(0.30)},#fffc ${at(0.42)},#fff3 ${at(0.5)},#0005 ${at(0.58)},#0000 ${at(0.7)}`;
 function motionCss() {
+  const n = (x) => Number(x.toFixed(3));
+  const px = (p) => (f) => `${n(p * f)}px`, pc = (f) => `${n(f * 100)}%`;
   return MOTIONS.map((m, i) => {
-    const along = `${90 + m.angle}deg`;
-    const paint = m.kind === "gleam" ? `linear-gradient(${along},#0000 calc(var(--mvp) - 22%),#fffd var(--mvp),#0000 calc(var(--mvp) + 22%))`
-      : m.kind === "wave" ? `repeating-linear-gradient(${along},#0000 var(--mvp),#fffb calc(var(--mvp) + 12%),#0000 calc(var(--mvp) + 25%),#0006 calc(var(--mvp) + 37%),#0000 calc(var(--mvp) + 50%))`
-        : `radial-gradient(circle at ${m.corner ? "0% 100%" : "50% 50%"},#0000 calc(var(--mvp) - 20%),#fffd var(--mvp),#0000 calc(var(--mvp) + 20%))`;
     const way = m.bounce ? (m.back ? "alternate-reverse" : "alternate") : m.back ? "reverse" : "normal";
-    return `@media (prefers-reduced-motion:no-preference){:root.shimmer .mv-${i}::after{background:${paint};animation:mv-${m.kind} ${m.period}s linear infinite ${way}}}`;
+    const run = `${m.period}s linear infinite ${way}`, me = `:root.shimmer .mv-${i}::after`, chart = `:root.shimmer .mvl.mv-${i}`;
+    let css;
+    if (m.kind === "ripple") {
+      // A swatch swells from its middle or a corner. A chart spreads rings from the middle or a corner of the plot: each
+      // ring is half again as far out as the last, so growing by half brings every ring to the next and the loop is seamless.
+      const at = m.corner ? "0% 100%" : "50% 50%";
+      css = `${me}{inset:0;transform-origin:${at};background:radial-gradient(circle at ${at},#0000 50%,#fffb 60%,#0005 68%,#0000 76%);animation:mv-swell ${run}}`
+        + `${chart}::after{inset:0;transform-origin:${at};background:${SPREAD(at)};animation:mv-spread ${run}}`;
+      return `@media (prefers-reduced-motion:no-preference){${css}}`;
+    }
+    const along = `${90 + m.angle}deg`, t = (m.angle * Math.PI) / 180, c = Math.cos(t), sn = Math.sin(t);
+    const slide = (name, x, y, from = "0,0") => `@keyframes ${name}{from{transform:translate(${from})}to{transform:translate(${x},${y})}}`;
+    if (m.kind === "gleam") {
+      // One ridge across a swatch or bar: the layer is three times its size and slides a little over one size each way,
+      // so on a long bar at a slant (where a percentage of each side is not a distance along the slant) the ridge still clears both ends.
+      css = `${me}{inset:-100%;background:linear-gradient(${along},${RIDGE((f) => pc((f - 0.5) * 0.4 + 0.5))});animation:mv-${i} ${run}}`
+        + `${chart}::after{inset:-${MV.gleam}px;background:repeating-linear-gradient(${along},#0000 0px,${RIDGE(px(MV.gleam))} ${MV.gleam}px);animation:mv-t${i} ${run}}`;
+      return `${slide(`mv-${i}`, `${n(c * 40)}%`, `${n(sn * 40)}%`, `${n(-c * 40)}%,${n(-sn * 40)}%`)}\n${slide(`mv-t${i}`, `${n(c * MV.gleam)}px`, `${n(sn * MV.gleam)}px`)}\n@media (prefers-reduced-motion:no-preference){${css}}`;
+    }
+    // Waves: rows of bulges, light face then shade, rolling one period along.
+    const wave = (p) => `repeating-linear-gradient(${along},#0004 0px,#0000 ${n(p * 0.2)}px,#fff9 ${n(p * 0.45)}px,#fff0 ${n(p * 0.62)}px,#0004 ${p}px)`;
+    css = `${me}{inset:-${MV.wave}px;background:${wave(MV.wave)};animation:mv-${i} ${run}}`
+      + `${chart}::after{inset:-${MV.chartWave}px;background:${wave(MV.chartWave)};animation:mv-t${i} ${run}}`;
+    return `${slide(`mv-${i}`, `${n(c * MV.wave)}px`, `${n(sn * MV.wave)}px`)}\n${slide(`mv-t${i}`, `${n(c * MV.chartWave)}px`, `${n(sn * MV.chartWave)}px`)}\n@media (prefers-reduced-motion:no-preference){${css}}`;
   }).join("\n");
 }
 
@@ -763,56 +790,72 @@ if (typeof document === "object" && document.head && document.createElement) {
   document.head.appendChild(style);
 }
 
-// In the charts, each moving mark gets a copy of itself on top, filled with its motion's tile; one clock moves the tiles.
-const TILE = 48, moving = new Map();
-let motionFrame = 0, motionLast = 0;
-function motionTile(i) {
-  const m = MOTIONS[i], turned = m.angle ? ` patternTransform="rotate(${m.angle})"` : "";
-  const wavy = (x) => "M" + Array.from({ length: 9 }, (_, k) => `${(x + 5 * Math.sin((k / 8) * 2 * Math.PI)).toFixed(1)} ${k * (TILE / 8)}`).join("L");
-  const twice = (shape) => [0, -TILE].map(shape).join("");
-  const body = m.kind === "gleam" ? twice((dx) => `<rect x="${dx}" width="18" height="${TILE}" fill="url(#mv-soft)"/>`)
-    : m.kind === "wave" ? twice((dx) => `<path d="${wavy(dx + 12)}" fill="none" stroke="#fff" stroke-width="7" stroke-opacity=".75"/><path d="${wavy(dx + 36)}" fill="none" stroke="#000" stroke-width="7" stroke-opacity=".3"/>`)
-      : (m.corner ? [[0, 0], [TILE, 0], [0, TILE], [TILE, TILE]] : [[TILE / 2, TILE / 2]]).map(([x, y]) => `<circle cx="${x}" cy="${y}" r="0" fill="none" stroke="#fff" stroke-width="4"/><circle cx="${x}" cy="${y}" r="0" fill="none" stroke="#fff" stroke-width="4"/>`).join("");
-  return `<pattern id="mv-p${i}" width="${TILE}" height="${TILE}" patternUnits="userSpaceOnUse"${turned}><g>${body}</g></pattern>`;
-}
-function motionStep(now) {
-  motionFrame = 0;
-  if (!state.look.shimmer || !moving.size) return;
-  if (now - motionLast >= 33) {
-    motionLast = now;
-    for (const [i, g] of moving) {
-      const m = MOTIONS[i], p = phaseOf(m, now / 1000);
-      if (m.kind !== "ripple") g.setAttribute("transform", `translate(${(p * TILE).toFixed(2)} 0)`);
-      else [...g.children].forEach((ring, k) => { const q = (p + (k % 2) / 2) % 1; ring.setAttribute("r", (q * TILE * 0.7).toFixed(2)); ring.setAttribute("stroke-opacity", (0.85 * (1 - q)).toFixed(2)); });
-    }
-  }
-  motionFrame = requestAnimationFrame(motionStep);
-}
+// In the charts, each motion gets one layer over the plot, clipped to the marks of the groups that move that way. The
+// layer's light moves as a swatch's does, on the compositor: no script runs per frame and no mark is repainted.
+const SVG_NS = "http://www.w3.org/2000/svg", SHAPE = ["x", "y", "width", "height", "rx", "ry", "d"];
+// A chart that changes size without a redraw (a scrollbar, a late font) is laid over again; so is a change of Reduce Motion.
+const sized = new WeakMap();
+let again = 0;
+const relay = () => { if (!again && typeof requestAnimationFrame === "function") again = requestAnimationFrame(() => { again = 0; animateCharts(); }); };
+const resized = typeof ResizeObserver === "function" ? new ResizeObserver((seen) => { if (seen.some((e) => sized.get(e.target) !== `${e.target.clientWidth}x${e.target.clientHeight}`)) relay(); }) : null;
+if (typeof matchMedia === "function") { const still = matchMedia("(prefers-reduced-motion: reduce)"); if (still && still.addEventListener) still.addEventListener("change", relay); }
 function animateCharts() {
-  moving.clear();
-  if (!state.look.shimmer || typeof requestAnimationFrame !== "function" || !document.body || !document.createElementNS) return;
+  if (typeof document !== "object" || !document.querySelectorAll || !document.getElementById) return;
+  if (resized) resized.disconnect();
+  for (const el of document.querySelectorAll(".mvl")) el.remove();
+  let defs = document.getElementById("mv-defs");
+  if (defs) defs.replaceChildren();
+  if (!state.look.shimmer || !document.body || !document.createElementNS) return;
   if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const of = new Map(state.groups.map((g) => [fill(g), motionOf(g)]).filter(([, i]) => i !== null)), used = new Set();
-  for (const el of document.querySelectorAll(".plot > svg rect[fill], .plot > svg path[fill]")) {
-    const i = of.get(el.getAttribute("fill"));
-    if (i === undefined || el.closest("defs, pattern")) continue;
-    const over = el.cloneNode(false);
-    for (const name of over.getAttributeNames()) if (name.startsWith("data-") || name === "id" || name === "class") over.removeAttribute(name);
-    over.setAttribute("fill", `url(#mv-p${i})`);
-    over.setAttribute("pointer-events", "none");
-    over.setAttribute("aria-hidden", "true");
-    el.after(over);
-    used.add(i);
-  }
-  let hold_ = document.getElementById("mv-defs");
-  if (!hold_) {
-    hold_ = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    for (const [name, value] of [["id", "mv-defs"], ["width", "0"], ["height", "0"], ["aria-hidden", "true"], ["style", "position:absolute"]]) hold_.setAttribute(name, value);
+  const of = new Map(state.groups.map((g) => [fill(g), motionOf(g)]).filter(([, i]) => i !== null)), clips = [];
+  [...document.querySelectorAll(".plot > svg:not(.mvl)")].forEach((svg, k) => {
+    sized.set(svg, `${svg.clientWidth}x${svg.clientHeight}`);
+    if (resized) resized.observe(svg);
+    const plot = svg.parentNode, box = svg.getBoundingClientRect(), at = plot.getBoundingClientRect(), by = new Map();
+    if (!box.width || !box.height) return;
+    for (const el of svg.querySelectorAll("rect[fill], path[fill]")) {
+      const i = of.get(el.getAttribute("fill")), m = i === undefined || el.closest("defs, pattern, clipPath, mask") ? null : el.getScreenCTM();
+      if (!m) continue;
+      // The mark in the layer's own pixels: where it is on screen, less where the layer is.
+      const shape = document.createElementNS(SVG_NS, el.tagName.toLowerCase());
+      for (const name of SHAPE) if (el.hasAttribute(name)) shape.setAttribute(name, el.getAttribute(name));
+      shape.setAttribute("transform", `matrix(${m.a} ${m.b} ${m.c} ${m.d} ${m.e - box.left} ${m.f - box.top})`);
+      if (!by.has(i)) by.set(i, []);
+      by.get(i).push(shape);
+    }
+    for (const [i, shapes] of by) {
+      const clip = document.createElementNS(SVG_NS, "clipPath"), id = `mv-c${k}-${i}`;
+      clip.setAttribute("id", id);
+      clip.append(...shapes);
+      clips.push(clip);
+      const layer = document.createElement("div");
+      layer.className = `mvl mv mv-${i}`;
+      layer.setAttribute("aria-hidden", "true");
+      layer.style.cssText = `position:absolute;pointer-events:none;left:${box.left - at.left - plot.clientLeft}px;top:${box.top - at.top - plot.clientTop}px;width:${box.width}px;height:${box.height}px;clip-path:url(#${id})`;
+      plot.appendChild(layer);
+    }
+    // The chart's words go back on top of the light, as they were over the marks: a copy of each, in a layer of their own.
+    const words = by.size ? [...svg.querySelectorAll("text")] : [];
+    if (words.length) {
+      const top = document.createElementNS(SVG_NS, "svg");
+      for (const name of ["viewBox", "preserveAspectRatio"]) if (svg.hasAttribute(name)) top.setAttribute(name, svg.getAttribute(name));
+      top.setAttribute("class", "mvl");
+      top.setAttribute("aria-hidden", "true");
+      top.setAttribute("style", `position:absolute;pointer-events:none;overflow:visible;left:${box.left - at.left - plot.clientLeft}px;top:${box.top - at.top - plot.clientTop}px;width:${box.width}px;height:${box.height}px`);
+      for (const w of words) top.appendChild(w.cloneNode(true));
+      plot.appendChild(top);
+    }
+  });
+  if (!clips.length) return;
+  if (!defs) {
+    const hold_ = document.createElementNS(SVG_NS, "svg");
+    for (const [name, value] of [["width", "0"], ["height", "0"], ["aria-hidden", "true"], ["style", "position:absolute"]]) hold_.setAttribute(name, value);
+    defs = document.createElementNS(SVG_NS, "defs");
+    defs.setAttribute("id", "mv-defs");
+    hold_.appendChild(defs);
     document.body.appendChild(hold_);
   }
-  hold_.innerHTML = `<defs><linearGradient id="mv-soft"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".85"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>${[...used].map(motionTile).join("")}</defs>`;
-  for (const i of used) moving.set(i, hold_.querySelector(`#mv-p${i} > g`));
-  if (!motionFrame && moving.size) motionFrame = requestAnimationFrame(motionStep);
+  defs.append(...clips);
 }
 
 // Shimmer asked for on a device set to reduce motion does nothing, so the row says why.

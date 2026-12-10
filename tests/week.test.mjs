@@ -2949,7 +2949,6 @@ test("looks: patterns and vivid color start on and shimmer off, and each switch 
   assert.match(p.app(), /<button data-look="shimmer" aria-pressed="true">Shimmer<\/button>/);
   assert.match(html, /@media \(prefers-reduced-motion:no-preference\)\{\s*:root\.shimmer/);
   // The shimmer is light passing over: it never turns one color into another.
-  assert.match(html, /@keyframes mv-gleam\{from\{--mvp:/);
   assert.doesNotMatch(html, /hue-rotate/);
   assert.match(html, /@media \(color-gamut:p3\)\{:root\.vivid\{/);
 });
@@ -3015,6 +3014,23 @@ test("looks: gleams, waves and ripples, each in several directions, rhythms and 
   assert.equal(p.run("phaseOf({ period: 2, bounce: false, back: false }, 2.5)"), 0.25);
   assert.equal(p.run("phaseOf({ period: 2, bounce: true, back: false }, 2.5)"), 0.75);
   assert.equal(p.run("phaseOf({ period: 2, bounce: false, back: true }, 2.5)"), 0.75);
+});
+
+test("looks: the shimmer moves only what the GPU composites, so nothing repaints per frame", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const css = html + "\n" + p.run("motionCss()");
+  const frames = [...css.matchAll(/@keyframes [\w-]+\{((?:[^{}]*\{[^{}]*\})*)\}/g)];
+  assert.ok(frames.length > 48, "every motion has its own slide");
+  for (const [whole, body] of frames) for (const [, prop] of body.matchAll(/[{;]\s*([\w-]+)\s*:/g)) assert.ok(prop === "transform" || prop === "opacity", `${prop} in ${whole.slice(0, 40)}`);
+  assert.doesNotMatch(css, /@property|--mvp/);
+  // No script loop is left to move the charts: they slide on the compositor like the swatches.
+  assert.doesNotMatch(html, /motionStep|motionTile/);
+  // A repeating paint loops without a seam only if it slides exactly one of its periods.
+  for (const [, from, to] of p.run("motionCss()").matchAll(/@keyframes mv-t\d+\{from\{transform:translate\(([^)]*)\)\}to\{transform:translate\(([^)]*)\)\}\}/g)) {
+    assert.equal(from, "0,0");
+    const [x, y] = to.split(",").map(parseFloat);
+    assert.ok([96, 32].some((period) => Math.abs(Math.hypot(x, y) - period) < 0.01), to);
+  }
 });
 
 test("looks: a swatch moves only with Shimmer on, and inferred or neutral groups never", async () => {
