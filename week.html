@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-WTqNX+a+AP3orSC6K+zk0QKXLdnWW2plmAwZRAfPb50=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Rv9BpU6fYU3/T2sEfHm/a6lnMT+jiKwh81u+VomAGl4=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -763,7 +763,7 @@ function motionCss() {
     const run = `${m.period}s linear infinite ${way}`, me = `:root.shimmer .mv-${i}::after`, chart = `:root.shimmer .mvl.mv-${i}`;
     let css;
     if (m.kind === "ripple") {
-      // A swatch swells from its middle or a corner. A chart spreads rings from the middle or a corner of the plot: each
+      // A swatch swells from its middle or a corner. A chart spreads rings from the middle or a corner of its marks: each
       // ring is half again as far out as the last, so growing by half brings every ring to the next and the loop is seamless.
       const at = m.corner ? "0% 100%" : "50% 50%";
       css = `${me}{inset:0;transform-origin:${at};background:radial-gradient(circle at ${at},#0000 50%,#fffb 60%,#0005 68%,#0000 76%);animation:mv-swell ${run}}`
@@ -798,17 +798,23 @@ if (typeof document === "object" && document.head && document.createElement) {
 // layer's light moves as a swatch's does, on the compositor: no script runs per frame and no mark is repainted.
 // Every moving thing is a GPU layer, and a phone has little memory for them (a busy week crashed Safari while
 // scrolling): so only what is on screen moves, a chart layer covers only its own marks, and a chart moves at most
-// CHART_LAYERS motions, those with the most area; the rest of its marks stay still, their swatches still move.
-const SVG_NS = "http://www.w3.org/2000/svg", CHART_LAYERS = 8;
+// chartLayers() motions (fewer on a narrow screen), those with the most area; the rest of its marks stay still, their
+// swatches still move.
+const SVG_NS = "http://www.w3.org/2000/svg", chartLayers = () => (typeof innerWidth === "number" && innerWidth < 640 ? 4 : 8);
 // A chart that changes size without a redraw (a scrollbar, a late font) is laid over again; so is a change of Reduce Motion.
 const sized = new WeakMap();
 let again = 0, motionsOf = new Map();
 const relay = () => { if (!again && typeof requestAnimationFrame === "function") again = requestAnimationFrame(() => { again = 0; animateCharts(); }); };
 const resized = typeof ResizeObserver === "function" ? new ResizeObserver((seen) => { if (seen.some((e) => sized.get(e.target) !== `${e.target.clientWidth}x${e.target.clientHeight}`)) relay(); }) : null;
 if (typeof matchMedia === "function") { const still = matchMedia("(prefers-reduced-motion: reduce)"); if (still && still.addEventListener) still.addEventListener("change", relay); }
-// What comes within a screen of the view moves; what leaves it stops and gives its layers back.
-const near = (fn) => (typeof IntersectionObserver === "function" ? new IntersectionObserver((seen) => seen.forEach((e) => fn(e.target, e.isIntersecting)), { rootMargin: "100% 0px" }) : null);
+// What comes within a quarter screen of the view moves; what leaves it stops and gives its layers back.
+const near = (fn) => (typeof IntersectionObserver === "function" ? new IntersectionObserver((seen) => seen.forEach((e) => fn(e.target, e.isIntersecting)), { rootMargin: "25% 0px" }) : null);
 const marksSeen = near((el, on) => el.classList.toggle("vis", on));
+// Marks drawn outside a redraw (the 3D model's read-out) are watched as they arrive.
+function watchMarks(root) {
+  if (!root || !root.querySelectorAll || !state.look.shimmer) return;
+  for (const el of root.querySelectorAll(".mv")) if (marksSeen) marksSeen.observe(el); else el.classList.add("vis");
+}
 const plotsSeen = near((svg, on) => (on ? layerPlot(svg) : clearPlot(svg)));
 // A mark's outline in a layer's own pixels, for clip-path:path(). Safari composites a clip by shape, but repaints one
 // by url(#clipPath) through a mask. The charts' marks are rects and paths of absolute M, L, H, V and Z alone, never
@@ -837,7 +843,9 @@ function clearPlot(svg) {
 }
 function layerPlot(svg) {
   clearPlot(svg);
-  const plot = svg.parentNode, box = svg.getBoundingClientRect(), at = plot.getBoundingClientRect(), by = new Map();
+  const plot = svg.parentNode;
+  if (!plot || !svg.isConnected) return;
+  const box = svg.getBoundingClientRect(), at = plot.getBoundingClientRect(), by = new Map();
   if (!box.width || !box.height) return;
   for (const el of svg.querySelectorAll("rect[fill], path[fill]")) {
     const i = motionsOf.get(el.getAttribute("fill")), m = i === undefined || el.closest("defs, pattern, clipPath, mask") ? null : el.getScreenCTM();
@@ -850,7 +858,9 @@ function layerPlot(svg) {
     g.area += r.width * r.height;
     g.l = Math.min(g.l, r.left); g.t = Math.min(g.t, r.top); g.r = Math.max(g.r, r.right); g.b = Math.max(g.b, r.bottom);
   }
-  const kept = [...by].sort((x, y) => y[1].area - x[1].area).slice(0, CHART_LAYERS);
+  // A motion whose marks lie outside the chart's box takes no place among the few that move.
+  const inside = (g) => Math.min(g.r, box.right) > Math.max(g.l, box.left) && Math.min(g.b, box.bottom) > Math.max(g.t, box.top);
+  const kept = [...by].filter(([, g]) => inside(g)).sort((x, y) => y[1].area - x[1].area).slice(0, chartLayers());
   if (!kept.length) return;
   const dx = at.left + plot.clientLeft, dy = at.top + plot.clientTop;
   for (const [i, g] of kept) {
@@ -882,7 +892,7 @@ function animateCharts() {
   for (const el of document.querySelectorAll(".mvl")) el.remove();
   if (!state.look.shimmer || !document.body || !document.createElementNS) return;
   if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  for (const el of document.querySelectorAll(".mv")) if (marksSeen) marksSeen.observe(el); else el.classList.add("vis");
+  watchMarks(document);
   motionsOf = new Map(state.groups.map((g) => [fill(g), motionOf(g)]).filter(([, i]) => i !== null));
   [...document.querySelectorAll(".plot > svg:not(.mvl)")].forEach((svg) => {
     sized.set(svg, `${svg.clientWidth}x${svg.clientHeight}`);
@@ -2704,7 +2714,7 @@ const cube3d = (() => {
     }
     state.tower = found ? { r: m.rows[found.r].key, c: m.cols[found.c].key, k: found.k } : null;
     const out = $(".pickout");
-    if (out) out.innerHTML = pickout(m);
+    if (out) { out.innerHTML = pickout(m); watchMarks(out); }
     mark(); frame();
   }
 
