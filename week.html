@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-RUKs6XHt2cSSz7vUAIQigCsjaM0SIaj0FXFG15EVKcU=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-WTqNX+a+AP3orSC6K+zk0QKXLdnWW2plmAwZRAfPb50=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -173,7 +173,7 @@ svg text.what{font:italic 12px var(--text);paint-order:stroke;stroke:var(--sheet
    the compositor runs on the GPU with no repaint and no script; the charts get one clipped layer per motion (.mvl). */
 @media (prefers-reduced-motion:no-preference){
   :root.shimmer .mv{position:relative;overflow:hidden}
-  :root.shimmer .mv::after{content:"";position:absolute;pointer-events:none}
+  :root.shimmer .mv.vis::after{content:"";position:absolute;pointer-events:none}
 }
 @keyframes mv-swell{from{transform:scale(.15);opacity:1}to{transform:scale(1.5);opacity:0}}
 @keyframes mv-spread{from{transform:scale(1)}to{transform:scale(1.5)}}
@@ -728,17 +728,20 @@ function setLook(name) {
   applyLook(state.look);
 }
 // Motion is a third way to tell groups apart: a gleam (one bright band), a wave (rippled light and shade) or a ripple
-// (rings), each differing by the way it travels (for a ripple, out or in, from the middle or a corner), whether it
-// repeats or goes back and forth, and how often.
+// (rings), each differing by the way it travels (for a ripple, out or in, from the middle or a corner) and how often.
+// Every motion runs one way and starts over: the owner found ones that turned back and forth distracting.
 const MOTION_KINDS = ["gleam", "wave", "ripple"], ANGLES = [0, 180, 90, 270, 45, 225, 135, 315], PERIODS = [1.6, 2.8, 4.5];
-const MOTIONS = Array.from({ length: 48 }, (_, i) => {
+const MOTIONS = Array.from({ length: 24 }, (_, i) => {
   const j = Math.floor(i / 3), turn = j % 8, kind = MOTION_KINDS[i % 3], ring = kind === "ripple";
-  return { kind, angle: ring ? 0 : ANGLES[turn], back: ring && turn % 2 === 1, corner: ring && turn % 4 >= 2, bounce: j >= 8, period: PERIODS[(i + j + (ring && turn >= 4 ? 1 : 0)) % 3] };
+  return { kind, angle: ring ? 0 : ANGLES[turn], back: ring && turn % 2 === 1, corner: ring && turn % 4 >= 2, bounce: false, period: PERIODS[(i + j + (ring && turn >= 4 ? 1 : 0)) % 3] };
 });
-// The motion of a group, from its color and pattern; none for the neutral groups and inferred use, which stay still.
+// The series colors whose groups stay still: the owner asked for some not to move, so long as those are very distinct
+// from each other. stillColors() in tools/series-palette.mjs picks them, and a test compares.
+const STILL_COLORS = new Set([2, 6, 9, 10, 13, 18]);
+// The motion of a group, from its color and pattern; none for the neutral groups, inferred use and the still colors.
 function motionOf(g) {
   const m = !g.hatch && /^var\(--([sc])(\d+)\)$/.exec(g.color || "");
-  return m ? (Number(m[2]) + (m[1] === "s" ? 29 * Math.max(0, PATTERNS.indexOf(g.pat)) : 0)) % MOTIONS.length : null;
+  return m && !(m[1] === "s" && STILL_COLORS.has(Number(m[2]))) ? (Number(m[2]) + (m[1] === "s" ? 29 * Math.max(0, PATTERNS.indexOf(g.pat)) : 0)) % MOTIONS.length : null;
 }
 // How far through its path a motion is after some seconds, 0 to 1.
 function phaseOf(m, seconds) {
@@ -770,9 +773,10 @@ function motionCss() {
     const along = `${90 + m.angle}deg`, t = (m.angle * Math.PI) / 180, c = Math.cos(t), sn = Math.sin(t);
     const slide = (name, x, y, from = "0,0") => `@keyframes ${name}{from{transform:translate(${from})}to{transform:translate(${x},${y})}}`;
     if (m.kind === "gleam") {
-      // One ridge across a swatch or bar: the layer is three times its size and slides a little over one size each way,
+      // One ridge across a swatch or bar: the layer is three times its length along the way it travels (both ways on a
+      // slant) and slides a little over one length each way,
       // so on a long bar at a slant (where a percentage of each side is not a distance along the slant) the ridge still clears both ends.
-      css = `${me}{inset:-100%;background:linear-gradient(${along},${RIDGE((f) => pc((f - 0.5) * 0.4 + 0.5))});animation:mv-${i} ${run}}`
+      css = `${me}{inset:${m.angle % 180 === 0 ? "0 -100%" : m.angle % 90 === 0 ? "-100% 0" : "-100%"};background:linear-gradient(${along},${RIDGE((f) => pc((f - 0.5) * 0.4 + 0.5))});animation:mv-${i} ${run}}`
         + `${chart}::after{inset:-${MV.gleam}px;background:repeating-linear-gradient(${along},#0000 0px,${RIDGE(px(MV.gleam))} ${MV.gleam}px);animation:mv-t${i} ${run}}`;
       return `${slide(`mv-${i}`, `${n(c * 40)}%`, `${n(sn * 40)}%`, `${n(-c * 40)}%,${n(-sn * 40)}%`)}\n${slide(`mv-t${i}`, `${n(c * MV.gleam)}px`, `${n(sn * MV.gleam)}px`)}\n@media (prefers-reduced-motion:no-preference){${css}}`;
     }
@@ -792,70 +796,99 @@ if (typeof document === "object" && document.head && document.createElement) {
 
 // In the charts, each motion gets one layer over the plot, clipped to the marks of the groups that move that way. The
 // layer's light moves as a swatch's does, on the compositor: no script runs per frame and no mark is repainted.
-const SVG_NS = "http://www.w3.org/2000/svg", SHAPE = ["x", "y", "width", "height", "rx", "ry", "d"];
+// Every moving thing is a GPU layer, and a phone has little memory for them (a busy week crashed Safari while
+// scrolling): so only what is on screen moves, a chart layer covers only its own marks, and a chart moves at most
+// CHART_LAYERS motions, those with the most area; the rest of its marks stay still, their swatches still move.
+const SVG_NS = "http://www.w3.org/2000/svg", CHART_LAYERS = 8;
 // A chart that changes size without a redraw (a scrollbar, a late font) is laid over again; so is a change of Reduce Motion.
 const sized = new WeakMap();
-let again = 0;
+let again = 0, motionsOf = new Map();
 const relay = () => { if (!again && typeof requestAnimationFrame === "function") again = requestAnimationFrame(() => { again = 0; animateCharts(); }); };
 const resized = typeof ResizeObserver === "function" ? new ResizeObserver((seen) => { if (seen.some((e) => sized.get(e.target) !== `${e.target.clientWidth}x${e.target.clientHeight}`)) relay(); }) : null;
 if (typeof matchMedia === "function") { const still = matchMedia("(prefers-reduced-motion: reduce)"); if (still && still.addEventListener) still.addEventListener("change", relay); }
+// What comes within a screen of the view moves; what leaves it stops and gives its layers back.
+const near = (fn) => (typeof IntersectionObserver === "function" ? new IntersectionObserver((seen) => seen.forEach((e) => fn(e.target, e.isIntersecting)), { rootMargin: "100% 0px" }) : null);
+const marksSeen = near((el, on) => el.classList.toggle("vis", on));
+const plotsSeen = near((svg, on) => (on ? layerPlot(svg) : clearPlot(svg)));
+// A mark's outline in a layer's own pixels, for clip-path:path(). Safari composites a clip by shape, but repaints one
+// by url(#clipPath) through a mask. The charts' marks are rects and paths of absolute M, L, H, V and Z alone, never
+// rotated; any other mark stays still.
+const DRAWN = /^[MLHVZ\d\s.,-]*$/;
+function clipOf(el, m, l, t) {
+  const X = (v) => +(m.a * v + m.e - l).toFixed(1), Y = (v) => +(m.d * v + m.f - t).toFixed(1), num = (name) => Number(el.getAttribute(name)) || 0;
+  if (el.tagName.toLowerCase() === "rect") {
+    const x0 = X(num("x")), y0 = Y(num("y")), x1 = X(num("x") + num("width")), y1 = Y(num("y") + num("height"));
+    return `M${x0} ${y0}H${x1}V${y1}H${x0}Z`;
+  }
+  let at = [0, 0];
+  return (el.getAttribute("d").match(/[MLHVZ][^MLHVZ]*/g) || []).map((part) => {
+    const op = part[0], n = (part.slice(1).match(/-?[\d.]+/g) || []).map(Number);
+    if (op === "Z") return "Z";
+    if (op === "H") { at = [n[n.length - 1], at[1]]; return `H${X(at[0])}`; }
+    if (op === "V") { at = [at[0], n[n.length - 1]]; return `V${Y(at[1])}`; }
+    let out = "";
+    for (let j = 0; j + 1 < n.length; j += 2) { at = [n[j], n[j + 1]]; out += `${j ? "L" : op}${X(at[0])} ${Y(at[1])}`; }
+    return out;
+  }).join("");
+}
+function clearPlot(svg) {
+  const plot = svg.parentNode;
+  if (plot) for (const el of [...plot.children]) if (el.classList.contains("mvl")) el.remove();
+}
+function layerPlot(svg) {
+  clearPlot(svg);
+  const plot = svg.parentNode, box = svg.getBoundingClientRect(), at = plot.getBoundingClientRect(), by = new Map();
+  if (!box.width || !box.height) return;
+  for (const el of svg.querySelectorAll("rect[fill], path[fill]")) {
+    const i = motionsOf.get(el.getAttribute("fill")), m = i === undefined || el.closest("defs, pattern, clipPath, mask") ? null : el.getScreenCTM();
+    if (!m || m.b || m.c || (el.tagName.toLowerCase() === "path" && !DRAWN.test(el.getAttribute("d") || ""))) continue;
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    if (!by.has(i)) by.set(i, { marks: [], area: 0, l: Infinity, t: Infinity, r: -Infinity, b: -Infinity });
+    const g = by.get(i);
+    g.marks.push([el, m]);
+    g.area += r.width * r.height;
+    g.l = Math.min(g.l, r.left); g.t = Math.min(g.t, r.top); g.r = Math.max(g.r, r.right); g.b = Math.max(g.b, r.bottom);
+  }
+  const kept = [...by].sort((x, y) => y[1].area - x[1].area).slice(0, CHART_LAYERS);
+  if (!kept.length) return;
+  const dx = at.left + plot.clientLeft, dy = at.top + plot.clientTop;
+  for (const [i, g] of kept) {
+    // The layer covers the marks' bounds within the chart, and each mark is placed in the layer's own pixels.
+    const l = Math.max(g.l, box.left), t = Math.max(g.t, box.top), w = Math.min(g.r, box.right) - l, h = Math.min(g.b, box.bottom) - t;
+    if (w <= 0 || h <= 0) continue;
+    const d = g.marks.map(([el, m]) => clipOf(el, m, l, t)).join("");
+    const layer = document.createElement("div");
+    layer.className = `mvl mv vis mv-${i}`;
+    layer.setAttribute("aria-hidden", "true");
+    layer.style.cssText = `position:absolute;pointer-events:none;left:${l - dx}px;top:${t - dy}px;width:${w}px;height:${h}px;clip-path:path("${d}")`;
+    plot.appendChild(layer);
+  }
+  // The chart's words go back on top of the light, as they were over the marks: a copy of each, in a layer of their own.
+  const words = [...svg.querySelectorAll("text")];
+  if (words.length) {
+    const top = document.createElementNS(SVG_NS, "svg");
+    for (const name of ["viewBox", "preserveAspectRatio"]) if (svg.hasAttribute(name)) top.setAttribute(name, svg.getAttribute(name));
+    top.setAttribute("class", "mvl");
+    top.setAttribute("aria-hidden", "true");
+    top.setAttribute("style", `position:absolute;pointer-events:none;overflow:visible;left:${box.left - dx}px;top:${box.top - dy}px;width:${box.width}px;height:${box.height}px`);
+    for (const word of words) top.appendChild(word.cloneNode(true));
+    plot.appendChild(top);
+  }
+}
 function animateCharts() {
   if (typeof document !== "object" || !document.querySelectorAll || !document.getElementById) return;
-  if (resized) resized.disconnect();
+  for (const watch of [resized, marksSeen, plotsSeen]) if (watch) watch.disconnect();
   for (const el of document.querySelectorAll(".mvl")) el.remove();
-  let defs = document.getElementById("mv-defs");
-  if (defs) defs.replaceChildren();
   if (!state.look.shimmer || !document.body || !document.createElementNS) return;
   if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const of = new Map(state.groups.map((g) => [fill(g), motionOf(g)]).filter(([, i]) => i !== null)), clips = [];
-  [...document.querySelectorAll(".plot > svg:not(.mvl)")].forEach((svg, k) => {
+  for (const el of document.querySelectorAll(".mv")) if (marksSeen) marksSeen.observe(el); else el.classList.add("vis");
+  motionsOf = new Map(state.groups.map((g) => [fill(g), motionOf(g)]).filter(([, i]) => i !== null));
+  [...document.querySelectorAll(".plot > svg:not(.mvl)")].forEach((svg) => {
     sized.set(svg, `${svg.clientWidth}x${svg.clientHeight}`);
     if (resized) resized.observe(svg);
-    const plot = svg.parentNode, box = svg.getBoundingClientRect(), at = plot.getBoundingClientRect(), by = new Map();
-    if (!box.width || !box.height) return;
-    for (const el of svg.querySelectorAll("rect[fill], path[fill]")) {
-      const i = of.get(el.getAttribute("fill")), m = i === undefined || el.closest("defs, pattern, clipPath, mask") ? null : el.getScreenCTM();
-      if (!m) continue;
-      // The mark in the layer's own pixels: where it is on screen, less where the layer is.
-      const shape = document.createElementNS(SVG_NS, el.tagName.toLowerCase());
-      for (const name of SHAPE) if (el.hasAttribute(name)) shape.setAttribute(name, el.getAttribute(name));
-      shape.setAttribute("transform", `matrix(${m.a} ${m.b} ${m.c} ${m.d} ${m.e - box.left} ${m.f - box.top})`);
-      if (!by.has(i)) by.set(i, []);
-      by.get(i).push(shape);
-    }
-    for (const [i, shapes] of by) {
-      const clip = document.createElementNS(SVG_NS, "clipPath"), id = `mv-c${k}-${i}`;
-      clip.setAttribute("id", id);
-      clip.append(...shapes);
-      clips.push(clip);
-      const layer = document.createElement("div");
-      layer.className = `mvl mv mv-${i}`;
-      layer.setAttribute("aria-hidden", "true");
-      layer.style.cssText = `position:absolute;pointer-events:none;left:${box.left - at.left - plot.clientLeft}px;top:${box.top - at.top - plot.clientTop}px;width:${box.width}px;height:${box.height}px;clip-path:url(#${id})`;
-      plot.appendChild(layer);
-    }
-    // The chart's words go back on top of the light, as they were over the marks: a copy of each, in a layer of their own.
-    const words = by.size ? [...svg.querySelectorAll("text")] : [];
-    if (words.length) {
-      const top = document.createElementNS(SVG_NS, "svg");
-      for (const name of ["viewBox", "preserveAspectRatio"]) if (svg.hasAttribute(name)) top.setAttribute(name, svg.getAttribute(name));
-      top.setAttribute("class", "mvl");
-      top.setAttribute("aria-hidden", "true");
-      top.setAttribute("style", `position:absolute;pointer-events:none;overflow:visible;left:${box.left - at.left - plot.clientLeft}px;top:${box.top - at.top - plot.clientTop}px;width:${box.width}px;height:${box.height}px`);
-      for (const w of words) top.appendChild(w.cloneNode(true));
-      plot.appendChild(top);
-    }
+    if (plotsSeen) plotsSeen.observe(svg); else layerPlot(svg);
   });
-  if (!clips.length) return;
-  if (!defs) {
-    const hold_ = document.createElementNS(SVG_NS, "svg");
-    for (const [name, value] of [["width", "0"], ["height", "0"], ["aria-hidden", "true"], ["style", "position:absolute"]]) hold_.setAttribute(name, value);
-    defs = document.createElementNS(SVG_NS, "defs");
-    defs.setAttribute("id", "mv-defs");
-    hold_.appendChild(defs);
-    document.body.appendChild(hold_);
-  }
-  defs.append(...clips);
 }
 
 // Shimmer asked for on a device set to reduce motion does nothing, so the row says why.

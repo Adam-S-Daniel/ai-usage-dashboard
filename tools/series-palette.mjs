@@ -94,3 +94,26 @@ if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
     console.log(`${mode}: closest pair ${Math.min(...pairs.map((d) => d.full)).toFixed(1)} full color, ${Math.min(...pairs.map((d) => d.cvd)).toFixed(1)} protan/deutan`);
   }
 }
+
+// The series colors whose groups stay still under Shimmer: the owner asked (2026-12-10) for some not to move, so long
+// as those are very distinct from each other. Chosen greedily, each next color the one farthest by eye (full-color
+// distance, in whichever theme puts the two closer) from those already chosen, never a pair the color-blind would
+// see as closer than the palette's own floor (5).
+export function stillColors(made = palette(), count = 6) {
+  const eyes = [made.light, made.dark].map((colors) => colors.map((h) => seen(rgbOfHex(h))));
+  const full = (i, j) => Math.min(...eyes.map((e) => apart(e[i], e[j]).full));
+  const cvd = (i, j) => Math.min(...eyes.map((e) => apart(e[i], e[j]).cvd));
+  const d = (i, j) => (cvd(i, j) >= 5 ? full(i, j) : 0);
+  let best = [0, 1];
+  for (let i = 0; i < COUNT; i++) for (let j = i + 1; j < COUNT; j++) if (d(i, j) > d(...best)) best = [i, j];
+  const chosen = [...best];
+  while (chosen.length < count) {
+    let next = -1, far = -1;
+    for (let i = 0; i < COUNT; i++) if (!chosen.includes(i)) { const near = Math.min(...chosen.map((j) => d(i, j))); if (near > far) { far = near; next = i; } }
+    chosen.push(next);
+  }
+  const least = (pairs, f) => Math.min(...pairs.map(([i, j]) => f(i, j)));
+  const among = chosen.flatMap((i, n) => chosen.slice(n + 1).map((j) => [i, j]));
+  const every = Array.from({ length: COUNT }, (_, i) => Array.from({ length: COUNT - i - 1 }, (_, k) => [i, i + k + 1])).flat();
+  return { still: chosen.sort((a, b) => a - b), apartAtLeast: least(among, full), paletteAtLeast: least(every, full), colorBlindAtLeast: least(among, cvd) };
+}
