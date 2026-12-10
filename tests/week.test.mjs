@@ -3000,13 +3000,14 @@ test("looks: shimmer on a device set to reduce motion says why nothing moves", a
   assert.doesNotMatch(p.run("lookRow()"), /Reduce Motion/);
 });
 
-test("looks: gleams, waves and ripples, each in several directions, rhythms and speeds", async () => {
+test("looks: gleams, waves and ripples, each in several directions and speeds, all running one way", async () => {
   const p = await boot({ file: seal(doc()) });
   const all = plain(p.run("MOTIONS"));
   assert.equal(new Set(all.map((m) => JSON.stringify(m))).size, all.length);
   for (const kind of ["gleam", "wave", "ripple"]) {
     const some = all.filter((m) => m.kind === kind);
-    assert.deepEqual([...new Set(some.map((m) => m.bounce))].sort(), [false, true]);
+    // None turns back and forth: the owner found that distracting.
+    assert.deepEqual([...new Set(some.map((m) => m.bounce))], [false]);
     assert.equal(new Set(some.map((m) => m.period)).size, 3);
     if (kind === "ripple") assert.equal(new Set(some.map((m) => `${m.back} ${m.corner}`)).size, 4);
     else assert.equal(new Set(some.map((m) => m.angle)).size, 8);
@@ -3020,7 +3021,8 @@ test("looks: the shimmer moves only what the GPU composites, so nothing repaints
   const p = await boot({ file: seal(doc()) });
   const css = html + "\n" + p.run("motionCss()");
   const frames = [...css.matchAll(/@keyframes [\w-]+\{((?:[^{}]*\{[^{}]*\})*)\}/g)];
-  assert.ok(frames.length > 48, "every motion has its own slide");
+  assert.ok(frames.length > 24, "every motion has its own slide");
+  assert.doesNotMatch(p.run("motionCss()"), /alternate/);
   for (const [whole, body] of frames) for (const [, prop] of body.matchAll(/[{;]\s*([\w-]+)\s*:/g)) assert.ok(prop === "transform" || prop === "opacity", `${prop} in ${whole.slice(0, 40)}`);
   assert.doesNotMatch(css, /@property|--mvp/);
   // No script loop is left to move the charts: they slide on the compositor like the swatches.
@@ -3033,6 +3035,22 @@ test("looks: the shimmer moves only what the GPU composites, so nothing repaints
   }
 });
 
+test("looks: the series colors that stay still are the most distinct few, farther apart than any two of the palette", async () => {
+  const { stillColors } = await import("../tools/series-palette.mjs");
+  const { still, apartAtLeast, paletteAtLeast, colorBlindAtLeast } = stillColors();
+  const p = await boot({ hash: "#demo" });
+  assert.deepEqual(plain(p.run("[...STILL_COLORS]")), still);
+  assert.ok(apartAtLeast >= 2 * paletteAtLeast, `${apartAtLeast} against ${paletteAtLeast}`);
+  assert.ok(colorBlindAtLeast >= 5, `under color blindness: ${colorBlindAtLeast}`);
+  for (const i of still) assert.equal(p.run(`motionOf({ color: "var(--s${i}" + ")", pat: "" })`), null);
+  assert.notEqual(p.run(`motionOf({ color: "var(--s1)", pat: "" })`), null);
+});
+
+test("the page's script declares each function once, so none silently takes another's place", () => {
+  const names = [...script.matchAll(/^function (\w+)\(/gm)].map((m) => m[1]);
+  assert.deepEqual(names.filter((n, i) => names.indexOf(n) !== i), []);
+});
+
 test("looks: a swatch moves only with Shimmer on, and inferred or neutral groups never", async () => {
   const p = await boot({ file: seal(doc()) });
   const g = `{ color: "var(--s3)", pat: "dots" }`;
@@ -3040,5 +3058,6 @@ test("looks: a swatch moves only with Shimmer on, and inferred or neutral groups
   click(p, { look: "shimmer" });
   assert.match(p.run(`sw(${g})`), /class="sw pt-dots mv mv-\d+"/);
   assert.equal(p.run(`motionOf({ color: "var(--other)" })`), null);
+  assert.equal(p.run(`motionOf({ color: "var(--s2)", pat: "dots" })`), null);
   assert.equal(p.run(`motionOf({ color: "var(--c1)", hatch: true })`), null);
 });
