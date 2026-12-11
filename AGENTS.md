@@ -87,7 +87,7 @@ The `routine` on a session of the timeline is worked out in `Get-RoutineNames` (
 
 `collector/Install.ps1` registers the scheduled task against `collector/Collect.ps1` in the checkout it ran from, every 5 minutes. Switching that checkout's branch, or editing files in it, changes what runs and publishes. Develop in another clone.
 
-A merged change can reach the installed checkout without anyone on the task at hand pulling it: the collector task never pulls, but the checkout has been seen to pick up merges anyway. When a new collector version needs new data or configuration, put it in place before merging, with the scheduled task disabled while you do.
+A merged change can reach the installed checkout without anyone on the task at hand pulling it: with `selfUpdate: true` in the install's config (README, "selfUpdate"), the collector fast-forwards its own checkout to `origin/main` within about 15 minutes of a merge. Check that setting before merging. When a new collector version needs new data or configuration, put it in place before merging, with the scheduled task disabled while you do.
 
 ### Labels come from the data, never from a catch-all
 
