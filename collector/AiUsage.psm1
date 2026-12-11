@@ -754,14 +754,44 @@ function Get-LoopSource {
     [ordered]@{ ok = $true; fetched_at = ConvertTo-IsoUtc $Now; status = $status }
 }
 
-# config.json "export": {"dir": "<absolute folder>"} (docs/ports/meter-latest.md). Every run with a fresh Claude reading
-# writes meter-latest.json there: {schema, fetched_at, windows: [{id, used_pct, resets_at}]}, the windows of that reading
-# and its own time. A failed reading writes nothing, so the file ages and a reader sees it is stale. It is written to a
-# temp file in the same folder and renamed over the old one, so a reader never sees half a file. Numbers only.
-function Export-MeterLatest {
-    param($Settings, $ClaudeSource)
+# config.json "export": {"dir": "<absolute folder>"} is the folder two small port files go to (docs/ports/meter-latest.md,
+# docs/ports/collector-run.md). Each is written to a temp file in the same folder and renamed over the old one, so a
+# reader never sees half a file. Numbers and times only.
+function Get-ExportDir {
+    param($Settings)
     $dir = Get-Prop $Settings 'dir'
     if ($dir -isnot [string] -or -not $dir -or -not [IO.Path]::IsPathRooted($dir)) { throw 'export: export.dir in config.json is invalid; see the README' }
+    $dir
+}
+
+function Write-ExportFile {
+    param([string]$Dir, [string]$Name, [string]$Json)
+    $null = [IO.Directory]::CreateDirectory($Dir)
+    $path = Join-Path $Dir $Name
+    $tmp = "$path.tmp"
+    try {
+        [IO.File]::WriteAllText($tmp, "$Json`n", [Text.UTF8Encoding]::new($false))
+        [IO.File]::Move($tmp, $path, $true)
+    }
+    finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue } }
+    $path
+}
+
+# collector-run.json: {schema, ran_at}, written by EVERY run, with or without a reading. The meter file below is
+# written only when the Claude reading succeeded, so while the usage endpoint holds the collector off (a Retry-After of
+# hours) it stands still although the collector runs every five minutes; a reader that asks "is the collector
+# running?" of that file's age gets the wrong answer. This file is that answer. ran_at is when the run began.
+function Export-CollectorRun {
+    param($Settings, [datetimeoffset]$Now)
+    Write-ExportFile -Dir (Get-ExportDir $Settings) -Name 'collector-run.json' -Json ([ordered]@{ schema = 1; ran_at = ConvertTo-IsoUtc $Now } | ConvertTo-Json -Compress)
+}
+
+# meter-latest.json: every run with a fresh Claude reading writes {schema, fetched_at, windows: [{id, used_pct,
+# resets_at}]}, the windows of that reading and its own time. A failed reading writes nothing, so the file ages and a
+# reader sees it is stale.
+function Export-MeterLatest {
+    param($Settings, $ClaudeSource)
+    $dir = Get-ExportDir $Settings
     if (-not (Get-Prop $ClaudeSource 'ok')) { return $null }
     $at = ConvertTo-IsoUtc (Get-Prop $ClaudeSource 'fetched_at')
     if (-not $at) { return $null }
@@ -771,25 +801,23 @@ function Export-MeterLatest {
         [ordered]@{ id = [string]$id; used_pct = [double]$used; resets_at = ConvertTo-IsoUtc (Get-Prop $w 'resets_at') }
     }
     $json = [ordered]@{ schema = 1; fetched_at = $at; windows = @($windows) } | ConvertTo-Json -Depth 4 -Compress
-    $null = [IO.Directory]::CreateDirectory($dir)
-    $path = Join-Path $dir 'meter-latest.json'
-    $tmp = "$path.tmp"
-    try {
-        [IO.File]::WriteAllText($tmp, "$json`n", [Text.UTF8Encoding]::new($false))
-        [IO.File]::Move($tmp, $path, $true)
-    }
-    finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue } }
-    $path
+    Write-ExportFile -Dir $dir -Name 'meter-latest.json' -Json $json
 }
 
-# The export never fails a run: a problem is one line in error.log, a fixed phrase or the exception's type.
+# The export never fails a run: a problem is one line in error.log, a fixed phrase or the exception's type. The run
+# record goes first, so a folder that cannot be written is said once, for the file that came first.
 function Invoke-MeterExport {
     param([string]$ConfigDir, $Config, $ClaudeSource, [datetimeoffset]$Now)
     $settings = Get-Prop $Config 'export'
     if ($null -eq $settings) { return }
-    try { $null = Export-MeterLatest -Settings $settings -ClaudeSource $ClaudeSource }
+    $file = 'collector-run.json'
+    try {
+        $null = Export-CollectorRun -Settings $settings -Now $Now
+        $file = 'meter-latest.json'
+        $null = Export-MeterLatest -Settings $settings -ClaudeSource $ClaudeSource
+    }
     catch {
-        $what = if ($_.Exception.Message -like 'export: *') { $_.Exception.Message } else { "export: could not write meter-latest.json ($($_.Exception.GetType().Name))" }
+        $what = if ($_.Exception.Message -like 'export: *') { $_.Exception.Message } else { "export: could not write $file ($($_.Exception.GetType().Name))" }
         try { "$(ConvertTo-IsoUtc $Now) $what" | Add-Content (Join-Path $ConfigDir 'error.log') } catch { $null = $_ }
     }
 }

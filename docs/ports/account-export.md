@@ -1,8 +1,9 @@
 # The account export port: usage-hourly.json
 
-AI Usage's collector writes two small JSON files into one local folder so that other programs on the same machine can
+AI Usage's collector writes small JSON files into one local folder so that other programs on the same machine can
 read an account's use without calling the account's service, parsing any log, or knowing anyone's calendar.
-[`meter-latest.json`](meter-latest.md) says what the plan's meter read. This page defines the other file,
+[`meter-latest.json`](meter-latest.md) says what the plan's meter read, and [`collector-run.json`](collector-run.md) says
+when the collector last ran. This page defines the third file,
 `usage-hourly.json`: the points the collector's own logs hold for each UTC hour, for the weeks still open. This page
 is the whole contract: a reader can be written from it without having seen AI Usage. It defines version 1.
 

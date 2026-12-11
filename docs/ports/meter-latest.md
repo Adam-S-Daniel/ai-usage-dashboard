@@ -19,10 +19,12 @@ Files that go with this page:
 
 The folder is set in the collector's `config.json` as `export: {"dir": "<absolute path>"}`; without it nothing is
 written. The collector writes the file when a run's reading of the account succeeded, and only then: a run whose
-reading failed leaves the previous file alone, so the file grows old and a reader sees that it is stale. The file is
-written to a temporary file in the same folder and renamed over the old one, so a reader sees the old file or the new
-one and never a part of either. The folder is created when it is missing. A failure to write is logged by the collector
-(one line, no data) and never fails its run.
+reading failed leaves the previous file alone, so the file grows old and a reader sees that it is stale. That is also
+why its age does not say whether the collector is running: the account's service can hold the collector off for hours,
+and the collector runs all the while without a reading. [`collector-run.json`](collector-run.md) is written on every run
+and answers that. This file is written to a temporary file in the same folder and renamed over the old one, so a reader
+sees the old file or the new one and never a part of either. The folder is created when it is missing. A failure to
+write is logged by the collector (one line, no data) and never fails its run.
 
 ## The file
 
