@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-4zNB+Uuo46YKsb6H2oxI8EaIKDPAd0U9OeTPErIbvFg=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-n/ahxTc0L0k/YqlV6llJVIXFJ02r97VmEr4sma18iAw=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -1462,24 +1462,6 @@ function projection(m, now) {
   return { atReset, full: atReset > 100 ? m.at + (100 - m.used) / rate : null };
 }
 
-// The pieces of work that took most of the week: a session with its subagents, or a routine.
-function topWork(list, n = 6) {
-  const by = new Map();
-  for (const e of list) {
-    if (e.inferred) continue;
-    const key = e.session || e.routine.name;
-    let w = by.get(key);
-    if (!w) by.set(key, (w = { e, points: 0, parts: [], hours: new Map() }));
-    w.points += e.points;
-    if (!e.agent) w.e = e;
-    w.parts.push(e);
-    const h = floorTo(e.t, HOUR); w.hours.set(h, (w.hours.get(h) || 0) + e.points);
-  }
-  return [...by.values()].sort((a, b) => b.points - a.points).slice(0, n)
-    .map((w) => ({ ...w, name: w.e.session ? sessionName(w.e.session) : w.e.routine.name,
-      peak: [...w.hours].sort((a, b) => b[1] - a[1])[0][0] }));
-}
-
 // Points per time slot and surface.
 function stack(list, start, end, step, dim = "surface") {
   const slots = Array.from({ length: Math.ceil((end - start) / step) }, (_, i) => ({ t: start + i * step, by: Object.create(null), total: 0 }));
@@ -2250,19 +2232,6 @@ function skillUseBlock(m) {
     <p class="sub">${esc(note)}</p>${list}`;
 }
 
-function topList(m) {
-  const top = topWork(shownOnly(m.list), 8);
-  state.top = top;
-  if (!top.length) return "";
-  const max = top[0].points || 1;
-  return `<h2>Top work <span class="sub">week</span></h2><ul class="bars">${top.map((w, i) => {
-    const by = new Map();
-    for (const e of w.parts) { const k = keyOf(e, state.dim); by.set(k, (by.get(k) || 0) + e.points); }
-    const go = openLink(w.e.session, "icon");
-    return `<li${go ? ' class="linked"' : ""}><button data-top="${i}"><span class="what">${esc(w.name)}</span><span class="share">${sortKeys(state.dim, by.keys()).map((k) => [k, by.get(k)]).map(([k, v]) => bit(groupOf(k), (v / max) * 100)).join("")}</span><span class="num">${pts(w.points)}%</span></button>${go}</li>`;
-  }).join("")}</ul>`;
-}
-
 // The zoomed stretch: five-minute bars, totals, and one lane per piece of work.
 function zoom(m) {
   const from = state.from, to = from + state.span, W = width() - 24, n = state.span / BUCKET, list = shownOnly(m.list);
@@ -2537,7 +2506,7 @@ function draw() {
     (m.unmetered ? '<p class="sub">No meter readings from this week: the figures are estimates from the logs, not held to the meter.</p>' : "") +
     `<div class="sums"><span>Logged <b>≈${share((e) => !e.inferred && !e.traced)}%</b></span>${m.traced > 0 ? `<span>Traced <b>≈${share((e) => e.traced)}%</b></span>` : ""}<span>Inferred <b>≈${share((e) => e.inferred)}%</b></span>${state.order.includes("project") ? `<span>Project filled in <b>≈${share((e) => e.filed)}%</b></span><span>Placed by timing <b>≈${share((e) => e.timed)}%</b></span>` : ""}${m.scale < 0.995 ? `<span>Scaled <b>×${m.scale.toFixed(2)}</b></span>` : ""}</div>` +
     duetBlock(duetWeek(doc, m.week, Date.now() / 1000), state.duetAll) +
-    weekCharts(m) + totals(meterParts(m), "w", "week, % of meter") + crossTab(m) + topList(m) + skillUseBlock(m) + zoom(m) +
+    weekCharts(m) + totals(meterParts(m), "w", "week, % of meter") + crossTab(m) + skillUseBlock(m) + zoom(m) +
     `<details${state.about ? " open" : ""}><summary data-about="1">About these numbers</summary>
       <p class="sub">The red line is the account meter. Tokens, models, effort and titles come from session logs. Percent of week is estimated with weights measured on one account (${esc(doc.weights || "?")}), then scaled to fit the meter: ×${m.scale.toFixed(2)} this week, applied to every logged figure.</p>
       <p class="sub">Project: where a session’s log names none, it is filed by what else is known about it (Duet’s work, its routine, or its repository) when that is clear; what is left stands under its routine’s or repository’s name. Use inferred to be the cloud’s (“Cloud, inferred” or “Cloud, one of several sessions”) is placed by timing when every cloud trace around it points at one project, and stays in its inferred group otherwise. Use with no trace stays “Chats or other apps, inferred”. A card says how its project was found.</p>
@@ -3056,7 +3025,7 @@ document.addEventListener("pointermove", (e) => {
 });
 document.addEventListener("click", (e) => {
   if (!state.doc) return;
-  const el = e.target.closest && e.target.closest("[data-rise], svg.pick, rect.slot, button[data-span], button[data-move], button[data-clear], button[data-lane], button[data-top], button[data-dim], button[data-only], button[data-all], button[data-step], button[data-drop], button[data-cell], button[data-layer], button[data-rate], button[data-undo], button[data-full], button[data-unlevel], button[data-tw], button[data-path], button[data-openall], button[data-skillall], button[data-look], summary");
+  const el = e.target.closest && e.target.closest("[data-rise], svg.pick, rect.slot, button[data-span], button[data-move], button[data-clear], button[data-lane], button[data-dim], button[data-only], button[data-all], button[data-step], button[data-drop], button[data-cell], button[data-layer], button[data-rate], button[data-undo], button[data-full], button[data-unlevel], button[data-tw], button[data-path], button[data-openall], button[data-skillall], button[data-look], summary");
   if (!el) return;
   if (el.matches("summary")) { state[el.dataset.duet ? "duetAll" : "about"] = !el.parentElement.open; return; }
   if (el.dataset && el.dataset.rise != null) {
@@ -3093,7 +3062,6 @@ document.addEventListener("click", (e) => {
   else if (el.dataset.lane) state.lane = state.lane === el.dataset.lane ? null : el.dataset.lane;
   else if (el.dataset.all) state.open = true;
   else if (el.dataset.step) stepBucket(+el.dataset.step);
-  else if (el.dataset.top) { show(state.top[+el.dataset.top].peak - HOUR, 3 * HOUR); render(); toZoom(); return; }
   else if (el.dataset.span) show(state.from, +el.dataset.span * HOUR);
   else if (el.dataset.move) show(state.from + +el.dataset.move * state.span, state.span);
   else { state.bucket = null; state.lane = null; state.open = false; }
