@@ -3359,8 +3359,8 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
             $st.rows.Count | Should -Be 2
             $used = @($st.rows.Keys | ForEach-Object { $st.agents[$_.Split('|')[2]] })
             Get-Tested $used | Should -Be 'agent:skill/sample-skill/with judge:skill/sample-skill/with'
-            (@($st.evals.runs.Values | ForEach-Object { $_.f }) -join ' ') | Should -Be '3'
-            $st.evals.forms['k1'] | Should -Be 3
+            (@($st.evals.runs.Values | ForEach-Object { $_.f }) -join ' ') | Should -Be '4'
+            $st.evals.forms['k1'] | Should -Be 4
             # And not again: the file is as it was read.
             Mock -ModuleName Timeline Add-EvalSummary { }
             Read-Runs $st (New-FolderRoot $dir) | Should -Be $true
@@ -3385,7 +3385,7 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
             Mock -ModuleName Timeline Add-EvalSummary { }
             Read-Runs $st (New-GitRoot $repo $dir) | Should -Be $true
             Should -Invoke -ModuleName Timeline Add-EvalSummary -Times 0 -Exactly
-            $st.evals.forms['k1'] | Should -Be 3
+            $st.evals.forms['k1'] | Should -Be 4
         }
         It 'goes on with a filing-again that a run''s time cut short, and counts nothing twice meanwhile' {
             $dir = New-Dir
@@ -3446,7 +3446,7 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
             Get-Sum $st | Should -Be $script:One
             Get-Tested $st.agents.Values | Should -Be 'agent:// judge://'
             # The source is marked as read in this form all the same, so it is not read from its start on every run.
-            $st.evals.forms['k1'] | Should -Be 3
+            $st.evals.forms['k1'] | Should -Be 4
         }
     }
 
@@ -4292,14 +4292,15 @@ Describe 'Eval runs: the usage feed block, read beside the legacy parser (shadow
             Read-Named (New-ShadowSummary) $st 'first' -Folder $one -Key 'k1' -Minute 30
             Get-ByName $st 'first' | Should -Be '1 0 0'
             Get-ByName $st 'second' | Should -Be 'none'
-            # And its agents say which source filed them.
-            @($st.agents.Values | ForEach-Object { $_['feed'] } | Select-Object -Unique) -join ' ' | Should -Be 'first'
+            # And its agents say which source filed them, by the source's key.
+            @($st.agents.Values | ForEach-Object { $_['src'] } | Select-Object -Unique) -join ' ' | Should -Be 'k1'
         }
         It 'leaves a run''s entries unnamed under a source with no name, and names none of them for a second source that reads the same run' {
             $st = New-TimelineState; $one = New-Dir; $two = New-Dir
             Read-Named (New-ShadowSummary) $st '' -Folder $one -Key 'k1'
             Read-Named (New-ShadowSummary) $st 'second' -Folder $two -Key 'k2'
-            @($st.agents.Values | Where-Object { $_.ContainsKey('feed') }).Count | Should -Be 0
+            # The first source to read the run keeps it, named or not.
+            @($st.agents.Values | ForEach-Object { $_['src'] } | Select-Object -Unique) -join ' ' | Should -Be 'k1'
             $st.evals.runs.Count | Should -Be 1
         }
         It 'files what was filed before the counters knew a name once more, counts it by name once, and leaves the counters as a whole alone' {
@@ -4307,14 +4308,14 @@ Describe 'Eval runs: the usage feed block, read beside the legacy parser (shadow
             $st = New-TimelineState
             Read-Named (New-ShadowSummary) $st '' -Folder $dir
             Get-Counts $st | Should -Be 'compared 1 differing 0 matched 1 mismatched 0 not_compared 0 no_block 0 invalid 0'
-            # The state as form 2 left it: no name on an entry, a record that says form 2, the source read in form 2.
-            foreach ($a in $st.agents.Values) { $a.Remove('feed') }
+            # The state as form 2 left it: no source on an entry, a record that says form 2, the source read in form 2.
+            foreach ($a in $st.agents.Values) { $a.Remove('src') }
             foreach ($r in $st.evals.runs.Values) { $r.f = 2 }
             $st.evals.forms['k1'] = 2
             Read-Named (New-ShadowSummary) $st 'public-results' -Folder $dir
             Get-ByName $st 'public-results' | Should -Be '1 0 0'
             Get-Counts $st | Should -Be 'compared 1 differing 0 matched 1 mismatched 0 not_compared 0 no_block 0 invalid 0'
-            @($st.agents.Values | ForEach-Object { $_['feed'] } | Select-Object -Unique) -join ' ' | Should -Be 'public-results'
+            @($st.agents.Values | ForEach-Object { $_['src'] } | Select-Object -Unique) -join ' ' | Should -Be 'k1'
             Get-Sum $st | Should -Be '15,20,0,1000,107'
             # Read once more in this form, nothing is counted again.
             $path = Join-Path $dir 'results/r1/a/summary.json'
@@ -4536,14 +4537,14 @@ Describe 'Eval runs: the usage feed block, read beside the legacy parser (shadow
             $kept = Join-Path $keep (Split-Path -Leaf $dir)
             $statePath = Join-Path $dir 'timeline-state.json'
             $st = Read-TimelineState $statePath
-            foreach ($a in $st.agents.Values) { $a.Remove('feed') }
+            foreach ($a in $st.agents.Values) { $a.Remove('src') }
             $st.feed_shadow.Remove('by_name')
             foreach ($r in $st.evals.runs.Values) { $r.f = 2 }
             foreach ($k in @($st.evals.forms.Keys)) { $st.evals.forms[$k] = 2 }
             Save-TimelineState $st $statePath
             $before = Read-TimelineState $statePath
             $beforeRows = & $rowsOf $before
-            @($before.agents.Values | Where-Object { $_.ContainsKey('feed') }).Count | Should -Be 0
+            @($before.agents.Values | Where-Object { $_.ContainsKey('src') }).Count | Should -Be 0
             # The run that files them again, a week later in the plan's weeks: it seals the week of the 21st as well.
             $later = [datetimeoffset]'2026-10-06T12:00:00Z'
             & $run $later
@@ -4551,8 +4552,8 @@ Describe 'Eval runs: the usage feed block, read beside the legacy parser (shadow
             # Counted by name once, for the two runs filed again (the two in the open weeks), and not again in the whole counters.
             $after.feed_shadow.by_name['public-results'].files | Should -Be 2
             $after.feed_shadow.compared | Should -Be $before.feed_shadow.compared
-            # What was read in form 2 is read in form 3 now, and nothing is left to read.
-            (@($after.evals.runs.Values | ForEach-Object { $_.f } | Select-Object -Unique) -join ' ') | Should -Be '3'
+            # What was read in form 2 is read in the latest form now, and nothing is left to read.
+            (@($after.evals.runs.Values | ForEach-Object { $_.f } | Select-Object -Unique) -join ' ') | Should -Be '4'
             $after.files_pending | Should -BeLessOrEqual 0
             # 1. Sealed weeks: the week sealed before is untouched, and the weeks sealed by this run are what they are when no run files anything again.
             [IO.File]::ReadAllBytes((Join-Path $archive 'block-2026-09-14.json')) -join ',' | Should -Be ($sealed -join ',')
@@ -4562,7 +4563,7 @@ Describe 'Eval runs: the usage feed block, read beside the legacy parser (shadow
             $refiledDoc = [IO.File]::ReadAllText((Join-Path $dir 'timeline.json'))
             $refiledRows = & $rowsOf $after
             $refiledAgents = $after.agents
-            # The control: the same state, in form 3, and the same run.
+            # The control: the same state, in the latest form, and the same run.
             Remove-Item -LiteralPath $dir -Recurse -Force
             Copy-Item -LiteralPath $kept -Destination (Split-Path -Parent $dir) -Recurse
             & $run $later
@@ -4572,7 +4573,7 @@ Describe 'Eval runs: the usage feed block, read beside the legacy parser (shadow
             $control = Read-TimelineState $statePath
             $refiledRows | Should -Be (& $rowsOf $control)
             $refiledRows | Should -Be $beforeRows
-            # 3. The one new thing is the mark on the entries of the runs filed again, which are those with a row in the open weeks
+            # 3. The one new thing is the source's mark on the entries of the runs filed again, which are those with a row in the open weeks
             # (from the 28th); an entry that only sealed weeks use is as it was. Every other field of an entry is as it was.
             $from = [long](ConvertTo-Epoch '2026-09-28T00:00:00Z')
             $openAgents = @($refiledRows.Split("`n") | Where-Object { [long]$_.Split('|')[0] -ge $from } | ForEach-Object { $_.Split('|')[2] } | Select-Object -Unique)
@@ -4580,10 +4581,77 @@ Describe 'Eval runs: the usage feed block, read beside the legacy parser (shadow
             $before.agents.Count | Should -Be $refiledAgents.Count
             foreach ($aid in $before.agents.Keys) {
                 $now = $refiledAgents[$aid]
-                if ($openAgents -contains $aid) { $now['feed'] | Should -Be 'public-results' } else { $now.ContainsKey('feed') | Should -Be $false }
-                $copy = @{}; foreach ($k in $now.Keys) { if ($k -ne 'feed') { $copy[$k] = $now[$k] } }
+                if ($openAgents -contains $aid) { $now['src'] | Should -Not -BeNullOrEmpty } else { $now.ContainsKey('src') | Should -Be $false }
+                $copy = @{}; foreach ($k in $now.Keys) { if ($k -ne 'src') { $copy[$k] = $now[$k] } }
                 (& $canon $copy) | Should -Be (& $canon $before.agents[$aid])
             }
+        }
+        It 'counts a run for its source once the source has a name, however long after the run was read the name was given' {
+            # The incident: the open weeks' runs were read while their source had no name, and the name was added later, to a
+            # source whose files are not read again. The run's source is the one thing that never changes, so it is kept by key.
+            $dir = New-Dir; $folder = Join-Path $dir 'public'; $export = Join-Path $dir 'export'
+            Write-ShadowFile $folder 'results/r-a/x/a/summary.json' (New-AtSummary 'r-a' '2026-09-30' '09' -Scale 12000)
+            $entry = { param($Name) $e = [pscustomobject]@{ path = $folder }; if ($Name) { $e | Add-Member name $Name }; $e }
+            $configOf = { param($Name) [pscustomobject]@{ key = 'A' * 43; gistId = 'abc'; export = [pscustomobject]@{ dir = $export }; timeline = [pscustomobject]@{ days = 7; evalRuns = @(& $entry $Name) } } }
+            $publish = { param($Id, $Files) }
+            $read = { Get-Content -Raw -LiteralPath (Join-Path $export 'usage-hourly.json') | ConvertFrom-Json -AsHashtable }
+            Invoke-AiUsageTimeline -ConfigDir $dir -Config (& $configOf $null) -Now $script:HourNow -Roots @() -Publish $publish
+            $x = & $read
+            $x.feeds.Count | Should -Be 0
+            $x.logged['2026-09-30T09:00:00Z'] | Should -BeGreaterThan 0
+            # The name is given; the file stays as it was, and is not read again.
+            Invoke-AiUsageTimeline -ConfigDir $dir -Config (& $configOf 'public-results') -Now $script:HourNow.AddMinutes(31) -Roots @() -Publish $publish
+            $y = & $read
+            ($y.feeds.Keys -join ' ') | Should -Be 'public-results'
+            ($y.feeds['public-results'].by_hour.Keys -join ' ') | Should -Be '2026-09-30T09:00:00Z'
+            (& $script:Close $y.feeds['public-results'].by_hour['2026-09-30T09:00:00Z'] $x.logged['2026-09-30T09:00:00Z']) | Should -Be $true
+            # What the logs hold is as it was; the name changes nothing about the points.
+            (($y.logged.Keys | ForEach-Object { "$_=$($y.logged[$_])" }) -join ' ') | Should -Be (($x.logged.Keys | ForEach-Object { "$_=$($x.logged[$_])" }) -join ' ')
+            # A name changed later moves the run to the new name, and no name takes it out of every feed again.
+            Invoke-AiUsageTimeline -ConfigDir $dir -Config (& $configOf 'renamed') -Now $script:HourNow.AddMinutes(62) -Roots @() -Publish $publish
+            $z = & $read
+            ($z.feeds.Keys -join ' ') | Should -Be 'renamed'
+            $z.feeds['renamed'].by_hour.Count | Should -Be 1
+        }
+        It 'files a run read in the form that kept only a name again, for its source, and keeps a run another source filed first' {
+            $dir = New-Dir; $folder = Join-Path $dir 'public'; $export = Join-Path $dir 'export'
+            Write-ShadowFile $folder 'results/r-a/x/a/summary.json' (New-AtSummary 'r-a' '2026-09-30' '09' -Scale 12000)
+            $configOf = { param($Name) $e = [pscustomobject]@{ path = $folder }; if ($Name) { $e | Add-Member name $Name }; [pscustomobject]@{ key = 'A' * 43; gistId = 'abc'; export = [pscustomobject]@{ dir = $export }; timeline = [pscustomobject]@{ days = 7; evalRuns = @($e) } } }
+            $publish = { param($Id, $Files) }
+            Invoke-AiUsageTimeline -ConfigDir $dir -Config (& $configOf $null) -Now $script:HourNow -Roots @() -Publish $publish
+            # The state as form 3 left it (the source had no name then): no source on an entry, every record and source in form 3.
+            $statePath = Join-Path $dir 'timeline-state.json'
+            $st = Read-TimelineState $statePath
+            foreach ($a in $st.agents.Values) { $a.Remove('src'); $a.Remove('feed') }
+            foreach ($r in $st.evals.runs.Values) { $r.f = 3 }
+            foreach ($k in @($st.evals.forms.Keys)) { $st.evals.forms[$k] = 3 }
+            Save-TimelineState $st $statePath
+            Invoke-AiUsageTimeline -ConfigDir $dir -Config (& $configOf 'public-results') -Now $script:HourNow.AddMinutes(31) -Roots @() -Publish $publish
+            $x = Get-Content -Raw -LiteralPath (Join-Path $export 'usage-hourly.json') | ConvertFrom-Json -AsHashtable
+            ($x.feeds['public-results'].by_hour.Keys -join ' ') | Should -Be '2026-09-30T09:00:00Z'
+            (& $script:Close $x.feeds['public-results'].by_hour['2026-09-30T09:00:00Z'] $x.logged['2026-09-30T09:00:00Z']) | Should -Be $true
+            $after = Read-TimelineState $statePath
+            (@($after.evals.runs.Values | ForEach-Object { $_.f } | Select-Object -Unique) -join ' ') | Should -Be '4'
+            # Counted once, in the rows and in the points: the run was filed again, not added.
+            (@($after.rows.Values).Count) | Should -Be (@($st.rows.Values).Count)
+        }
+        It 'says which feed an entry counts for by its source first, by the name an earlier form kept where it has no source, and for no feed otherwise' {
+            $weights = Get-TimelineWeights
+            $at = [long](ConvertTo-Epoch '2026-10-03T22:10:00Z')
+            $row = { param($t, $agent, $points) , @($t, 0, $agent, 0, 0, 1, 1, 0, 0, 0, 1, $points, 0.0, @(), @(), '', '', 0, 0) }
+            $doc = @{ complete = $true; rows = @((& $row $at 0 1.0), (& $row $at 1 2.0), (& $row $at 2 4.0), (& $row $at 3 8.0), (& $row $at 4 16.0), (& $row $at 5 32.0)) }
+            $feeds = @{
+                0 = @{ src = 'k1'; feed = '' }              # a source that has a name now
+                1 = @{ src = 'k2'; feed = '' }              # a source that has none
+                2 = @{ src = ''; feed = 'older-name' }      # filed in form 3: the name it had then
+                3 = @{ src = 'k1'; feed = 'older-name' }    # a source wins over the name an earlier form kept
+                4 = 'plain-name'                            # a name alone, as the call was made before the sources were kept
+                5 = @{ src = 'gone'; feed = '' } }          # a source the settings no longer have
+            $x = Get-UsageHourly -State (New-TimelineState) -Doc $doc -AgentFeeds $feeds -FeedNames @('public-results', 'older-name', 'plain-name') -Now $script:HourNow -Days 7 -Weights $weights -SealedWeeks 0 -SourceNames @{ k1 = 'public-results' }
+            $x.logged['2026-10-03T22:00:00Z'] | Should -Be 63
+            $x.feeds['public-results'].by_hour['2026-10-03T22:00:00Z'] | Should -Be 9
+            $x.feeds['older-name'].by_hour['2026-10-03T22:00:00Z'] | Should -Be 4
+            $x.feeds['plain-name'].by_hour['2026-10-03T22:00:00Z'] | Should -Be 16
         }
         It 'counts the weeks the sealed-week fill filled from the copies it keeps, and only those' {
             $archive = Join-Path (New-Dir) 'archive'
