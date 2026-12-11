@@ -106,7 +106,10 @@ A feed is a results source the collector reads, named in its settings (`timeline
   copies it keeps of each week before it writes the week, and it is 0 where the fill has not run.
 - `by_hour`: the points the source's own runs hold, in the same hours and at the same rule as `logged` (so each hour
   of a feed is part of the same hour of `logged`, never more). A run counts once wherever it sits, for the source that
-  read it first; a run read by a source with no name is in `logged` only.
+  read it first; a run read by a source with no name is in `logged` only. A run belongs to its source, not to the name
+  the source had when the run was read: a source given a name (or a new one) after its runs were read holds all of
+  them in every hour the file covers, as soon as the file is next written. A reader can therefore take a feed to be
+  complete for every hour of `[from, to]` when `complete` is true.
 
 `files`, `mismatched` and `not_compared` count since the collector began to count by source, and start again when the
 collector reads everything again from the start (a rebuild of its state). They say how well the port is working. They
@@ -119,6 +122,7 @@ are not points.
 - The hours of `logged` add up to the unscaled points of the rows and routine runs of the timeline document for the
   same span, with the rules above (the fixture pair checks this to a part in a billion).
 - A week of a feed's `by_hour`, in the reader's own calendar, adds up to the points of that week's eval runs in the
-  same document, where every run belongs to a named source.
+  same document, where every run belongs to a named source. This holds for every week of the file whenever the sources
+  were named: the collector reads the name when it writes the file, never when it read the run.
 - A reader decides for itself how old the file may be before it stops using it, from `generated_at` and its own clock.
 - A reader treats a missing, unreadable, invalid or stale file as "not available" and keeps working without it.

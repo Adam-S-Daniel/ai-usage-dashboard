@@ -764,9 +764,11 @@ $script:EvalTarget = '^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}\z'
 $script:EvalArm = '^[A-Za-z0-9][A-Za-z0-9._-]{0,47}\z'
 # The form rows are filed in. 2: a row's agent entry says what its run tested and in which arm, and a row keeps the
 # dollars its summary records beside its tokens. 3: an agent entry also says which named source filed its run (`feed`,
-# for the account export, docs/ports/account-export.md). A summary filed in an earlier form is filed again as it is read
-# (Add-EvalSummary), and every source is read once more for that (Update-EvalRuns).
-$script:EvalForm = 3
+# the name the source had then). 4: it says which source filed it by the source's key (`src`, whatever its name is or
+# becomes), and the name is looked up when the account export is made (docs/ports/account-export.md): a run read before
+# its source was given a name was left out of every feed for good in form 3. A summary filed in an earlier form is filed
+# again as it is read (Add-EvalSummary), and every source is read once more for that (Update-EvalRuns).
+$script:EvalForm = 4
 # The most dollars one role of one trial is taken to have cost: a figure beyond it is no cost of a call.
 $script:EvalMaxDollars = 10000.0
 # The harness writes three roles, at most 32 calls and under 64 KiB a summary (its USAGE_ROLES, USAGE_MAX_CALLS and
@@ -1609,8 +1611,13 @@ function Add-EvalSummary {
                 if ($sum.target) { $State.agents[$aid]['subject'] = $sum.subject; $State.agents[$aid]['target'] = $sum.target }
                 if ($sum.arm) { $State.agents[$aid]['arm'] = $sum.arm }
             }
-            # Which named source filed it, for the account export: the first to, since a run counts once wherever it sits.
-            if ($FeedName -and -not $State.agents[$aid]['feed']) { $State.agents[$aid]['feed'] = $FeedName }
+            # Which source filed it, for the account export: the first to, since a run counts once wherever it sits, named
+            # or not (a source with no name leaves the run in no feed, and a second source does not take it). The source
+            # is kept by its key, so a name given to it later counts its runs too (Get-UsageHourly looks the name up).
+            # An entry marked in form 3 by a name alone belongs to the source that has the name; another source reading
+            # it does not take it.
+            $entry = $State.agents[$aid]
+            if ($Source -and -not $entry['src'] -and (-not $entry['feed'] -or $entry['feed'] -ceq $FeedName)) { $entry['src'] = $Source }
             $key = "$($row.bucket)|$sid|$aid|$($row.model)|$($row.effort)|0"
             Add-RowTokens $State $key $row.k ([int]$row.n)
             $record.r[$key] = @([long]$row.n) + $row.k
@@ -3783,8 +3790,9 @@ function ConvertTo-TimelineDocument {
                 # Only an eval harness's role says so (see Add-EvalSummary); a subagent, like every older document, leaves it out.
                 if (Get-Key $a 'harness') {
                     $agents[$agents.Count - 1]['harness'] = $true
-                    # The source's name goes to the caller (the account export), never into the document.
-                    if ($null -ne $AgentFeeds -and (Get-Key $a 'feed')) { $AgentFeeds[$agents.Count - 1] = [string]$a['feed'] }
+                    # The source (its key, and the name an earlier form kept) goes to the caller (the account export), never
+                    # into the document.
+                    if ($null -ne $AgentFeeds -and ((Get-Key $a 'src') -or (Get-Key $a 'feed'))) { $AgentFeeds[$agents.Count - 1] = @{ src = [string](Get-Key $a 'src'); feed = [string](Get-Key $a 'feed') } }
                     # What its run tested, and in which arm, where the summary said: names like any other, so in the
                     # encrypted document only.
                     foreach ($name in 'subject', 'target', 'arm') { if (Get-Key $a $name) { $agents[$agents.Count - 1][$name] = [string]$a[$name] } }
@@ -4181,12 +4189,22 @@ function Get-SealedFillCount([string]$ArchiveDir) {
 # table's dollars a point, spread evenly over the five-minute buckets it ran in (at most 288), as `entries()` does. What
 # the page infers from the meter is no part of the document and is not here. A row the table does not price, and a
 # routine run with no cost, add nothing. Routine runs are in no feed. $AgentFeeds maps an agent's place in the document
-# to its source's name (ConvertTo-TimelineDocument).
+# to its source (ConvertTo-TimelineDocument): `@{ src = <the source's key>; feed = <the name an earlier form kept> }`, or
+# the source's name alone. $SourceNames maps each source's key to the name it has now, and the name is looked up here, at
+# the file's making, so a run counts for its source whenever the source was named (a source with no name has no entry).
+# An entry that has only the older name counts under it; one with a source counts under that source's name now.
 function Get-UsageHourly {
-    param($State, $Doc, [hashtable]$AgentFeeds, [string[]]$FeedNames, [datetimeoffset]$Now, [int]$Days, $Weights, [int]$SealedWeeks)
+    param($State, $Doc, [hashtable]$AgentFeeds, [string[]]$FeedNames, [datetimeoffset]$Now, [int]$Days, $Weights, [int]$SealedWeeks, [hashtable]$SourceNames = @{})
     $logged = @{}
     $feeds = @{}
     foreach ($name in $FeedNames) { $feeds[$name] = @{} }
+    $feedOf = {
+        param($Mark)
+        if ($Mark -is [string]) { return $Mark }
+        $src = [string]$Mark['src']
+        if ($src) { return $SourceNames[$src] }
+        [string]$Mark['feed']
+    }
     foreach ($r in $Doc.rows) {
         $points = $r[11]
         if ($null -eq $points) { continue }
@@ -4195,7 +4213,8 @@ function Get-UsageHourly {
         $logged[$hour] = [double]$logged[$hour] + [double]$points
         $ai = [int]$r[2]
         if ($ai -ge 0 -and $AgentFeeds.ContainsKey($ai)) {
-            $by = $feeds[$AgentFeeds[$ai]]
+            $feed = & $feedOf $AgentFeeds[$ai]
+            $by = if ($feed) { $feeds[$feed] }
             if ($null -ne $by) { $by[$hour] = [double]$by[$hour] + [double]$points }
         }
     }
@@ -4242,7 +4261,10 @@ function Export-UsageHourly {
     if ($dir -isnot [string] -or -not $dir -or -not [IO.Path]::IsPathRooted($dir)) { return }
     try {
         $names = @($Roots | Where-Object { Get-Key $_ 'feed_name' } | ForEach-Object { [string]$_.feed_name })
-        $table = Get-UsageHourly -State $State -Doc $Doc -AgentFeeds $AgentFeeds -FeedNames $names -Now $Now -Days $Days -Weights $Weights -SealedWeeks (Get-SealedFillCount $ArchiveDir)
+        # Each source's name as the settings give it now, by the source's key: what a run was filed under then does not matter.
+        $sourceNames = @{}
+        foreach ($root in @($Roots | Where-Object { (Get-Key $_ 'feed_name') -and (Get-Key $_ 'key') })) { $sourceNames[[string]$root.key] = [string]$root.feed_name }
+        $table = Get-UsageHourly -State $State -Doc $Doc -AgentFeeds $AgentFeeds -FeedNames $names -Now $Now -Days $Days -Weights $Weights -SealedWeeks (Get-SealedFillCount $ArchiveDir) -SourceNames $sourceNames
         $json = $table | ConvertTo-Json -Depth 6 -Compress
         $null = [IO.Directory]::CreateDirectory($dir)
         $path = Join-Path $dir 'usage-hourly.json'
