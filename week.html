@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-yIEDRHsu+gMOkbOE2RJLfwYzIwmW5mZRX2qD+U+m7Dk=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-0wLWkCFIYqz8cnATzuYjHQSfFJ+b4Awn+MwcdNAM0TM=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -938,6 +938,9 @@ function groups(dim, all) {
   if (!made.has(dim)) made.set(dim, makeGroups(dim, all));
   return made.get(dim);
 }
+// A slice with two or more groups that name nothing ("No version loaded", "Not recorded", ...) cannot tell them apart in
+// one gray, and they mean different things, so each takes a series look of its own; a lone one stays the neutral gray.
+const manyBare = (keys, isBare) => keys.filter(isBare).length > 1;
 function makeGroups(dim, all) {
   const order = Object.hasOwn(ORDERS, dim) ? ORDERS[dim] : null;
   const total = new Map();
@@ -967,7 +970,7 @@ function makeGroups(dim, all) {
     const when = new Map();
     for (const e of all) if (!e.inferred && e.session?.guide_at != null) when.set(keyOf(e, dim), e.session.guide_at);
     const keys = inOrder(byUse, { rest: (a, b) => (when.get(a) ?? Infinity) - (when.get(b) ?? Infinity) || compareText(a, b), last: NOTHING });
-    const own = made(byUse.filter((k) => !NOTHING.includes(k)));
+    const own = made(byUse.filter((k) => !NOTHING.includes(k) || manyBare(byUse, (x) => NOTHING.includes(x))));
     named = keys.map((k) => [k, k.startsWith(PUB) ? fPublished(Number(k.slice(PUB.length))) : k, ...(own.get(k) || [])]);
   }
   // What was tested, by arm: by use like any names, then the runs that name no target, then all that is no eval run.
@@ -996,7 +999,7 @@ function makeGroups(dim, all) {
     // Under Routine, the entrypoint labels stand after the routines that have names and before the groups that name nothing.
     const labels = dim === "routine" ? inOrder(new Set(all.filter((e) => !e.inferred && !e.routine && isEntry(e.parent)).map((e) => entryLabel(e.parent)))).filter((k) => !NOTHING.includes(k)) : [];
     const keys = order ? inOrder(byUse, order) : inOrder(byUse, { rest: (a, b) => byUse.indexOf(a) - byUse.indexOf(b), last: labels.concat(NOTHING) });
-    const own = made(byUse.filter((k) => !/^No[t ]/.test(k)));
+    const own = made(byUse.filter((k) => !/^No[t ]/.test(k) || manyBare(byUse, (x) => /^No[t ]/.test(x))));
     named = keys.map((k) => [k, k, ...(own.get(k) || [])]);
   }
   // A group with no look of its own names nothing (no project, no routine): the neutral color, told apart by pattern.

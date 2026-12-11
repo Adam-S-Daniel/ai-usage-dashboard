@@ -2397,6 +2397,12 @@ test("the week can be sliced by whether the guidance loaded, its version and whe
   assert.deepEqual(labels("guide"), ["Current", "Installed at start", "Missing", "Not recorded"]);
   assert.deepEqual(labels("gver"), ["aaaa1111", "bbbb2222", "No version loaded", "Not recorded"]);
   assert.match(labels("gpub")[0], /^Sep 25, 2026, 8:00\sAM$/);
+  // Two groups that name nothing are told apart by color, not one gray; a lone one stays gray.
+  const colors = (dim) => plain(p.run(`groups(${JSON.stringify(dim)}, state.all).filter((g) => !g.hatch).map((g) => [g.label, g.color])`));
+  const bare = colors("gver").filter(([l]) => l === "No version loaded" || l === "Not recorded").map(([, c]) => c);
+  assert.equal(new Set(bare).size, 2);
+  assert.ok(bare.every((c) => c !== "var(--other)"));
+  assert.equal(colors("guide").find(([l]) => l === "Not recorded")[1], "var(--other)");
   click(p, { dim: "gver" });
   assert.match(p.app(), /aaaa1111/);
   assert.throws(() => p.run("validate(input)", { ...d, sessions: [{ ...base, guide_at: "x" }] }), /malformed/);
