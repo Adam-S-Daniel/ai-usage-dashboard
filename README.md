@@ -93,7 +93,7 @@ It invokes no model and spends no usage. `collector/Timeline.psm1` reads files o
 | Cloud, inferred | the meter rose beyond the logs within 15 minutes of a cloud session's event in the clone's `events/`, and no session could be named. A trace from a time when that session's log was known to hold everything the service counted for it does not count: that session used nothing the log lacks | low |
 | Chats or other apps, inferred | the meter rose with no such trace: claude.ai or desktop chats, another device, or error in the weights | low |
 
-Each numbered rise on the climb says what the meter's rise was made of: the session or routine that took at least half of it, else how many shared it and the largest, or, when more than half has no log, whether it is cloud use with no log (inferred) or of unknown source. claude.ai chat and other devices leave no log, so they are never told apart.
+Each numbered rise on the usage chart says what the meter's rise was made of: the session or routine that took at least half of it, else how many shared it and the largest, or, when more than half has no log, whether it is cloud use with no log (inferred) or of unknown source. claude.ai chat and other devices leave no log, so they are never told apart.
 
 The routine and inferred-cloud rows exist only as far as the `meterHistory` clone is a usage-events clone. Codex use is not on this page.
 

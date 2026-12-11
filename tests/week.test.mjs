@@ -234,6 +234,31 @@ test("the projection carries the week's average pace to the reset, or to when it
   assert.equal(run(1, 3600), null);
 });
 
+test("after a manual reset the projection is paced from the reset, not from Monday", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const W0 = 1000000, run = (used, at, resets) => plain(p.run("projection(input, input.at)", { used, at, resets, week: { start: W0, end: W0 + 7 * 86400 } }));
+  // Reset 3.5 days in; 12 hours later the meter reads 6: that is 12 a day, not 6 over the 4 days since Monday.
+  const r = W0 + 3.5 * 86400;
+  assert.deepEqual(run(6, r + 43200, [r]), { atReset: 6 + 12 * 3, full: null });
+  // Less than six hours since the reset: too early to project.
+  assert.equal(run(2, r + 5 * 3600, [r]), null);
+  // The meter's own weekly roll-over, at the first reading of the week, is not a manual reset.
+  assert.deepEqual(run(20, W0 + 86400, [W0 + 300]), { atReset: 140, full: W0 + 5 * 86400 });
+});
+
+test("#demo's usage chart marks a manual reset, restarts the line, and has a key for every line", async () => {
+  const p = await boot({ hash: "#demo" });
+  const html_ = p.app();
+  assert.match(html_, /<h2>Usage <span class="sub">% of week<\/span><\/h2>/);
+  assert.doesNotMatch(html_, /The climb/);
+  assert.match(html_, /Reset · /);
+  const key = html_.match(/<ul class="key"[\s\S]*?<\/ul>/)[0];
+  for (const text of ["Account meter", "Even pace", "Meter reset", "Latest reading", "Colored areas"]) assert.ok(key.includes(text), text);
+  // The red line is cut at the reset, not drawn down to the new reading with a connector.
+  const reds = html_.match(/<path d="([^"]*)" fill="none" stroke="var\(--mark\)" stroke-width="2.6"/)[1];
+  assert.ok((reds.match(/M/g) || []).length >= 2);
+});
+
 const click = (p, dataset, tag = "button") => p.listeners["doc:click"] ? p.listeners["doc:click"]({ target: { closest: () => ({ dataset, matches: (q) => q === tag }) } })
   : p.listeners.click({ target: { closest: () => ({ dataset, matches: (q) => q === tag }) } });
 
@@ -761,10 +786,10 @@ test("the zoom names its date and Eastern, and its gridlines fall on round Easte
   assert.deepEqual(hours.filter((h) => h % 2 !== 0), []);
 });
 
-test("rate comes before the climb, the zoom is its own marked section, and the old figures are gone", async () => {
+test("rate comes before usage, the zoom is its own marked section, and the old figures are gone", async () => {
   const p = await boot({ file: seal(doc()) });
   const html_ = p.app();
-  assert.ok(html_.indexOf(">Rate ") < html_.indexOf(">The climb "));
+  assert.ok(html_.indexOf(">Rate ") < html_.indexOf(">Usage "));
   assert.match(html_, /class="zoom" id="drill"/);
   assert.doesNotMatch(html_, />ZOOM<\/text>|class="sel"/);
   assert.doesNotMatch(html_, /Against even pace|>Used</);
