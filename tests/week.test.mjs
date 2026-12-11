@@ -1656,6 +1656,21 @@ test("sessions that share a name are told apart by their ids, and a session's na
   assert.match(p.app(), /&lt;img src=x onerror=1&gt; · aaaa1111/);
 });
 
+test("Top work reads the same numbers and names as the session Totals: what the meter paid out, with ids when titles repeat", async () => {
+  const d = doc({ meter: [[T - 2 * H, 10, 1, RESET], [T - H, 12, 1, RESET]] });
+  d.sessions = [{ ...d.sessions[0], id: "aaaa1111", key: "k1", title: "Same title", prs: [] }, { ...d.sessions[0], id: "bbbb2222", key: "k2", title: "Same title", prs: [] }];
+  d.rows = [row(T - 2 * H + 300, 2), row(T - 2 * H + 600, 2)];
+  d.rows[1][1] = 1;
+  const p = await boot({ file: seal(d) });
+  click(p, { dim: "session" });
+  const num = (html) => [...html.matchAll(/<span class="what">(?:<[^>]*>)*([^<]*)<\/span>[\s\S]*?<span class="num">([^<]*)<\/span>/g)].map((m) => [m[1], m[2]]);
+  const top = num(p.run("topList(state.model)"));
+  // The meter's 2-point rise is paid to the earlier call first; one shared scale would have split it evenly.
+  assert.deepEqual(top, [["Same title · aaaa1111", "2.0%"]]);
+  const totals = num(p.app().match(/<h2>Totals <span class="sub">week, % of meter<\/span><\/h2>[\s\S]*?<\/ul>/)[0]);
+  assert.deepEqual(totals.filter(([name]) => name.startsWith("Same title")), top);
+});
+
 test("a slice with more groups than the legend holds keeps the largest, the one shown alone and the inferred ones", async () => {
   const d = doc();
   d.sessions = Array.from({ length: 30 }, (_, i) => ({ ...d.sessions[0], id: "s" + i, key: "k" + i, title: "Work " + i, prs: [] }));
