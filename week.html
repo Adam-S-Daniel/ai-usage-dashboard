@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-z6nJPu6irljfukZNsl14udzIp8tM4QXL+JC2aab+yJ4=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-yIEDRHsu+gMOkbOE2RJLfwYzIwmW5mZRX2qD+U+m7Dk=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -161,6 +161,11 @@ svg text.what{font:italic 12px var(--text);paint-order:stroke;stroke:var(--sheet
 .sw{display:inline-block;width:16px;height:16px;border-radius:3px;margin-right:6px;vertical-align:-3px;flex:0 0 auto}
 /* Diagonal stripes mean inferred use, and no series pattern is one. */
 .sw.hatch,.share i.hatch{background-image:repeating-linear-gradient(45deg,transparent 0 2px,var(--sheet) 2px 4px)}
+/* The key under the usage chart: one swatch per line or mark that is drawn, in the chart's own strokes. */
+.key{display:flex;flex-wrap:wrap;gap:6px 18px;margin:8px 0 0;padding:0;list-style:none;font:12px/1.4 var(--text);color:var(--ink2)}
+.key li{display:flex;align-items:center;gap:6px;min-height:20px}
+.key svg{width:30px;height:14px;flex:0 0 auto;overflow:visible}
+.key .sw{margin:0}
 .looks{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px;font:12px var(--display);text-transform:uppercase;letter-spacing:.08em;color:var(--ink2)}
 .looks button{min-height:44px;font-size:12px}
 /* A tile is 8px: it is centered on a bar, and made smaller for the thinner bars of nested lines. */
@@ -1339,10 +1344,15 @@ function duetBlock(d, open = false) {
     <p class="sub">Duet’s logged tokens at list prices${scaled ? ", scaled by Duet’s own reading for the total (each piece of work is at list prices)" : ""}. Not counted in any percentage on this page, or in the scaling. The credit covers most Duet work, not all, so some of this may still have used plan limits.</p>`;
 }
 
+// The meter's own weekly roll-over shows up as a "reset" at the first reading of a week; a manual reset is one later.
+const manualResets = (m) => (m.resets || []).filter((t) => t - m.week.start > HOUR);
+
 // Where the week is heading if the rest of it goes like the part so far.
+// After a manual reset the meter starts over at zero, so the rate is measured from the reset, never from Monday.
 function projection(m, now) {
-  if (m.used == null || now >= m.week.end || m.at - m.week.start < 6 * HOUR || now - m.at > 6 * HOUR) return null;
-  const rate = m.used / (m.at - m.week.start);
+  const from = manualResets(m).pop() ?? m.week.start;
+  if (m.used == null || now >= m.week.end || m.at - from < 6 * HOUR || now - m.at > 6 * HOUR) return null;
+  const rate = m.used / (m.at - from);
   const atReset = m.used + rate * (m.week.end - m.at);
   return { atReset, full: atReset > 100 ? m.at + (100 - m.used) / rate : null };
 }
@@ -1724,7 +1734,25 @@ function riseList() {
   return `<ul class="bars risers">${state.rises.map((p, i) => `<li><button data-rise="${i}"><span class="mark">${i + 1}</span><span class="what">${esc(p.what)}</span><span class="when">${esc(fShort(p.from))}</span><span class="num">+${p.up}%</span></button></li>`).join("")}</ul>`;
 }
 
-// The week's two charts: rate first, then the climb. They only show; the zoom section has its own time controls.
+// What every line and mark of the usage chart means, listing only what this chart draws.
+function climbKey(m, ahead, resets, has) {
+  const line = (extra, y = 7) => `<svg viewBox="0 0 30 14" aria-hidden="true"><line x1="1" x2="29" y1="${y}" y2="${y}" ${extra}/></svg>`;
+  const items = [];
+  if (m.meter.length) items.push([line(`stroke="var(--mark)" stroke-width="2.6"`), "Account meter, as the service reports it"]);
+  items.push([line(`stroke="var(--ink2)" stroke-width="1" stroke-dasharray="5 5"`), resets.length ? "Even pace: a week spent evenly, started again at each reset" : "Even pace: a week spent evenly"]);
+  if (has.fable) items.push([line(`stroke="var(--ink2)" stroke-width="1.4" stroke-dasharray="1.5 3"`), "Fable’s own weekly meter"]);
+  if (has.gaps) items.push([line(`stroke="var(--mark)" stroke-width="1.2" stroke-dasharray="2 4" opacity=".7"`), "No readings in between: the meter there is not known"]);
+  if (resets.length) items.push([line(`stroke="var(--mark)" stroke-width="1" stroke-dasharray="2 3" transform="rotate(90 15 7)"`), "Meter reset: the meter and the colored areas start again from 0"]);
+  if (ahead) items.push([`<svg viewBox="0 0 30 14" aria-hidden="true"><line x1="1" x2="23" y1="7" y2="7" stroke="var(--mark)" stroke-width="1.6" stroke-dasharray="7 4"/><circle cx="25" cy="7" r="3.5" fill="var(--sheet)" stroke="var(--mark)" stroke-width="1.6"/></svg>`, ahead.full ? "Projection: where the week goes if the rest is like the part since the last reset; it fills up" : "Projection: where the week ends if the rest is like the part since the last reset"]);
+  if (m.at != null) items.push([`<svg viewBox="0 0 30 14" aria-hidden="true"><circle cx="15" cy="7" r="5" fill="var(--mark)" stroke="var(--sheet)" stroke-width="2"/></svg>`, "Latest reading"]);
+  if (state.rises?.length) items.push([`<svg viewBox="0 0 30 14" aria-hidden="true"><circle cx="15" cy="7" r="7" fill="var(--ink)"/></svg>`, "Steepest climbs, numbered: tap one to see what was in it"]);
+  items.push([`<span class="sw" style="background:linear-gradient(90deg,var(--c0) 33%,var(--c1) 33% 66%,var(--c2) 66%)"></span>`, "Colored areas: what the meter’s rise was made of, colored as in the legend of the slice"]);
+  if (m.inferred > 0 || m.traced > 0) items.push([`<span class="sw hatch" style="background-color:var(--other)"></span>`, "Hatched: meter rise no log explains (inferred)"]);
+  if (m.before > 0 && !filtered()) items.push([`<span class="sw" style="background:var(--rule)"></span>`, "Plain gray: use from before the first reading on record"]);
+  return `<ul class="key" aria-label="What the lines and marks mean">${items.map(([i, t]) => `<li>${i}${esc(t)}</li>`).join("")}</ul>`;
+}
+
+// The week's two charts: rate first, then the usage chart. They only show; the zoom section has its own time controls.
 function weekCharts(m) {
   // The overlay has a second axis on the right. Both charts make room for it, so their days stay in line.
   const R = state.rateBy === "both" ? 32 : 8;
@@ -1773,14 +1801,19 @@ function weekCharts(m) {
   let c = defs() + dayAxis(week, x, CH, W);
   for (const v of [0, 25, 50, 75, 100]) c += `<line x1="${L}" x2="${W - R}" y1="${cy(v)}" y2="${cy(v)}" stroke="var(--rule2)"/><text x="${L - 4}" y="${cy(v) + 4}" text-anchor="end">${v}</text>`;
   c += climbAreas(m, x, cy);
-  c += `<line x1="${x(week.start)}" y1="${cy(0)}" x2="${x(week.end)}" y2="${cy(100)}" stroke="var(--ink2)" stroke-width="1" stroke-dasharray="5 5"/>`;
+  // Even pace: from Monday, and again from each manual reset, which zeroes the meter while the week still ends on schedule.
+  const resets = manualResets(m), edges = [week.start, ...resets, week.end];
+  let pace = "";
+  for (let i = 0; i < edges.length - 1; i++) pace += `M${x(edges[i]).toFixed(1)} ${cy(0).toFixed(1)}L${x(edges[i + 1]).toFixed(1)} ${cy(i + 2 < edges.length ? (100 * (edges[i + 1] - edges[i])) / (week.end - edges[i]) : 100).toFixed(1)}`;
+  c += `<path d="${pace}" fill="none" stroke="var(--ink2)" stroke-width="1" stroke-dasharray="5 5"/>`;
   const path = (col) => {
     let d = "", gaps = "", last = null;
     for (const v of m.meter) {
       if (v[col] == null) continue;
-      const px = x(v[0]).toFixed(1), py = cy(v[col]).toFixed(1), open = !last || v[0] - last.t > 2 * HOUR;
-      // Where readings are missing, a faint connector says the line between is not known.
-      if (last && open) gaps += `M${last.x} ${last.y}L${px} ${py}`;
+      const px = x(v[0]).toFixed(1), py = cy(v[col]).toFixed(1), cut = last && resets.some((t) => t > last.t && t <= v[0]);
+      const open = !last || cut || v[0] - last.t > 2 * HOUR;
+      // Where readings are missing, a faint connector says the line between is not known. A reset starts a new line instead.
+      if (last && open && !cut) gaps += `M${last.x} ${last.y}L${px} ${py}`;
       d += open ? `M${px} ${py}` : `H${px}V${py}`;
       last = { t: v[0], x: px, y: py };
     }
@@ -1790,6 +1823,10 @@ function weekCharts(m) {
   c += `<path d="${fable.d}" fill="none" stroke="var(--ink2)" stroke-width="1.4" stroke-dasharray="1.5 3"/>`;
   c += `<path d="${all.gaps}" fill="none" stroke="var(--mark)" stroke-width="1.2" stroke-dasharray="2 4" opacity=".7"/>`;
   c += `<path d="${all.d}" fill="none" stroke="var(--mark)" stroke-width="2.6" stroke-linejoin="round"/>`;
+  for (const t of resets) {
+    const rx = x(t), right = rx > (L + W - R) / 2;
+    c += `<line x1="${rx.toFixed(1)}" x2="${rx.toFixed(1)}" y1="${cy(100)}" y2="${cy(0)}" stroke="var(--mark)" stroke-width="1" stroke-dasharray="2 3"/><text x="${(right ? rx - 5 : rx + 5).toFixed(1)}" y="${cy(100) - 2}" text-anchor="${right ? "end" : "start"}" style="paint-order:stroke;stroke:var(--sheet);stroke-width:4px">Reset · ${esc(fStamp(t).replace(/, \w{3} \d+/, ""))}</text>`;
+  }
   if (ahead) {
     const endT = ahead.full ?? week.end, endV = Math.min(100, ahead.atReset);
     c += `<line x1="${x(m.at)}" y1="${cy(m.used)}" x2="${x(endT)}" y2="${cy(endV)}" stroke="var(--mark)" stroke-width="1.6" stroke-dasharray="7 4"/><circle cx="${x(endT)}" cy="${cy(endV)}" r="3.5" fill="var(--sheet)" stroke="var(--mark)" stroke-width="1.6"/><text x="${Math.min(W - R, x(endT) + 4)}" y="${cy(endV) - 9}" text-anchor="end">${ahead.full ? "full " + esc(fShort(ahead.full)) : "→ " + ahead.atReset.toFixed(0) + "%"}</text>`;
@@ -1816,8 +1853,8 @@ function weekCharts(m) {
   const unit = state.rateBy === "both" ? "% per hour, day" : "% per " + state.rateBy;
   return `<div class="ratehead"><h2>Rate <span class="sub">${unit}</span></h2><div role="group" aria-label="Rate by">${toggles}</div></div>
     <div class="plot"><svg class="pick" data-by="${state.rateBy}" tabindex="0" viewBox="0 -16 ${W} ${RH + 38}" height="${RH + 38}" role="img" aria-label="Usage rate, ${unit}">${r}</svg><div class="readout" aria-live="polite"></div></div>
-    <h2>The climb <span class="sub">% of week</span></h2>
-    <div class="plot"><svg class="pick" tabindex="0" viewBox="0 -12 ${W} ${CH + 34}" height="${CH + 34}" role="img" aria-label="Cumulative use through the week against an even pace">${c}</svg><div class="readout" aria-live="polite"></div></div>${W < 640 ? riseList() : ""}`;
+    <h2>Usage <span class="sub">% of week</span></h2>
+    <div class="plot"><svg class="pick" tabindex="0" viewBox="0 -12 ${W} ${CH + 34}" height="${CH + 34}" role="img" aria-label="Usage through the week against an even pace">${c}</svg><div class="readout" aria-live="polite"></div></div>${climbKey(m, ahead, resets, { gaps: !!all.gaps, fable: !!fable.d })}${W < 640 ? riseList() : ""}`;
 }
 
 // The meter's rise this week, split the way the climb draws it: each part carries the entry that explains it.
@@ -3237,11 +3274,14 @@ function demo(at = Date.now()) {
     }
   }
   const meter = [];
-  let used = 0, exact = 0, next = 0;
+  let used = 0, exact = 0, next = 0, pressed = false;
+  // A manual weekly reset a day and a half ago: the meter drops to zero while the week keeps its end.
+  const resetAt = now - 36 * HOUR;
   const sorted = [...rows].sort((a, b) => a[0] - b[0]);
   for (let t = now - 9 * 86400; t <= now; t += 900) {
     const reset = t < end - WEEK ? end - WEEK : end;
     if (meter.length && meter[meter.length - 1][3] !== reset) exact = 0;
+    if (!pressed && t >= resetAt) { pressed = true; exact = 0; }
     while (next < sorted.length && sorted[next][0] < t) exact += sorted[next++][11] * 1.25;
     used = Math.min(100, Math.floor(exact));
     meter.push([t, used, Math.floor(used / 3), reset]);
