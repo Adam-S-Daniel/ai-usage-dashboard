@@ -3031,11 +3031,12 @@ test("looks: shimmer on a device set to reduce motion says why nothing moves", a
   assert.doesNotMatch(p.run("lookRow()"), /Reduce Motion/);
 });
 
-test("looks: gleams, waves and ripples, each in several directions and speeds, all running one way", async () => {
+test("looks: gleams, waves, ripples, comets, scans and spots, each in several directions and speeds, all running one way", async () => {
   const p = await boot({ file: seal(doc()) });
   const all = plain(p.run("MOTIONS"));
   assert.equal(new Set(all.map((m) => JSON.stringify(m))).size, all.length);
-  for (const kind of ["gleam", "wave", "ripple"]) {
+  assert.equal(all.length, 48);
+  for (const kind of ["gleam", "wave", "ripple", "comet", "scan", "spot"]) {
     const some = all.filter((m) => m.kind === kind);
     // None turns back and forth: the owner found that distracting.
     assert.deepEqual([...new Set(some.map((m) => m.bounce))], [false]);
@@ -3064,7 +3065,16 @@ test("looks: the shimmer moves only what the GPU composites, so nothing repaints
   for (const [, from, to] of p.run("motionCss()").matchAll(/@keyframes mv-t\d+\{from\{transform:translate\(([^)]*)\)\}to\{transform:translate\(([^)]*)\)\}\}/g)) {
     assert.equal(from, "0,0");
     const [x, y] = to.split(",").map(parseFloat);
-    assert.ok([96, 32].some((period) => Math.abs(Math.hypot(x, y) - period) < 0.01), to);
+    // A spot's grid of lights moves one cell, both ways on a slant.
+    assert.ok([96, 32, Math.hypot(96, 96)].some((period) => Math.abs(Math.hypot(x, y) - period) < 0.01), to);
+  }
+  // A chart's light strips move by transform and opacity alone, and each is small: a strip, a spot or a ring.
+  p.ctx.document.createElement = () => ({ style: {} });
+  for (let i = 0; i < 48; i++) {
+    const [, look, go] = p.run(`stripOf({ motion: ${i}, lag: 0.3 }, 360, 200)`);
+    for (const f of go.frames) assert.deepEqual(Object.keys(f).filter((k) => k !== "transform" && k !== "opacity"), [], `motion ${i}`);
+    const [w, h] = [/width:([\d.]+)px/, /height:([\d.]+)px/].map((r) => Number(r.exec(look)[1]));
+    assert.ok(Math.min(w, h) <= 150, `motion ${i}: ${w}x${h}`);
   }
 });
 
@@ -3075,8 +3085,9 @@ test("looks: the series colors that stay still are the most distinct few, farthe
   assert.deepEqual(plain(p.run("[...STILL_COLORS]")), still);
   assert.ok(apartAtLeast >= 2 * paletteAtLeast, `${apartAtLeast} against ${paletteAtLeast}`);
   assert.ok(colorBlindAtLeast >= 5, `under color blindness: ${colorBlindAtLeast}`);
-  for (const i of still) assert.equal(p.run(`motionOf({ color: "var(--s${i}" + ")", pat: "" })`), null);
-  assert.notEqual(p.run(`motionOf({ color: "var(--s1)", pat: "" })`), null);
+  const moved = plain(p.run(`assignMotions(input.map((i, n) => ({ key: "k" + n, color: "var(--s" + i + ")", pat: "" })), new Map()).map((g) => motionOf(g))`, still.concat([1])));
+  assert.deepEqual(moved.slice(0, still.length), still.map(() => null));
+  assert.notEqual(moved[still.length], null);
 });
 
 test("the page's script declares each function once, so none silently takes another's place", () => {
@@ -3084,12 +3095,47 @@ test("the page's script declares each function once, so none silently takes anot
   assert.deepEqual(names.filter((n, i) => names.indexOf(n) !== i), []);
 });
 
+test("looks: a slice's largest groups move, each its own way, set apart from its neighbors, in every place", async () => {
+  const p = await boot({ file: seal(doc()) });
+  // Thirty groups, the n-th used n times; group 7 wears a still color and group 3 the neutral one.
+  const free = [0, 1, 3, 4, 5, 7, 8, 11, 12, 14, 15, 16, 17, 19, 20, 21, 22, 23];
+  const list = Array.from({ length: 30 }, (_, n) => ({ key: "k" + n, color: n === 7 ? "var(--s2)" : n === 3 ? "var(--other)" : `var(--s${free[n % free.length]})`, pat: n >= free.length ? "dots" : "" }));
+  const total = Array.from({ length: 30 }, (_, n) => ["k" + n, n]);
+  const got = plain(p.run(`assignMotions(input.list, new Map(input.total), { movers: 12, kinds: "all" })`, { list, total }));
+  const moving = got.filter((g) => Number.isInteger(g.motion));
+  // The twelve largest that can move: 29 down to 18.
+  assert.deepEqual(moving.map((g) => g.key), Array.from({ length: 12 }, (_, n) => "k" + (18 + n)));
+  assert.equal(new Set(moving.map((g) => g.motion)).size, 12);
+  const kinds = plain(p.run("MOTIONS"));
+  for (let n = 1; n < moving.length; n++) {
+    const a = kinds[moving[n - 1].motion], b = kinds[moving[n].motion];
+    assert.notEqual(a.kind, b.kind, `neighbors ${n - 1} and ${n}`);
+    assert.ok(Math.abs(moving[n - 1].lag - moving[n].lag) > 0.2, `lags ${n - 1} and ${n}`);
+  }
+  // The classic set uses only gleams, waves and ripples; fewer movers move fewer.
+  const classic = plain(p.run(`assignMotions(input.list, new Map(input.total), { movers: 4, kinds: "classic" })`, { list, total })).filter((g) => Number.isInteger(g.motion));
+  assert.equal(classic.length, 4);
+  assert.deepEqual([...new Set(classic.map((g) => kinds[g.motion].kind))].sort(), ["gleam", "ripple", "wave"]);
+  // Who moves is worked out over all the use on record, so a filter changes nothing.
+  click(p, { look: "shimmer" });
+  const movers = () => plain(p.run("groups(state.dim, state.all).filter((g) => motionOf(g) !== null).map((g) => [g.key, g.motion])"));
+  const before = movers();
+  assert.ok(before.length > 0);
+  p.run("state.filters[state.dim] = groups(state.dim, state.all)[0].key; render()");
+  assert.deepEqual(movers(), before);
+  // The lab's number of moving groups is saved, and hands out motions again.
+  p.listeners.change({ target: { dataset: { lab: "movers" }, value: "4" } });
+  assert.equal(JSON.parse(p.store.get("motionLab")).movers, 4);
+  assert.ok(movers().length <= 4);
+  assert.match(p.app(), /data-lab="engine"/);
+});
+
 test("looks: a swatch moves only with Shimmer on, and inferred or neutral groups never", async () => {
   const p = await boot({ file: seal(doc()) });
-  const g = `{ color: "var(--s3)", pat: "dots" }`;
+  const g = `{ color: "var(--s3)", pat: "dots", motion: 5, lag: 0.5 }`;
   assert.doesNotMatch(p.run(`sw(${g})`), /\bmv\b/);
   click(p, { look: "shimmer" });
-  assert.match(p.run(`sw(${g})`), /class="sw pt-dots mv mv-\d+"/);
+  assert.match(p.run(`sw(${g})`), /class="sw pt-dots mv mv-5" style="background-color:var\(--s3\);--mvo:[\d.]+s"/);
   assert.equal(p.run(`motionOf({ color: "var(--other)" })`), null);
   assert.equal(p.run(`motionOf({ color: "var(--s2)", pat: "dots" })`), null);
   assert.equal(p.run(`motionOf({ color: "var(--c1)", hatch: true })`), null);

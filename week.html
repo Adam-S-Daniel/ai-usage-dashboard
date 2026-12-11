@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-0wLWkCFIYqz8cnATzuYjHQSfFJ+b4Awn+MwcdNAM0TM=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-4zNB+Uuo46YKsb6H2oxI8EaIKDPAd0U9OeTPErIbvFg=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -168,6 +168,8 @@ svg text.what{font:italic 12px var(--text);paint-order:stroke;stroke:var(--sheet
 .key .sw{margin:0}
 .looks{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px;font:12px var(--display);text-transform:uppercase;letter-spacing:.08em;color:var(--ink2)}
 .looks button{min-height:44px;font-size:12px}
+.lab label{display:inline-flex;gap:6px;align-items:center}
+.lab select{min-height:44px;font:13px var(--body,inherit);text-transform:none;letter-spacing:0}
 /* A tile is 8px: it is centered on a bar, and made smaller for the thinner bars of nested lines. */
 .share i[class*="pt-"]{background-position:left center}
 .tree .l2 .share i[class*="pt-"]{background-size:6px 6px}
@@ -732,22 +734,57 @@ function setLook(name) {
   try { localStorage.setItem("look", JSON.stringify(state.look)); } catch (e) { console.warn("The look lasts this visit only:", e); }
   applyLook(state.look);
 }
-// Motion is a third way to tell groups apart: a gleam (one bright band), a wave (rippled light and shade) or a ripple
-// (rings), each differing by the way it travels (for a ripple, out or in, from the middle or a corner) and how often.
-// Every motion runs one way and starts over: the owner found ones that turned back and forth distracting.
-const MOTION_KINDS = ["gleam", "wave", "ripple"], ANGLES = [0, 180, 90, 270, 45, 225, 135, 315], PERIODS = [1.6, 2.8, 4.5];
-const MOTIONS = Array.from({ length: 24 }, (_, i) => {
-  const j = Math.floor(i / 3), turn = j % 8, kind = MOTION_KINDS[i % 3], ring = kind === "ripple";
+// Motion is a third way to tell groups apart: a gleam (one soft bright band), a wave (rippled light and shade), a ripple
+// (rings), a comet (a bright head with a long tail, so its way reads at a glance), a scan (one thin sharp line) or a spot
+// (a round light), each differing by the way it travels (for a ripple, out or in, from the middle or a corner) and how
+// often. Every motion runs one way and starts over: the owner found ones that turned back and forth distracting.
+const MOTION_KINDS = ["gleam", "wave", "ripple", "comet", "scan", "spot"], ANGLES = [0, 180, 90, 270, 45, 225, 135, 315], PERIODS = [1.6, 2.8, 4.5];
+const MOTIONS = Array.from({ length: 8 * MOTION_KINDS.length }, (_, i) => {
+  const j = Math.floor(i / MOTION_KINDS.length), turn = j % 8, kind = MOTION_KINDS[i % MOTION_KINDS.length], ring = kind === "ripple";
   return { kind, angle: ring ? 0 : ANGLES[turn], back: ring && turn % 2 === 1, corner: ring && turn % 4 >= 2, bounce: false, period: PERIODS[(i + j + (ring && turn >= 4 ? 1 : 0)) % 3] };
 });
+// The motion lab (the owner, 2026-12-11: there is no Safari or iPhone to try them on here, so a switch lets him compare):
+// how charts draw motion ("strips": one small light per group that travels over its marks; "layers": a full layer of
+// repeating light per group), how many groups of a slice move, and which kinds are used. Saved per browser.
+const LAB = { engine: ["strips", "layers"], movers: [4, 8, 12, 16, 24], kinds: ["all", "classic"] };
+const LAB_NAMES = { engine: "Chart motion", movers: "Moving groups", kinds: "Motions", strips: "Light strips", layers: "Full layers", all: "All six kinds", classic: "Gleam, wave, ripple" };
+function savedLab() {
+  let v = null;
+  try { v = JSON.parse(localStorage.getItem("motionLab")); } catch (e) { console.warn("The saved motion lab could not be read:", e); }
+  return { engine: LAB.engine.includes(v?.engine) ? v.engine : "strips", movers: LAB.movers.includes(v?.movers) ? v.movers : 12, kinds: LAB.kinds.includes(v?.kinds) ? v.kinds : "all" };
+}
+// The kinds in the order they are handed out, so two groups next to each other never get the same kind.
+const KIND_ORDER = { all: ["gleam", "ripple", "wave", "spot", "comet", "scan"], classic: ["gleam", "ripple", "wave"] };
+// The n-th motion handed out in a slice: the kind turns every time, and the way it travels turns three steps of eight,
+// so neighbors differ in both. The first 8 times the number of kinds are all different.
+function nthMotion(n, kinds) {
+  const k = KIND_ORDER[kinds], kind = MOTION_KINDS.indexOf(k[n % k.length]), v = (Math.floor(n / k.length) + (n % k.length) * 3) % 8;
+  return v * MOTION_KINDS.length + kind;
+}
+// Which groups of a slice move, and how. One set per slice, worked out once from all the use on record, so a group
+// moves in every place it is drawn (swatch, bar, chart, model) or in none, whatever the filter: the owner found a
+// group that moved in one place and not another confusing. The largest groups move, up to the lab's number; neutral
+// groups, the still colors and inferred use never do. Each moving group gets a motion no other group of the slice has,
+// and a lag: a share of its period that sets it apart from its neighbors, so one light never runs across two groups.
+function assignMotions(list, total, lab = state.lab) {
+  const seen = new Set();
+  const can = (g) => { const m = /^var\(--([sc])(\d+)\)$/.exec(g.color || ""); return m && !(m[1] === "s" && STILL_COLORS.has(Number(m[2]))); };
+  const top = new Set(list.filter(can).sort((a, b) => (total.get(b.key) || 0) - (total.get(a.key) || 0))
+    .filter((g) => { const f = `${g.color} ${g.pat || ""}`; if (seen.has(f)) return false; seen.add(f); return true; }).slice(0, lab.movers));
+  let n = 0;
+  for (const g of list) {
+    if (top.has(g)) { g.motion = nthMotion(n, lab.kinds); g.lag = Number(((n * 0.618034) % 1).toFixed(3)); n++; }
+    else { delete g.motion; delete g.lag; }
+  }
+  return list;
+}
 // The series colors whose groups stay still: the owner asked for some not to move, so long as those are very distinct
 // from each other. stillColors() in tools/series-palette.mjs picks them, and a test compares.
 const STILL_COLORS = new Set([2, 6, 9, 10, 13, 18]);
-// The motion of a group, from its color and pattern; none for the neutral groups, inferred use and the still colors.
-function motionOf(g) {
-  const m = !g.hatch && /^var\(--([sc])(\d+)\)$/.exec(g.color || "");
-  return m && !(m[1] === "s" && STILL_COLORS.has(Number(m[2]))) ? (Number(m[2]) + (m[1] === "s" ? 29 * Math.max(0, PATTERNS.indexOf(g.pat)) : 0)) % MOTIONS.length : null;
-}
+// The motion a group was given by assignMotions(), or none.
+const motionOf = (g) => (g && !g.hatch && Number.isInteger(g.motion) && g.motion >= 0 && g.motion < MOTIONS.length ? g.motion : null);
+// How far ahead of the page's clock a group's motion runs, in seconds of its period (CSS: --mvo).
+const leadOf = (g) => { const i = motionOf(g); return i === null ? 0 : Number(((Number(g.lag) || 0) * MOTIONS[i].period).toFixed(3)); };
 // How far through its path a motion is after some seconds, 0 to 1.
 function phaseOf(m, seconds) {
   const u = seconds / m.period, v = u % 2, p = m.bounce ? (v < 1 ? v : 2 - v) : u % 1;
@@ -760,12 +797,14 @@ function phaseOf(m, seconds) {
 const MV = { wave: 16, chartWave: 32, gleam: 96, swell: 48 };
 const SPREAD = (at) => `radial-gradient(circle at ${at},${Array.from({ length: 20 }, (_, k) => 1.5 ** k).map((r) => `#0000 ${+(r * 0.8).toFixed(2)}px,#fff8 ${+(r * 0.9).toFixed(2)}px,#0004 ${+(r * 0.98).toFixed(2)}px,#0000 ${+r.toFixed(2)}px`).join(",")})`;
 const RIDGE = (at) => `#0000 ${at(0.30)},#fffc ${at(0.42)},#fff3 ${at(0.5)},#0005 ${at(0.58)},#0000 ${at(0.7)}`;
+const COMET = (at) => `#fff0 ${at(0.05)},#fff3 ${at(0.45)},#fffe ${at(0.62)},#fff0 ${at(0.68)}`;
+const SCAN = (at) => `#fff0 ${at(0.44)},#ffff ${at(0.5)},#fff0 ${at(0.56)}`;
 function motionCss() {
   const n = (x) => Number(x.toFixed(3));
   const px = (p) => (f) => `${n(p * f)}px`, pc = (f) => `${n(f * 100)}%`;
   return MOTIONS.map((m, i) => {
     const way = m.bounce ? (m.back ? "alternate-reverse" : "alternate") : m.back ? "reverse" : "normal";
-    const run = `${m.period}s linear var(--mvd,0s) infinite ${way}`, me = `:root.shimmer .mv-${i}::after`, chart = `:root.shimmer .mvl.mv-${i}`;
+    const run = `${m.period}s linear calc(var(--mvd,0s) - var(--mvo,0s)) infinite ${way}`, me = `:root.shimmer .mv-${i}::after`, chart = `:root.shimmer .mvl.mv-${i}`;
     let css;
     if (m.kind === "ripple") {
       // A swatch swells from its middle or a corner. A chart spreads rings from the middle or a corner of its marks: each
@@ -777,6 +816,21 @@ function motionCss() {
     }
     const along = `${90 + m.angle}deg`, t = (m.angle * Math.PI) / 180, c = Math.cos(t), sn = Math.sin(t);
     const slide = (name, x, y, from = "0,0") => `@keyframes ${name}{from{transform:translate(${from})}to{transform:translate(${x},${y})}}`;
+    const across = `${m.angle % 180 === 0 ? "0 -100%" : m.angle % 90 === 0 ? "-100% 0" : "-100%"}`, swatchSlide = slide(`mv-${i}`, `${n(c * 40)}%`, `${n(sn * 40)}%`, `${n(-c * 40)}%,${n(-sn * 40)}%`);
+    if (m.kind === "spot") {
+      // A round light crossing a swatch; in a chart, a grid of them drifting one cell along (both ways on a slant).
+      const dx = Math.round(c) * MV.gleam, dy = Math.round(sn) * MV.gleam;
+      css = `${me}{inset:-100%;background:radial-gradient(circle at 50% 50%,#fffd 0,#fff8 9%,#fff0 20%);animation:mv-${i} ${run}}`
+        + `${chart}::after{inset:-${MV.gleam}px;background:radial-gradient(circle at 50% 50%,#fffc 0,#fff6 9px,#fff0 22px) 0 0/${MV.gleam}px ${MV.gleam}px;animation:mv-t${i} ${run}}`;
+      return `${swatchSlide}\n${slide(`mv-t${i}`, `${dx}px`, `${dy}px`)}\n@media (prefers-reduced-motion:no-preference){${css}}`;
+    }
+    if (m.kind === "comet" || m.kind === "scan") {
+      // A comet: a long faint tail behind a sharp bright head. A scan: one thin sharp line.
+      const ray = m.kind === "comet" ? COMET : SCAN;
+      css = `${me}{inset:${across};background:linear-gradient(${along},${ray((f) => pc((f - 0.5) * 0.4 + 0.5))});animation:mv-${i} ${run}}`
+        + `${chart}::after{inset:-${MV.gleam}px;background:repeating-linear-gradient(${along},#0000 0px,${ray(px(MV.gleam))} ${MV.gleam}px);animation:mv-t${i} ${run}}`;
+      return `${swatchSlide}\n${slide(`mv-t${i}`, `${n(c * MV.gleam)}px`, `${n(sn * MV.gleam)}px`)}\n@media (prefers-reduced-motion:no-preference){${css}}`;
+    }
     if (m.kind === "gleam") {
       // One ridge across a swatch or bar: the layer is three times its length along the way it travels (both ways on a
       // slant) and slides a little over one length each way,
@@ -799,16 +853,16 @@ if (typeof document === "object" && document.head && document.createElement) {
   document.head.appendChild(style);
 }
 
-// In the charts, each motion gets one layer over the plot, clipped to the marks of the groups that move that way. The
-// layer's light moves as a swatch's does, on the compositor: no script runs per frame and no mark is repainted.
-// Every moving thing is a GPU layer, and a phone has little memory for them (a busy week crashed Safari while
-// scrolling): so only what is on screen moves, a chart layer covers only its own marks, and a chart moves at most
-// chartLayers() motions (fewer on a narrow screen), those with the most area; the rest of its marks stay still, their
-// swatches still move.
-const SVG_NS = "http://www.w3.org/2000/svg", chartLayers = () => (typeof innerWidth === "number" && innerWidth < 640 ? 4 : 8);
+// In the charts, each moving group gets its own layer over the plot, clipped to its marks. Its light moves as a
+// swatch's does, on the compositor: no script runs per frame and no mark is repainted. Every moving thing is a GPU layer,
+// and a phone has little memory for them (a busy week crashed Safari while scrolling), so only what is on screen moves,
+// a layer covers only its own group's marks, and only the slice's moving groups (assignMotions()) have one. The motion
+// lab's "strips" draw each as one small light (a strip, a spot or a ring) that travels over the marks, so the GPU
+// holds that light and a clip, not a picture the size of the marks; "layers" draw a full layer of repeating light.
+const SVG_NS = "http://www.w3.org/2000/svg";
 // A chart that changes size without a redraw (a scrollbar, a late font) is laid over again; so is a change of Reduce Motion.
 const sized = new WeakMap();
-let again = 0, motionsOf = new Map();
+let again = 0, movingFills = new Map();
 const relay = () => { if (!again && typeof requestAnimationFrame === "function") again = requestAnimationFrame(() => { again = 0; animateCharts(); }); };
 const resized = typeof ResizeObserver === "function" ? new ResizeObserver((seen) => { if (seen.some((e) => sized.get(e.target) !== `${e.target.clientWidth}x${e.target.clientHeight}`)) relay(); }) : null;
 if (typeof matchMedia === "function") { const still = matchMedia("(prefers-reduced-motion: reduce)"); if (still && still.addEventListener) still.addEventListener("change", relay); }
@@ -816,7 +870,8 @@ if (typeof matchMedia === "function") { const still = matchMedia("(prefers-reduc
 const near = (fn) => (typeof IntersectionObserver === "function" ? new IntersectionObserver((seen) => seen.forEach((e) => fn(e.target, e.isIntersecting)), { rootMargin: "25% 0px" }) : null);
 // A motion's phase is read off the page's own clock, not the moment its mark appeared: a mark that scrolls back into
 // view, or is drawn again, takes up the motion where every other mark of it is, with no jump back to the start.
-const inStep = (el) => { const t = typeof document === "object" && document.timeline ? document.timeline.currentTime : 0; if (el.style && el.style.setProperty) el.style.setProperty("--mvd", `${-(t || 0) / 1000}s`); };
+const clock = () => (typeof document === "object" && document.timeline ? document.timeline.currentTime || 0 : 0);
+const inStep = (el) => { if (el.style && el.style.setProperty) el.style.setProperty("--mvd", `${-clock() / 1000}s`); };
 const marksSeen = near((el, on) => { if (on && !el.classList.contains("vis")) inStep(el); el.classList.toggle("vis", on); });
 // Marks drawn outside a redraw (the 3D model's read-out) are watched as they arrive.
 function watchMarks(root) {
@@ -847,11 +902,13 @@ function clipOf(el, m, l, t) {
 }
 function clearPlot(svg) {
   const plot = svg.parentNode;
-  if (plot) for (const el of [...plot.children]) if (el.classList.contains("mvl")) el.remove();
+  if (plot) for (const el of [...plot.children]) if (el.classList.contains("mvl")) { for (const a of el.getAnimations ? el.getAnimations({ subtree: true }) : []) a.cancel(); el.remove(); }
 }
 // A chart's layers are measured once per drawing and kept: scrolling a chart out of view and back only takes them off
 // and puts them back, with no measuring (which would force a layout) while the page moves.
 let built = new WeakMap();
+// What a strip's light does, kept with it so it can start again in step when its chart comes back into view.
+const travels = new WeakMap();
 function layerPlot(svg) {
   clearPlot(svg);
   const plot = svg.parentNode;
@@ -862,38 +919,79 @@ function layerPlot(svg) {
   for (const node of nodes) {
     if (node.tagName === "DIV") inStep(node);
     plot.appendChild(node);
+    for (const el of node.children || []) { const go = travels.get(el); if (go) travel(el, go); }
   }
+}
+// Starts a strip's light where the page's clock says it is: the same phase whenever it is drawn or comes back into view.
+function travel(el, { frames, seconds, ahead, back }) {
+  if (!el.animate) return;
+  const ms = seconds * 1000, a = el.animate(frames, { duration: ms, iterations: Infinity, easing: "linear", direction: back ? "reverse" : "normal" });
+  a.currentTime = (((clock() + ahead * 1000) % ms) + ms) % ms;
+}
+// One group's light as a strip: a few small elements, laid over the middle of the group's marks and sent across them.
+// Every frame is a transform or an opacity, so the compositor runs it.
+function stripOf(g, w, h) {
+  const m = MOTIONS[g.motion], el = document.createElement("div"), d = Math.hypot(w, h), r = (v) => +v.toFixed(1);
+  let size, paint, frames;
+  if (m.kind === "ripple") {
+    // A ring that grows from the middle or a corner until it has passed the farthest point of the marks, then fades.
+    const ring = 64, at = m.corner ? [0, h] : [w / 2, h / 2], far = m.corner ? d : d / 2, big = r((2 * far) / ring + 0.5);
+    size = `left:${r(at[0] - ring / 2)}px;top:${r(at[1] - ring / 2)}px;width:${ring}px;height:${ring}px`;
+    paint = "border-radius:50%;background:radial-gradient(circle,#fff0 52%,#fffc 62%,#0005 70%,#fff0 78%)";
+    frames = [{ transform: "scale(0.1)", opacity: 1 }, { transform: `scale(${big})`, opacity: 0.15 }];
+    return [el, `${size};${paint}`, { frames, seconds: m.period * 1.5, ahead: leadOf(g) * 1.5, back: m.back }, 2];
+  }
+  // How far across the light reaches, along the way it travels; a spot is as long as it is wide.
+  const deep = { gleam: 44, wave: 96, comet: 150, scan: 8, spot: 56 }[m.kind], long = m.kind === "spot" ? 56 : r(d + 4);
+  const run = (x) => `rotate(${m.angle}deg) translateX(${r(x)}px)`;
+  size = `left:${r(w / 2 - deep / 2)}px;top:${r(h / 2 - long / 2)}px;width:${deep}px;height:${long}px`;
+  paint = m.kind === "spot" ? "border-radius:50%;background:radial-gradient(circle,#fffd 0,#fff8 30%,#fff0 70%)"
+    : m.kind === "wave" ? `background:repeating-linear-gradient(90deg,#0004 0px,#0000 6px,#fff9 14px,#fff0 20px,#0004 32px)`
+    : `background:linear-gradient(90deg,${(m.kind === "comet" ? COMET : m.kind === "scan" ? SCAN : RIDGE)((f) => `${+(f * 100).toFixed(1)}%`)})`;
+  frames = [{ transform: run(-(d / 2 + deep)) }, { transform: run(d / 2 + deep) }];
+  // One light per 140px or so of the way across, at least two, so the group is lit most of the time.
+  return [el, `${size};${paint}`, { frames, seconds: m.period * 2, ahead: leadOf(g) * 2, back: false }, Math.min(6, Math.max(2, Math.round((d + 2 * deep) / 140)))];
 }
 function buildLayers(svg, plot) {
   const nodes = [], box = svg.getBoundingClientRect(), at = plot.getBoundingClientRect(), by = new Map();
   if (!box.width || !box.height) return nodes;
   for (const el of svg.querySelectorAll("rect[fill], path[fill]")) {
-    const i = motionsOf.get(el.getAttribute("fill")), m = i === undefined || el.closest("defs, pattern, clipPath, mask") ? null : el.getScreenCTM();
+    const g = movingFills.get(el.getAttribute("fill")), m = !g || el.closest("defs, pattern, clipPath, mask") ? null : el.getScreenCTM();
     if (!m || m.b || m.c || (el.tagName.toLowerCase() === "path" && !DRAWN.test(el.getAttribute("d") || ""))) continue;
     const r = el.getBoundingClientRect();
     if (!r.width || !r.height) continue;
-    if (!by.has(i)) by.set(i, { marks: [], area: 0, l: Infinity, t: Infinity, r: -Infinity, b: -Infinity });
-    const g = by.get(i);
-    g.marks.push([el, m]);
-    g.area += r.width * r.height;
-    g.l = Math.min(g.l, r.left); g.t = Math.min(g.t, r.top); g.r = Math.max(g.r, r.right); g.b = Math.max(g.b, r.bottom);
+    if (!by.has(g)) by.set(g, { marks: [], l: Infinity, t: Infinity, r: -Infinity, b: -Infinity });
+    const k = by.get(g);
+    k.marks.push([el, m]);
+    k.l = Math.min(k.l, r.left); k.t = Math.min(k.t, r.top); k.r = Math.max(k.r, r.right); k.b = Math.max(k.b, r.bottom);
   }
-  // A motion whose marks lie outside the chart's box takes no place among the few that move.
-  const inside = (g) => Math.min(g.r, box.right) > Math.max(g.l, box.left) && Math.min(g.b, box.bottom) > Math.max(g.t, box.top);
-  const kept = [...by].filter(([, g]) => inside(g)).sort((x, y) => y[1].area - x[1].area).slice(0, chartLayers());
-  if (!kept.length) return nodes;
-  const dx = at.left + plot.clientLeft, dy = at.top + plot.clientTop;
-  for (const [i, g] of kept) {
+  const dx = at.left + plot.clientLeft, dy = at.top + plot.clientTop, strips = state.lab.engine === "strips";
+  for (const [g, k] of by) {
     // The layer covers the marks' bounds within the chart, and each mark is placed in the layer's own pixels.
-    const l = Math.max(g.l, box.left), t = Math.max(g.t, box.top), w = Math.min(g.r, box.right) - l, h = Math.min(g.b, box.bottom) - t;
+    const l = Math.max(k.l, box.left), t = Math.max(k.t, box.top), w = Math.min(k.r, box.right) - l, h = Math.min(k.b, box.bottom) - t;
     if (w <= 0 || h <= 0) continue;
-    const d = g.marks.map(([el, m]) => clipOf(el, m, l, t)).join("");
-    const layer = document.createElement("div");
-    layer.className = `mvl mv vis mv-${i}`;
+    const d = k.marks.map(([el, m]) => clipOf(el, m, l, t)).join("");
+    const layer = document.createElement("div"), i = motionOf(g);
     layer.setAttribute("aria-hidden", "true");
-    layer.style.cssText = `position:absolute;pointer-events:none;left:${l - dx}px;top:${t - dy}px;width:${w}px;height:${h}px;clip-path:path("${d}")`;
+    const place = `position:absolute;pointer-events:none;left:${l - dx}px;top:${t - dy}px;width:${w}px;height:${h}px;clip-path:path("${d}")`;
+    if (strips) {
+      const [light, look, go, copies] = stripOf(g, w, h);
+      layer.className = "mvl";
+      layer.style.cssText = `${place};overflow:hidden`;
+      // The copies follow one another evenly spaced along the same way.
+      for (let k = 0; k < copies; k++) {
+        const el = k ? light.cloneNode(false) : light;
+        el.style.cssText = `position:absolute;pointer-events:none;${look}`;
+        layer.appendChild(el);
+        travels.set(el, { ...go, ahead: go.ahead + (k * go.seconds) / copies });
+      }
+    } else {
+      layer.className = `mvl mv vis mv-${i}`;
+      layer.style.cssText = `${place};--mvo:${leadOf(g)}s`;
+    }
     nodes.push(layer);
   }
+  if (!nodes.length) return nodes;
   // The chart's words go back on top of the light, as they were over the marks: a copy of each, in a layer of their own.
   const words = [...svg.querySelectorAll("text")];
   if (words.length) {
@@ -910,12 +1008,14 @@ function buildLayers(svg, plot) {
 function animateCharts() {
   if (typeof document !== "object" || !document.querySelectorAll || !document.getElementById) return;
   for (const watch of [resized, marksSeen, plotsSeen]) if (watch) watch.disconnect();
-  for (const el of document.querySelectorAll(".mvl")) el.remove();
+  for (const el of document.querySelectorAll(".mvl")) { for (const a of el.getAnimations ? el.getAnimations({ subtree: true }) : []) a.cancel(); el.remove(); }
   built = new WeakMap();
   if (!state.look.shimmer || !document.body || !document.createElementNS) return;
   if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   watchMarks(document);
-  motionsOf = new Map(state.groups.map((g) => [fill(g), motionOf(g)]).filter(([, i]) => i !== null));
+  // The moving groups of every slice in the order, by the fill their marks wear; the first slice's come first.
+  movingFills = new Map();
+  for (const dim of state.order) for (const g of groups(dim, state.all)) if (motionOf(g) !== null && !movingFills.has(fill(g))) movingFills.set(fill(g), g);
   [...document.querySelectorAll(".plot > svg:not(.mvl)")].forEach((svg) => {
     sized.set(svg, `${svg.clientWidth}x${svg.clientHeight}`);
     if (resized) resized.observe(svg);
@@ -925,13 +1025,15 @@ function animateCharts() {
 
 // Shimmer asked for on a device set to reduce motion does nothing, so the row says why.
 const stilled = () => state.look.shimmer && typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-const lookRow = () => `<div class="looks" role="group" aria-label="Swatch look"><span>Look</span>${LOOK.map(([k, label]) => `<button data-look="${k}" aria-pressed="${state.look[k]}">${label}</button>`).join("")}${stilled() ? '<span role="status">Reduce Motion is on, so nothing moves</span>' : ""}</div>`;
+const labRow = () => (state.look.shimmer ? `<div class="looks lab" role="group" aria-label="Motion lab"><span>Motion lab</span>${Object.keys(LAB).map((k) => `<label>${LAB_NAMES[k]} <select data-lab="${k}">${LAB[k].map((v) => `<option value="${v}"${state.lab[k] === v ? " selected" : ""}>${LAB_NAMES[v] || v}</option>`).join("")}</select></label>`).join("")}</div>` : "");
+const lookRow = () => `<div class="looks" role="group" aria-label="Swatch look"><span>Look</span>${LOOK.map(([k, label]) => `<button data-look="${k}" aria-pressed="${state.look[k]}">${label}</button>`).join("")}${stilled() ? '<span role="status">Reduce Motion is on, so nothing moves</span>' : ""}</div>${labRow()}`;
 
 // Groups of one dimension in their one order, each with its label and color. Every chart, table, legend and list of
 // groups takes its order from here. Color goes with the name, not its place: a fixed color for a fixed value, else by
 // use over everything on record, so a filter, a zoom or another week never repaints a group.
 // Worked out once for each list of entries: sorting asks again and again, and a new load brings a new list.
-const GROUPS = new WeakMap();
+// Kept until the motion lab changes, which hands out motions again.
+let GROUPS = new WeakMap();
 function groups(dim, all) {
   if (!GROUPS.has(all)) GROUPS.set(all, new Map());
   const made = GROUPS.get(all);
@@ -1004,7 +1106,7 @@ function makeGroups(dim, all) {
   }
   // A group with no look of its own names nothing (no project, no routine): the neutral color, told apart by pattern.
   let neutral = 0;
-  return named.map(([key, label, color, pat]) => (color ? { key, label, color, pat } : { key, label, color: "var(--other)", pat: PATTERNS[neutral++ % PATTERNS.length] })).concat(
+  return assignMotions(named.map(([key, label, color, pat]) => (color ? { key, label, color, pat } : { key, label, color: "var(--other)", pat: PATTERNS[neutral++ % PATTERNS.length] })), total).concat(
     { key: SEVERAL, label: "Cloud, one of several sessions", color: "var(--c6)", hatch: true }, { key: GUESS, label: "Cloud, inferred", color: "var(--c5)", hatch: true },
     { key: NONE, label: "Chats or other apps, inferred", color: "var(--other)", hatch: true });
 }
@@ -1478,6 +1580,15 @@ function savedOrder() {
 const state = { doc: null, all: null, split: null, week: -1, span: 3 * HOUR, from: null, bucket: null, lane: null, order: savedOrder(), filters: {}, layer: null, tower: null, cube: null, err: null, hours: null, groups: [], rateBy: savedRate(), refresh: null, full: false, opened: new Set(), lists: {}, duetAll: false, skillAll: false, look: savedLook(),
   get dim() { return this.order[0]; }, get cross() { return this.order[1] ?? null; }, get depth() { return this.order[2] ?? null; } };
 applyLook(state.look);
+state.lab = savedLab();
+function setLab(name, value) {
+  const v = name === "movers" ? Number(value) : value;
+  if (!Object.hasOwn(LAB, name) || !LAB[name].includes(v)) return false;
+  state.lab = { ...state.lab, [name]: v };
+  try { localStorage.setItem("motionLab", JSON.stringify(state.lab)); } catch (e) { console.warn("The motion lab lasts this visit only:", e); }
+  GROUPS = new WeakMap();
+  return true;
+}
 function setOrder(next) {
   if (!validOrder(next) || (next.length === state.order.length && next.every((k, i) => k === state.order[i]))) return false;
   const third = state.depth;
@@ -1554,8 +1665,10 @@ const marks = (g) => {
   const still = g.hatch ? "hatch" : g.pat ? "pt-" + g.pat : "", i = state.look.shimmer ? motionOf(g) : null;
   return i === null ? still : `${still}${still ? " " : ""}mv mv-${i}`;
 };
-const sw = (g) => `<span class="sw${marks(g) ? " " + marks(g) : ""}" style="background-color:${g.color}"></span>`;
-const bit = (g, width) => `<i${marks(g) ? ` class="${marks(g)}"` : ""} style="width:${width}%;background-color:${g.color}"></i>`;
+// A moving mark runs its group's lead ahead of the page's clock.
+const lead = (g) => (state.look.shimmer && motionOf(g) !== null ? `;--mvo:${leadOf(g)}s` : "");
+const sw = (g) => `<span class="sw${marks(g) ? " " + marks(g) : ""}" style="background-color:${g.color}${lead(g)}"></span>`;
+const bit = (g, width) => `<i${marks(g) ? ` class="${marks(g)}"` : ""} style="width:${width}%;background-color:${g.color}${lead(g)}"></i>`;
 const patternId = (g) => (g.hatch ? "h-" + (g.key === GUESS ? "cloud" : g.key === SEVERAL ? "several" : "none") : `s-${g.color.replace(/[^a-z0-9]/g, "")}-${g.pat}`);
 const fill = (g) => (g.hatch || g.pat ? `url(#${patternId(g)})` : g.color);
 // One pattern for each look the week draws, shared by the groups that wear it.
@@ -2488,7 +2601,11 @@ const cube3d = (() => {
         .replace("#include <color_fragment>", `#include <color_fragment>
           if (tileOn > 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, tileInk, 0.85 * texture2D(tile, vTile).a);
           float lit = 0.0;
-          if (mvKind > 2.5) {
+          float run = fract(dot(vTile, mvWay) / 3.0 - mvPhase);
+          if (mvKind > 5.5) lit = smoothstep(0.3, 0.0, length(fract(vTile / 3.0 - mvWay * mvPhase) - 0.5));
+          else if (mvKind > 4.5) lit = smoothstep(0.04, 0.0, abs(run - 0.5));
+          else if (mvKind > 3.5) lit = run < 0.55 ? pow(run / 0.55, 3.0) : smoothstep(0.62, 0.55, run);
+          else if (mvKind > 2.5) {
             vec2 from = fract(vTile / 2.0) - (mvCorner > 0.5 ? 0.0 : 0.5);
             lit = smoothstep(0.28, 0.0, abs(fract(length(from) * 1.6 - mvPhase) - 0.5));
           } else if (mvKind > 1.5) {
@@ -2589,7 +2706,7 @@ const cube3d = (() => {
       if (l.hatch) c.lerp(sheet, 0.45);
       const map = state.look.patterns && l.pat && !l.hatch ? tileOf(l.pat) : null;
       const i = state.look.shimmer && !calm() ? motionOf(l) : null, motion = uniformsOf(i);
-      if (i !== null) motions.push([MOTIONS[i], motion.mvPhase]);
+      if (i !== null) motions.push([MOTIONS[i], motion.mvPhase, leadOf(l)]);
       const wear = (material, ink) => (map || i !== null ? patterned(material, map, ink, motion) : material);
       return [l.key, { on: wear(lambert(c), sheet), off: wear(lambert(c.clone().lerp(sheet, 0.74)), sheet) }];
     }));
@@ -2723,7 +2840,7 @@ const cube3d = (() => {
       view.az = swing.from + (swing.to - swing.from) * (1 - (1 - p) ** 3);
       if (p >= 1) swing = null; else busy = true;
     } else if (!drag && Math.abs(spin) > 0.0004) { view.az += spin; spin *= 0.94; busy = true; }
-    for (const [m, phase] of built.motions) { phase.value = phaseOf(m, now / 1000); busy = true; }
+    for (const [m, phase, ahead] of built.motions) { phase.value = phaseOf(m, now / 1000 + ahead); busy = true; }
     if (paint() || busy) frame();
   }
 
@@ -2985,6 +3102,7 @@ document.addEventListener("click", (e) => {
 document.addEventListener("change", (e) => {
   const el = e.target;
   if (!state.doc || !el || !el.dataset) return;
+  if (el.dataset.lab != null) { if (setLab(el.dataset.lab, el.value)) render(); return; }
   const known = isDim(el.value);
   // The table's two selects set levels 2 and 3 of the order, and the order row's + adds a level at the end.
   if (el.dataset.cross != null && known) setOrder(ORDER.put(state.order, 1, el.value));
