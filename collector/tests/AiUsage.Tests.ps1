@@ -1083,7 +1083,7 @@ Describe 'Meter export' {
         $meter = [IO.File]::ReadAllText((Join-Path $dir 'meter-latest.json'))
         foreach ($t in '2026-12-10T13:40:00Z', '2026-12-10T13:45:00Z') {
             Invoke-MeterExport -ConfigDir $cdir -Config $cfg -ClaudeSource ([ordered]@{ ok = $false; error = 'claude: HTTP 429' }) -Now ([datetimeoffset]$t)
-            ([IO.File]::ReadAllText((Join-Path $dir 'collector-run.json')) | ConvertFrom-Json -AsHashtable).ran_at | Should -Be $t
+            [IO.File]::ReadAllText((Join-Path $dir 'collector-run.json')) | Should -Be ('{"schema":1,"ran_at":"' + $t + '"}' + "`n")
             [IO.File]::ReadAllText((Join-Path $dir 'meter-latest.json')) | Should -Be $meter
         }
         @(Get-ChildItem -LiteralPath $dir -Force).Name -join ',' | Should -Be 'collector-run.json,meter-latest.json'
