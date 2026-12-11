@@ -1122,9 +1122,7 @@ test("the legend, totals, two-way table, model and top work all list a dimension
   pick(p, { depth: "" }, "conf");
   assert.deepEqual(plain(p.run("state.cube.rows.map((r) => r.key).filter((k) => !k.startsWith('~'))")), wantModels);
   assert.deepEqual(plain(p.run("state.cube.cols.map((r) => r.key).filter((k) => !k.startsWith('~'))")), wantEfforts);
-  const bar = p.app().match(/<button data-top="0">[\s\S]*?<span class="share">([\s\S]*?)<\/span>/)[1];
   const colors = plain(p.run("groups('model', state.all).filter((g) => !g.hatch).map((g) => g.color)"));
-  assert.deepEqual([...bar.matchAll(/background-color:([^"]*)"/g)].map((m) => m[1]), colors);
   assert.equal(new Set(colors).size, 4, "every model has a color of its own");
 });
 
@@ -1656,21 +1654,6 @@ test("sessions that share a name are told apart by their ids, and a session's na
   assert.match(p.app(), /&lt;img src=x onerror=1&gt; · aaaa1111/);
 });
 
-test("Top work reads the same numbers and names as the session Totals: what the meter paid out, with ids when titles repeat", async () => {
-  const d = doc({ meter: [[T - 2 * H, 10, 1, RESET], [T - H, 12, 1, RESET]] });
-  d.sessions = [{ ...d.sessions[0], id: "aaaa1111", key: "k1", title: "Same title", prs: [] }, { ...d.sessions[0], id: "bbbb2222", key: "k2", title: "Same title", prs: [] }];
-  d.rows = [row(T - 2 * H + 300, 2), row(T - 2 * H + 600, 2)];
-  d.rows[1][1] = 1;
-  const p = await boot({ file: seal(d) });
-  click(p, { dim: "session" });
-  const num = (html) => [...html.matchAll(/<span class="what">(?:<[^>]*>)*([^<]*)<\/span>[\s\S]*?<span class="num">([^<]*)<\/span>/g)].map((m) => [m[1], m[2]]);
-  const top = num(p.run("topList(state.model)"));
-  // The meter's 2-point rise is paid to the earlier call first; one shared scale would have split it evenly.
-  assert.deepEqual(top, [["Same title · aaaa1111", "2.0%"]]);
-  const totals = num(p.app().match(/<h2>Totals <span class="sub">week, % of meter<\/span><\/h2>[\s\S]*?<\/ul>/)[0]);
-  assert.deepEqual(totals.filter(([name]) => name.startsWith("Same title")), top);
-});
-
 test("a slice with more groups than the legend holds keeps the largest, the one shown alone and the inferred ones", async () => {
   const d = doc();
   d.sessions = Array.from({ length: 30 }, (_, i) => ({ ...d.sessions[0], id: "s" + i, key: "k" + i, title: "Work " + i, prs: [] }));
@@ -1753,11 +1736,9 @@ test("routine nests with other categories, crosses, stacks, filters and is undon
   p.ctx.history.back();
   p.ctx.history.back();
   assert.deepEqual(plain(p.run("state.filters")), {});
-  // The zoom and the list of top work group by it too.
+  // The zoom groups by it too.
   click(p, { dim: "routine" });
   assert.match(p.app(), /<h2>Totals <span class="sub">zoom<\/span><\/h2>/);
-  assert.deepEqual(plain(p.run("topWork(state.model.list, 20).map((w) => keyOf(w.e, 'routine'))")).sort(),
-    ["Dependency watch", "Ledger named", "Morning digest", "Morning digest", "Not a routine", "Unnamed routine", "Unnamed routine", "sdk-cli"]);
   // The order with it in is kept on the device and read back.
   assert.equal(p.store.get("sliceOrder"), '["routine","where"]');
   const again = await boot({ saved: { sliceOrder: '["model","routine","sched"]' }, file: seal(routined()) });
@@ -2456,12 +2437,9 @@ const linkedDoc = () => {
 };
 const hrefs = (html) => [...html.matchAll(/<a class="(go|open)" href="([^"]*)"/g)].map((m) => m[1] + " " + m[2]);
 
-test("links: Top work, Totals, the filters, the details and the idle list each lead to the session's own page", async () => {
+test("links: Totals, the filters, the details and the idle list each lead to the session's own page", async () => {
   const p = await boot({ file: seal(linkedDoc()) });
   const go = "go https://claude.ai/code/" + LINKED, open = "open https://claude.ai/code/" + LINKED;
-  // Top work: the line opens the zoom as before; the icon at its end opens the session. The terminal session has none.
-  assert.ok(hrefs(p.run("topList(state.model)")).includes(go));
-  assert.equal(hrefs(p.run("topList(state.model)")).length, 1);
   // Totals, by Session: the line that is the cloud session ends in its link, nested lines too.
   p.run("setOrder(['session']); render()");
   assert.match(p.app(), new RegExp(`data-only="session:kc1"[^]*?</button><a class="go" href="https://claude.ai/code/${LINKED}"`));
@@ -2484,7 +2462,7 @@ test("links: Top work, Totals, the filters, the details and the idle list each l
   assert.match(idle, /idle: calls before and after/);
   assert.deepEqual(hrefs(idle), [open]);
   // Names are escaped wherever a link carries them.
-  for (const html of [p.run("topList(state.model)"), p.run("card(state.all.find((e) => e.session?.id === 'c1'))")]) assert.doesNotMatch(html, /<img/);
+  for (const html of [p.run("card(state.all.find((e) => e.session?.id === 'c1'))")]) assert.doesNotMatch(html, /<img/);
 });
 
 test("links: the Duet credit list opens each piece of Duet work at its channel", async () => {
@@ -2732,7 +2710,7 @@ test("a harness call's card says what its run tested, a skill or a guidance sect
   assert.match(p.app(), /is “Not an eval run”/);
 });
 
-test("under the Eval slice the zoom lists each run's calls under its own group in the one order, and a Top work bar is cut the same way", async () => {
+test("under the Eval slice the zoom lists each run's calls under its own group in the one order", async () => {
   const p = await boot({ file: seal(evalDoc()) });
   p.run("setOrder(['eval', 'where']); state.span = 3 * HOUR; state.bucket = null; state.from = input; render()", Math.floor((T - 3 * H) / 300) * 300);
   const zoom = p.app().slice(p.app().indexOf('id="drill"')), work = zoom.slice(zoom.indexOf("<h2>Work"));
@@ -2742,10 +2720,6 @@ test("under the Eval slice the zoom lists each run's calls under its own group i
   const wears = plain(p.run("Object.fromEntries(groups('eval', state.all).map((g) => [g.label, g.color]))"));
   assert.deepEqual(parts.filter(([, , lanes]) => lanes.some((l) => l.startsWith("0/"))), [[BASELINE, wears[BASELINE], ["0/1"]], [SECTION, wears[SECTION], ["0/2"]], [WITH, wears[WITH], ["0/0"]],
     [NO_ARM, wears[NO_ARM], ["0/4"]], [UNNAMED_EVAL, wears[UNNAMED_EVAL], ["0/3"]], [NO_EVAL, "var(--other)", ["0/-1", "0/5 under its session"]]]);
-  // Top work: the session's one bar, cut by what was tested in the same order and colors, each part as wide as its use.
-  const bar = p.app().match(/<ul class="bars">([\s\S]*?)<\/li>/)[1];
-  assert.deepEqual([...bar.matchAll(/<i(?: class="[^"]*")? style="width:([\d.]+)%;background-color:([^"]*)">/g)].map((m) => [+(+m[1]).toFixed(6), m[2]]),
-    [[20, wears[BASELINE]], [15, wears[SECTION]], [10, wears[WITH]], [2.5, wears[NO_ARM]], [5, wears[UNNAMED_EVAL]], [47.5, "var(--other)"]]);
 });
 
 // Where the weights could not price a harness call from tokens, the collector priced it from the dollars its run's
