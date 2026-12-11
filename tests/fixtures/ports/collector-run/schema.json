@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "collector-run.schema.json",
+  "title": "Collector run record, version 1",
+  "description": "The file collector-run.json (see docs/ports/collector-run.md): the time the collector's latest run began, as a time and nothing else. This schema holds the keys, the types and the shape of a time. Rules it cannot state (a time that is a real date) are in docs/ports/collector-run.md, 'Checks beyond the schema'.",
+  "type": "object",
+  "required": ["schema", "ran_at"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": 1 },
+    "ran_at": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" }
+  }
+}

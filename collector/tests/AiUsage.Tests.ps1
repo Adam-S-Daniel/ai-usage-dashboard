@@ -926,6 +926,7 @@ Describe 'Meter export' {
         $script:PortsDir = (Resolve-Path "$PSScriptRoot/../../tests/fixtures/ports").Path
         $script:MeterDir = Join-Path $script:PortsDir 'meter-latest'
         $script:MeterSchema = Join-Path $script:MeterDir 'schema.json'
+        $script:RunDir = Join-Path $script:PortsDir 'collector-run'
         $script:MeterTmp = Join-Path ([IO.Path]::GetTempPath()) ("meter-export-" + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $script:MeterTmp | Out-Null
         $script:MeterClaude = [ordered]@{
@@ -984,7 +985,7 @@ Describe 'Meter export' {
         & $script:MeterRun (& $script:MeterCfg $dir) $script:MeterClaude $cdir
         $newer = [ordered]@{ ok = $true; fetched_at = '2026-11-20T18:49:35Z'; windows = @([ordered]@{ id = 'seven_day'; used_pct = 77.0; resets_at = '2026-11-23T17:00:00Z' }) }
         & $script:MeterRun (& $script:MeterCfg $dir) $newer $cdir
-        @(Get-ChildItem -LiteralPath $dir -Force).Name -join ',' | Should -Be 'meter-latest.json'
+        @(Get-ChildItem -LiteralPath $dir -Force).Name -join ',' | Should -Be 'collector-run.json,meter-latest.json'
         $d = Get-Content -Raw (Join-Path $dir 'meter-latest.json') | ConvertFrom-Json
         (ConvertTo-IsoUtc $d.fetched_at) | Should -Be '2026-11-20T18:49:35Z'
         @($d.windows).Count | Should -Be 1
@@ -1003,7 +1004,8 @@ Describe 'Meter export' {
         $dir = Join-Path $cdir 'out'
         $failed = [ordered]@{ ok = $false; error = 'claude: HTTP 401'; fetched_at = '2026-11-20T18:00:00Z'; windows = $script:MeterClaude.windows }
         & $script:MeterRun (& $script:MeterCfg $dir) $failed $cdir
-        (Test-Path -LiteralPath $dir) | Should -Be $false
+        # No meter file, but the run record: the collector ran, it just had no reading.
+        @(Get-ChildItem -LiteralPath $dir -Force).Name -join ',' | Should -Be 'collector-run.json'
         & $script:MeterRun (& $script:MeterCfg $dir) $script:MeterClaude $cdir
         $before = [IO.File]::ReadAllText((Join-Path $dir 'meter-latest.json'))
         foreach ($c in $failed, $null, [ordered]@{ ok = $true; windows = $script:MeterClaude.windows }) { & $script:MeterRun (& $script:MeterCfg $dir) $c $cdir }
@@ -1036,9 +1038,12 @@ Describe 'Meter export' {
         & $script:MeterRun (& $script:MeterCfg $dir) $script:MeterClaude $cdir
         $lines = @(Get-Content -LiteralPath (Join-Path $cdir 'error.log'))
         $lines.Count | Should -Be 2
-        foreach ($l in $lines) { ($l -match '^2026-10-02T12:00:00Z export: could not write meter-latest\.json \(\w+\)$') | Should -Be $true }
-        # The failed rename took its temp file with it.
-        @(Get-ChildItem -LiteralPath $dir -Force).Name -join ',' | Should -Be 'meter-latest.json'
+        foreach ($l in $lines) { ($l -match '^2026-10-02T12:00:00Z export: could not write (collector-run|meter-latest)\.json \(\w+\)$') | Should -Be $true }
+        # The first folder could not take the run record, so the meter file was not tried there; the second took the
+        # run record, and the failed rename of the meter file took its temp file with it.
+        $lines[0] | Should -Match 'collector-run\.json'
+        $lines[1] | Should -Match 'meter-latest\.json'
+        @(Get-ChildItem -LiteralPath $dir -Force).Name | Sort-Object | Join-String -Separator ',' | Should -Be 'collector-run.json,meter-latest.json'
     }
     It 'agrees with the schema on every fixture, as its name says' {
         foreach ($f in Get-ChildItem -LiteralPath $script:MeterDir -Filter '*.json' | Where-Object Name -ne 'schema.json') {
@@ -1048,12 +1053,64 @@ Describe 'Meter export' {
     }
     It 'names no other system in the port files' {
         $docs = (Resolve-Path (Join-Path $script:PortsDir '../../../docs/ports')).Path
-        $files = @(Join-Path $docs 'meter-latest.md'; Join-Path $docs 'loop-status-file.md')
-        $files += (Get-ChildItem -LiteralPath (Join-Path $script:PortsDir 'meter-latest'), (Join-Path $script:PortsDir 'loop-status-file') -File).FullName
+        $files = @(Join-Path $docs 'meter-latest.md'; Join-Path $docs 'loop-status-file.md'; Join-Path $docs 'collector-run.md')
+        $files += (Get-ChildItem -LiteralPath (Join-Path $script:PortsDir 'meter-latest'), (Join-Path $script:PortsDir 'loop-status-file'), (Join-Path $script:PortsDir 'collector-run') -File).FullName
         foreach ($f in $files) {
             $hit = Select-String -LiteralPath $f -Pattern 'skills-evals|loop_status|self-improvement|forecast' -SimpleMatch:$false -Quiet
             "$(Split-Path $f -Leaf) $hit" | Should -Be "$(Split-Path $f -Leaf) False"
         }
+    }
+    It 'writes the run record on every run, with or without a reading, in the port shape' {
+        $cdir = & $script:NewCdir
+        $dir = Join-Path $cdir 'out'
+        $schema = Join-Path $script:RunDir 'schema.json'
+        $failed = [ordered]@{ ok = $false; error = 'claude: HTTP 429' }
+        foreach ($claude in $failed, $null, $script:MeterClaude) {
+            Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+            & $script:MeterRun (& $script:MeterCfg $dir) $claude $cdir
+            $text = [IO.File]::ReadAllText((Join-Path $dir 'collector-run.json'))
+            $text | Should -Be ('{"schema":1,"ran_at":"2026-10-02T12:00:00Z"}' + "`n")
+            (Test-Json -Json $text -SchemaFile $schema -ErrorAction SilentlyContinue) | Should -Be $true
+            ($text[0] -eq [char]0xFEFF) | Should -Be $false
+        }
+        (Test-Path (Join-Path $cdir 'error.log')) | Should -Be $false
+    }
+    It 'moves the run record on while the meter file stands still, as during a Retry-After hold' {
+        $cdir = & $script:NewCdir
+        $dir = Join-Path $cdir 'out'
+        $cfg = & $script:MeterCfg $dir
+        Invoke-MeterExport -ConfigDir $cdir -Config $cfg -ClaudeSource $script:MeterClaude -Now ([datetimeoffset]'2026-12-10T13:35:00Z')
+        $meter = [IO.File]::ReadAllText((Join-Path $dir 'meter-latest.json'))
+        foreach ($t in '2026-12-10T13:40:00Z', '2026-12-10T13:45:00Z') {
+            Invoke-MeterExport -ConfigDir $cdir -Config $cfg -ClaudeSource ([ordered]@{ ok = $false; error = 'claude: HTTP 429' }) -Now ([datetimeoffset]$t)
+            [IO.File]::ReadAllText((Join-Path $dir 'collector-run.json')) | Should -Be ('{"schema":1,"ran_at":"' + $t + '"}' + "`n")
+            [IO.File]::ReadAllText((Join-Path $dir 'meter-latest.json')) | Should -Be $meter
+        }
+        @(Get-ChildItem -LiteralPath $dir -Force).Name -join ',' | Should -Be 'collector-run.json,meter-latest.json'
+        (Test-Path (Join-Path $cdir 'error.log')) | Should -Be $false
+    }
+    It 'agrees with the run record schema on every fixture, as its name says' {
+        foreach ($f in Get-ChildItem -LiteralPath $script:RunDir -Filter '*.json' | Where-Object Name -ne 'schema.json') {
+            $ok = Test-Json -Json (Get-Content -Raw -LiteralPath $f.FullName) -SchemaFile (Join-Path $script:RunDir 'schema.json') -ErrorAction SilentlyContinue
+            "$($f.Name) $ok" | Should -Be "$($f.Name) $($f.Name.StartsWith('valid-'))"
+        }
+    }
+    It 'writes the run record inside a collector run even when the Claude reading failed' {
+        $home2 = Join-Path $script:MeterTmp ("run-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path "$home2/cfg" | Out-Null
+        $mod = (Resolve-Path "$PSScriptRoot/../AiUsage.psm1").Path
+        $fake = ([ordered]@{ ok = $false; error = 'claude: HTTP 429' } | ConvertTo-Json -Compress)
+        Set-Content -LiteralPath "$home2/cfg/config.json" -Value ('{"gistId":"x","export":{"dir":"' + "$home2/export" + '"}}')
+        $env:HOME = $home2
+        $cmd = "Import-Module '$mod'; `$fake = '$fake' | ConvertFrom-Json -AsHashtable; & (Get-Module AiUsage) { param(`$f) Set-Item Function:\Get-ClaudeSource { `$f }.GetNewClosure() } `$fake; Invoke-AiUsageCollect -ConfigDir '$home2/cfg' -NoPublish"
+        $null = pwsh -NoProfile -Command $cmd
+        (Test-Path "$home2/export/meter-latest.json") | Should -Be $false
+        $d = Get-Content -Raw "$home2/export/collector-run.json" | ConvertFrom-Json
+        $d.schema | Should -Be 1
+        # The time of a run that has just happened, give or take the clock.
+        $age = ([datetimeoffset]::UtcNow - [datetimeoffset]$d.ran_at).TotalMinutes
+        $age | Should -BeLessThan 5
+        $age | Should -BeGreaterThan -1
     }
     It 'runs inside a collector run: the file appears with a fresh reading, and only when export is set' {
         $home2 = Join-Path $script:MeterTmp ("run-" + [guid]::NewGuid().ToString('N'))
