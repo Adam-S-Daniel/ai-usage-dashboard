@@ -3084,6 +3084,13 @@ test("the page's script declares each function once, so none silently takes anot
   assert.deepEqual(names.filter((n, i) => names.indexOf(n) !== i), []);
 });
 
+test("looks: a chart that moves only some motions moves those of its largest groups, not of the most total area", async () => {
+  const p = await boot({ file: seal(doc()) });
+  // Motion 1 is one big group; motion 2 is three small groups that together cover more.
+  const got = plain(p.run(`strongest([[2, { area: 30, fills: new Map([["a", 10], ["b", 10], ["c", 10]]) }], [1, { area: 25, fills: new Map([["d", 25]]) }], [3, { area: 5, fills: new Map([["e", 5]]) }]], 2).map(([i]) => i)`));
+  assert.deepEqual(got, [1, 2]);
+});
+
 test("looks: a swatch moves only with Shimmer on, and inferred or neutral groups never", async () => {
   const p = await boot({ file: seal(doc()) });
   const g = `{ color: "var(--s3)", pat: "dots" }`;

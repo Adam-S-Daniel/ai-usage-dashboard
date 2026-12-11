@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-0wLWkCFIYqz8cnATzuYjHQSfFJ+b4Awn+MwcdNAM0TM=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ORQfqk0VtUf0ErFatR/VP5uQ0KVTdKNVPp9jxF+nhCg=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -803,7 +803,7 @@ if (typeof document === "object" && document.head && document.createElement) {
 // layer's light moves as a swatch's does, on the compositor: no script runs per frame and no mark is repainted.
 // Every moving thing is a GPU layer, and a phone has little memory for them (a busy week crashed Safari while
 // scrolling): so only what is on screen moves, a chart layer covers only its own marks, and a chart moves at most
-// chartLayers() motions (fewer on a narrow screen), those with the most area; the rest of its marks stay still, their
+// chartLayers() motions (fewer on a narrow screen), those of the largest groups (strongest()); the rest of its marks stay still, their
 // swatches still move.
 const SVG_NS = "http://www.w3.org/2000/svg", chartLayers = () => (typeof innerWidth === "number" && innerWidth < 640 ? 4 : 8);
 // A chart that changes size without a redraw (a scrollbar, a late font) is laid over again; so is a change of Reduce Motion.
@@ -864,6 +864,10 @@ function layerPlot(svg) {
     plot.appendChild(node);
   }
 }
+// The motions a chart moves, when it can move only some: those of its largest single groups, as the Totals list runs.
+// Ranking by a motion's whole area instead let many small groups that share a motion outweigh the largest group, so the
+// top Totals row shimmered while its band in the chart did not.
+const strongest = (motions, n) => motions.map(([i, g]) => [i, g, Math.max(...g.fills.values())]).sort((x, y) => y[2] - x[2] || y[1].area - x[1].area || x[0] - y[0]).slice(0, n).map(([i, g]) => [i, g]);
 function buildLayers(svg, plot) {
   const nodes = [], box = svg.getBoundingClientRect(), at = plot.getBoundingClientRect(), by = new Map();
   if (!box.width || !box.height) return nodes;
@@ -872,15 +876,16 @@ function buildLayers(svg, plot) {
     if (!m || m.b || m.c || (el.tagName.toLowerCase() === "path" && !DRAWN.test(el.getAttribute("d") || ""))) continue;
     const r = el.getBoundingClientRect();
     if (!r.width || !r.height) continue;
-    if (!by.has(i)) by.set(i, { marks: [], area: 0, l: Infinity, t: Infinity, r: -Infinity, b: -Infinity });
-    const g = by.get(i);
+    if (!by.has(i)) by.set(i, { marks: [], area: 0, fills: new Map(), l: Infinity, t: Infinity, r: -Infinity, b: -Infinity });
+    const g = by.get(i), f = el.getAttribute("fill");
     g.marks.push([el, m]);
     g.area += r.width * r.height;
+    g.fills.set(f, (g.fills.get(f) || 0) + r.width * r.height);
     g.l = Math.min(g.l, r.left); g.t = Math.min(g.t, r.top); g.r = Math.max(g.r, r.right); g.b = Math.max(g.b, r.bottom);
   }
   // A motion whose marks lie outside the chart's box takes no place among the few that move.
   const inside = (g) => Math.min(g.r, box.right) > Math.max(g.l, box.left) && Math.min(g.b, box.bottom) > Math.max(g.t, box.top);
-  const kept = [...by].filter(([, g]) => inside(g)).sort((x, y) => y[1].area - x[1].area).slice(0, chartLayers());
+  const kept = strongest([...by].filter(([, g]) => inside(g)), chartLayers());
   if (!kept.length) return nodes;
   const dx = at.left + plot.clientLeft, dy = at.top + plot.clientTop;
   for (const [i, g] of kept) {
