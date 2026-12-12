@@ -3122,6 +3122,12 @@ test("looks: a slice's largest groups move, each its own way, set apart from its
   assert.equal(JSON.parse(p.store.get("motionLab")).movers, 4);
   assert.ok(movers().length <= 4);
   assert.match(p.app(), /data-lab="engine"/);
+  // Totals: every line of a moving group moves, its swatch and its bar alike, nested lines with their level-1 group.
+  const lines = plain(p.run("outline(state.all, state.order, () => true)"));
+  const moves = new Set(movers().map(([k]) => k));
+  for (const l of lines.filter((x) => x.level === 1 && !x.more)) assert.equal(Number.isInteger(l.motion), moves.has(l.key), l.key);
+  const top = lines.find((l) => moves.has(l.key));
+  assert.match(p.run("bit(input, 50)", top), /class="[^"]*\bmv mv-\d+"/);
   // Slow is the default, twice each motion's base period; the lab's speed sets it again.
   assert.equal(p.run("MOTIONS[0].period"), p.run("MOTIONS[0].base") * 2);
   p.listeners.change({ target: { dataset: { lab: "speed" }, value: "slower" } });

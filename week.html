@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Dh4joKzwhKw+bwPoylPrXIMI4x10HTS9KIN8VBpQ28E=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-K67UJPVWphCBoFPVeGpthi0Dz9zHTUoWY4c5pOUe4V8=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -2096,7 +2096,8 @@ function crossTab(m) {
 // Totals as an outline nested in the order. Level 1 is its twelve largest groups; under each line that is open come
 // the largest groups of the next level within it, and so on down. Every level stands in its dimension's one order:
 // use only chooses which lines to keep. What a parent has past KID_LINES is one last line, so its lines add up to it.
-// The groups for use with no log are the same at every level, so nothing nests under them.
+// The groups for use with no log are the same at every level, so nothing nests under them. A line wears its level-1
+// group's whole look, motion too, so its swatch and bar move exactly when that group's chart band does.
 const TOP_LINES = 12, KID_LINES = 8;
 function outline(list, order, isOpen) {
   const out = [];
@@ -2110,10 +2111,10 @@ function outline(list, order, isOpen) {
     for (const k of sortKeys(dim, kept.keys()).sort((x, y) => kept.get(y) - kept.get(x))) {
       const g = named_(known, k), here = path.concat([[dim, k]]), shade = level === 1 ? g : wear;
       const kids = level < order.length && k !== GUESS && k !== SEVERAL && k !== NONE, open = kids && isOpen(here);
-      out.push({ level, path: here, key: k, label: g.label, color: shade.color, pat: shade.pat, hatch: level === 1 && !!g.hatch, value: kept.get(k), kids, open });
+      out.push({ level, path: here, key: k, label: g.label, color: shade.color, pat: shade.pat, motion: shade.motion, lag: shade.lag, hatch: level === 1 && !!g.hatch, value: kept.get(k), kids, open });
       if (open) under(part.filter((e) => keyOf(e, dim) === k), here, shade);
     }
-    if (level > 1 && used.length > keep) out.push({ level, more: used.length - keep, color: wear.color, pat: wear.pat, value: used.slice(keep).reduce((a, [, v]) => a + v, 0) });
+    if (level > 1 && used.length > keep) out.push({ level, more: used.length - keep, color: wear.color, pat: wear.pat, motion: wear.motion, lag: wear.lag, value: used.slice(keep).reduce((a, [, v]) => a + v, 0) });
   };
   under(list, [], null);
   return out;
