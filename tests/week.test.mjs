@@ -3044,6 +3044,11 @@ test("looks: the shimmer moves only what the GPU composites, so nothing repaints
   const frames = [...css.matchAll(/@keyframes [\w-]+\{((?:[^{}]*\{[^{}]*\})*)\}/g)];
   assert.ok(frames.length > 24, "every motion has its own slide");
   assert.doesNotMatch(p.run("motionCss()"), /alternate/);
+  // Safari drops a whole animation whose delay is calc(var(), var()); a mark's lead goes into --mvd itself.
+  assert.doesNotMatch(p.run("motionCss()"), /calc\(/);
+  const mark = { style: { props: { "--mvo": "1.5s" }, getPropertyValue(k) { return this.props[k] || ""; }, setProperty(k, v) { this.props[k] = v; } } };
+  p.run("inStep(input)", mark);
+  assert.equal(mark.style.props["--mvd"], "-1.5s");
   // Every motion keeps the page's clock (--mvd), so a mark drawn again or scrolled back in does not jump to the start.
   for (const [, run] of p.run("motionCss()").matchAll(/animation:(mv-[\w-]+ [^;}]*)/g)) assert.match(run, /var\(--mvd,0s\)/, run);
   for (const [whole, body] of frames) for (const [, prop] of body.matchAll(/[{;]\s*([\w-]+)\s*:/g)) assert.ok(prop === "transform" || prop === "opacity", `${prop} in ${whole.slice(0, 40)}`);
@@ -3117,6 +3122,10 @@ test("looks: a slice's largest groups move, each its own way, set apart from its
   assert.equal(JSON.parse(p.store.get("motionLab")).movers, 4);
   assert.ok(movers().length <= 4);
   assert.match(p.app(), /data-lab="engine"/);
+  // Slow is the default, twice each motion's base period; the lab's speed sets it again.
+  assert.equal(p.run("MOTIONS[0].period"), p.run("MOTIONS[0].base") * 2);
+  p.listeners.change({ target: { dataset: { lab: "speed" }, value: "slower" } });
+  assert.equal(p.run("MOTIONS[0].period"), Number((p.run("MOTIONS[0].base") * 3).toFixed(2)));
 });
 
 test("looks: a swatch moves only with Shimmer on, and inferred or neutral groups never", async () => {
