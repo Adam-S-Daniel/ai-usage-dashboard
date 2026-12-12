@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-viW+haSmxmgPi0AO62iIFdDUyrUe+93lHOllYG7sjXY=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Z1P0NCjxEqKJZwFQsgd7S909QXKFIH6OQHxlw2GNgvA=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -806,13 +806,13 @@ function motionCss() {
   const px = (p) => (f) => `${n(p * f)}px`, pc = (f) => `${n(f * 100)}%`;
   return MOTIONS.map((m, i) => {
     const way = m.bounce ? (m.back ? "alternate-reverse" : "alternate") : m.back ? "reverse" : "normal";
-    const run = `${m.period}s linear var(--mvd,0s) infinite ${way}`, me = `:root.shimmer .mv-${i}::after`, chart = `:root.shimmer .mvl.mv-${i}`;
+    const run = `${m.period}s linear var(--mvd,0s) infinite ${way}`, own = `var(--mvt,${m.period}s) linear var(--mvd,0s) infinite ${way}`, me = `:root.shimmer .mv-${i}::after`, chart = `:root.shimmer .mvl.mv-${i}`;
     let css;
     if (m.kind === "ripple") {
       // A swatch swells from its middle or a corner. A chart spreads rings from the middle or a corner of its marks: each
       // ring is half again as far out as the last, so growing by half brings every ring to the next and the loop is seamless.
       const at = m.corner ? "0% 100%" : "50% 50%";
-      css = `${me}{inset:0;transform-origin:${at};background:radial-gradient(circle at ${at},#0000 50%,#fffb 60%,#0005 68%,#0000 76%);animation:mv-swell ${run}}`
+      css = `${me}{inset:0;transform-origin:${at};background:radial-gradient(circle at ${at},#0000 50%,#fffb 60%,#0005 68%,#0000 76%);animation:mv-swell ${own}}`
         + `${chart}::after{inset:0;transform-origin:${at};background:${SPREAD(at)};animation:mv-spread ${run}}`;
       return `@media (prefers-reduced-motion:no-preference){${css}}`;
     }
@@ -822,14 +822,14 @@ function motionCss() {
     if (m.kind === "spot") {
       // A round light crossing a swatch; in a chart, a grid of them drifting one cell along (both ways on a slant).
       const dx = Math.round(c) * MV.gleam, dy = Math.round(sn) * MV.gleam;
-      css = `${me}{inset:-100%;background:radial-gradient(circle at 50% 50%,#fffd 0,#fff8 9%,#fff0 20%);animation:mv-${i} ${run}}`
+      css = `${me}{inset:-100%;background:radial-gradient(circle at 50% 50%,#fffd 0,#fff8 9%,#fff0 20%);animation:mv-${i} ${own}}`
         + `${chart}::after{inset:-${MV.gleam}px;background:radial-gradient(circle at 50% 50%,#fffc 0,#fff6 9px,#fff0 22px) 0 0/${MV.gleam}px ${MV.gleam}px;animation:mv-t${i} ${run}}`;
       return `${swatchSlide}\n${slide(`mv-t${i}`, `${dx}px`, `${dy}px`)}\n@media (prefers-reduced-motion:no-preference){${css}}`;
     }
     if (m.kind === "comet" || m.kind === "scan") {
       // A comet: a long faint tail behind a sharp bright head. A scan: one thin sharp line.
       const ray = m.kind === "comet" ? COMET : SCAN;
-      css = `${me}{inset:${across};background:linear-gradient(${along},${ray((f) => pc((f - 0.5) * 0.4 + 0.5))});animation:mv-${i} ${run}}`
+      css = `${me}{inset:${across};background:linear-gradient(${along},${ray((f) => pc((f - 0.5) * 0.4 + 0.5))});animation:mv-${i} ${own}}`
         + `${chart}::after{inset:-${MV.gleam}px;background:repeating-linear-gradient(${along},#0000 0px,${ray(px(MV.gleam))} ${MV.gleam}px);animation:mv-t${i} ${run}}`;
       return `${swatchSlide}\n${slide(`mv-t${i}`, `${n(c * MV.gleam)}px`, `${n(sn * MV.gleam)}px`)}\n@media (prefers-reduced-motion:no-preference){${css}}`;
     }
@@ -837,18 +837,32 @@ function motionCss() {
       // One ridge across a swatch or bar: the layer is three times its length along the way it travels (both ways on a
       // slant) and slides a little over one length each way,
       // so on a long bar at a slant (where a percentage of each side is not a distance along the slant) the ridge still clears both ends.
-      css = `${me}{inset:${m.angle % 180 === 0 ? "0 -100%" : m.angle % 90 === 0 ? "-100% 0" : "-100%"};background:linear-gradient(${along},${RIDGE((f) => pc((f - 0.5) * 0.4 + 0.5))});animation:mv-${i} ${run}}`
+      css = `${me}{inset:${m.angle % 180 === 0 ? "0 -100%" : m.angle % 90 === 0 ? "-100% 0" : "-100%"};background:linear-gradient(${along},${RIDGE((f) => pc((f - 0.5) * 0.4 + 0.5))});animation:mv-${i} ${own}}`
         + `${chart}::after{inset:-${MV.gleam}px;background:repeating-linear-gradient(${along},#0000 0px,${RIDGE(px(MV.gleam))} ${MV.gleam}px);animation:mv-t${i} ${run}}`;
       return `${slide(`mv-${i}`, `${n(c * 40)}%`, `${n(sn * 40)}%`, `${n(-c * 40)}%,${n(-sn * 40)}%`)}\n${slide(`mv-t${i}`, `${n(c * MV.gleam)}px`, `${n(sn * MV.gleam)}px`)}\n@media (prefers-reduced-motion:no-preference){${css}}`;
     }
-    // Waves: rows of bulges, light face then shade, rolling one period along.
+    // Waves: rows of bulges, light face then shade. A swatch or bar sends a band of three across it, as a chart's
+    // strip does; a chart's layer rolls them one period along.
     const wave = (p) => `repeating-linear-gradient(${along},#0004 0px,#0000 ${n(p * 0.2)}px,#fff9 ${n(p * 0.45)}px,#fff0 ${n(p * 0.62)}px,#0004 ${p}px)`;
-    css = `${me}{inset:-${MV.wave}px;background:${wave(MV.wave)};animation:mv-${i} ${run}}`
+    const band = [0, 1, 2].map((k) => [0.2, 0.45, 0.62, 1].map((f, j) => `${["#0000", "#fff9", "#fff0", "#0000"][j]} ${pc(0.4 + ((k + f) * 0.2) / 3)}`).join(",")).join(",");
+    css = `${me}{inset:${across};background:linear-gradient(${along},#0000 ${pc(0.4)},${band});animation:mv-${i} ${own}}`
       + `${chart}::after{inset:-${MV.chartWave}px;background:${wave(MV.chartWave)};animation:mv-t${i} ${run}}`;
-    return `${slide(`mv-${i}`, `${n(c * MV.wave)}px`, `${n(sn * MV.wave)}px`)}\n${slide(`mv-t${i}`, `${n(c * MV.chartWave)}px`, `${n(sn * MV.chartWave)}px`)}\n@media (prefers-reduced-motion:no-preference){${css}}`;
+    return `${swatchSlide}\n${slide(`mv-t${i}`, `${n(c * MV.chartWave)}px`, `${n(sn * MV.chartWave)}px`)}\n@media (prefers-reduced-motion:no-preference){${css}}`;
   }).join("\n");
 }
 
+// A light crosses at one pace wherever it is drawn: LANE pixels per period, so a long chart band and a short Totals bar
+// show it moving at the same speed (the owner, 2026-12-12: bars still read slower than the charts when both took one
+// period per pass). A bar's light travels 2.4 of its lengths along its way (its layer is three lengths and slides 40% of
+// that each way); a pass never takes less than half a second. A swatch, under 24 pixels along the way, keeps one period
+// per pass, as it would only flicker at the charts' pace. LANE keeps a phone-width chart's light at the pace it had.
+const LANE = 480;
+const paceOf = (m) => LANE / m.period;
+function passOf(m, w, h) {
+  const t = (m.angle * Math.PI) / 180, long = w * Math.cos(t) ** 2 + h * Math.sin(t) ** 2;
+  if (m.kind === "ripple" || long < 24) return m.period;
+  return Number(Math.max((2.4 * long) / paceOf(m), 0.5).toFixed(3));
+}
 // Sets every motion's period for a speed of the lab, and writes the motions' CSS again.
 let motionStyle = null;
 function applySpeed(speed) {
@@ -875,18 +889,23 @@ const relay = () => { if (!again && typeof requestAnimationFrame === "function")
 const resized = typeof ResizeObserver === "function" ? new ResizeObserver((seen) => { if (seen.some((e) => sized.get(e.target) !== `${e.target.clientWidth}x${e.target.clientHeight}`)) relay(); }) : null;
 if (typeof matchMedia === "function") { const still = matchMedia("(prefers-reduced-motion: reduce)"); if (still && still.addEventListener) still.addEventListener("change", relay); }
 // What comes within a quarter screen of the view moves; what leaves it stops and gives its layers back.
-const near = (fn) => (typeof IntersectionObserver === "function" ? new IntersectionObserver((seen) => seen.forEach((e) => fn(e.target, e.isIntersecting)), { rootMargin: "25% 0px" }) : null);
+const near = (fn) => (typeof IntersectionObserver === "function" ? new IntersectionObserver((seen) => seen.forEach((e) => fn(e.target, e.isIntersecting, e.boundingClientRect)), { rootMargin: "25% 0px" }) : null);
 // A motion's phase is read off the page's own clock, not the moment its mark appeared: a mark that scrolls back into
 // view, or is drawn again, takes up the motion where every other mark of it is, with no jump back to the start.
 const clock = () => (typeof document === "object" && document.timeline ? document.timeline.currentTime || 0 : 0);
 // A mark's lead (--mvo, its group's offset from its neighbors) goes into the same delay. It is added here, not with
 // calc() in the animation rule: Safari dropped every swatch's and bar's animation that had calc(var(), var()) there.
-const inStep = (el) => {
+const inStep = (el, box) => {
   if (!el.style || !el.style.setProperty) return;
+  const k = el.classList && !el.classList.contains("mvl") ? /\bmv-(\d+)\b/.exec(el.className) : null;
+  if (k && MOTIONS[k[1]] && (box || el.getBoundingClientRect)) {
+    const r = box || el.getBoundingClientRect();
+    if (r.width) el.style.setProperty("--mvt", `${passOf(MOTIONS[k[1]], r.width, r.height)}s`);
+  }
   const lead = parseFloat(el.style.getPropertyValue ? el.style.getPropertyValue("--mvo") : "") || 0;
   el.style.setProperty("--mvd", `${Number((-clock() / 1000 - lead).toFixed(3))}s`);
 };
-const marksSeen = near((el, on) => { if (on && !el.classList.contains("vis")) inStep(el); el.classList.toggle("vis", on); });
+const marksSeen = near((el, on, box) => { if (on && !el.classList.contains("vis")) inStep(el, box); el.classList.toggle("vis", on); });
 // Marks drawn outside a redraw (the 3D model's read-out) are watched as they arrive.
 function watchMarks(root) {
   if (!root || !root.querySelectorAll || !state.look.shimmer) return;
@@ -963,9 +982,9 @@ function stripOf(g, w, h) {
     : m.kind === "wave" ? `background:repeating-linear-gradient(90deg,#0004 0px,#0000 6px,#fff9 14px,#fff0 20px,#0004 32px)`
     : `background:linear-gradient(90deg,${(m.kind === "comet" ? COMET : m.kind === "scan" ? SCAN : RIDGE)((f) => `${+(f * 100).toFixed(1)}%`)})`;
   frames = [{ transform: run(-(d / 2 + deep)) }, { transform: run(d / 2 + deep) }];
-  // One light crossing the marks per period, as a swatch's or bar's does, so a group's band and its bar keep one pace
-  // (the owner, 2026-12-11: the bars ran slower than the chart when the chart sent several lights per period).
-  return [el, `${size};${paint}`, { frames, seconds: m.period, ahead: leadOf(g), back: false }, 1];
+  // One light crossing the marks per pass, at the same pace as a swatch's or bar's (paceOf), so a group's band and its
+  // bar show one speed.
+  return [el, `${size};${paint}`, { frames, seconds: Number(((d + 2 * deep) / paceOf(m)).toFixed(3)), ahead: leadOf(g), back: false }, 1];
 }
 function buildLayers(svg, plot) {
   const nodes = [], box = svg.getBoundingClientRect(), at = plot.getBoundingClientRect(), by = new Map();
