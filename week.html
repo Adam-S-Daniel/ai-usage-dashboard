@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-n/ahxTc0L0k/YqlV6llJVIXFJ02r97VmEr4sma18iAw=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Dh4joKzwhKw+bwPoylPrXIMI4x10HTS9KIN8VBpQ28E=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -741,17 +741,19 @@ function setLook(name) {
 const MOTION_KINDS = ["gleam", "wave", "ripple", "comet", "scan", "spot"], ANGLES = [0, 180, 90, 270, 45, 225, 135, 315], PERIODS = [1.6, 2.8, 4.5];
 const MOTIONS = Array.from({ length: 8 * MOTION_KINDS.length }, (_, i) => {
   const j = Math.floor(i / MOTION_KINDS.length), turn = j % 8, kind = MOTION_KINDS[i % MOTION_KINDS.length], ring = kind === "ripple";
-  return { kind, angle: ring ? 0 : ANGLES[turn], back: ring && turn % 2 === 1, corner: ring && turn % 4 >= 2, bounce: false, period: PERIODS[(i + j + (ring && turn >= 4 ? 1 : 0)) % 3] };
+  return { kind, angle: ring ? 0 : ANGLES[turn], back: ring && turn % 2 === 1, corner: ring && turn % 4 >= 2, bounce: false, base: PERIODS[(i + j + (ring && turn >= 4 ? 1 : 0)) % 3], period: PERIODS[(i + j + (ring && turn >= 4 ? 1 : 0)) % 3] };
 });
 // The motion lab (the owner, 2026-12-11: there is no Safari or iPhone to try them on here, so a switch lets him compare):
 // how charts draw motion ("strips": one small light per group that travels over its marks; "layers": a full layer of
 // repeating light per group), how many groups of a slice move, and which kinds are used. Saved per browser.
-const LAB = { engine: ["strips", "layers"], movers: [4, 8, 12, 16, 24], kinds: ["all", "classic"] };
-const LAB_NAMES = { engine: "Chart motion", movers: "Moving groups", kinds: "Motions", strips: "Light strips", layers: "Full layers", all: "All six kinds", classic: "Gleam, wave, ripple" };
+const LAB = { engine: ["strips", "layers"], movers: [4, 8, 12, 16, 24], kinds: ["all", "classic"], speed: ["slow", "slower", "before"] };
+const LAB_NAMES = { engine: "Chart motion", movers: "Moving groups", kinds: "Motions", speed: "Speed", strips: "Light strips", layers: "Full layers", all: "All six kinds", classic: "Gleam, wave, ripple", slow: "Slow", slower: "Slower", before: "Fast (as before)" };
+// How many times longer each motion takes than its base period (the owner, 2026-12-11: the motions were too fast).
+const SPEED = { slow: 2, slower: 3, before: 1 };
 function savedLab() {
   let v = null;
   try { v = JSON.parse(localStorage.getItem("motionLab")); } catch (e) { console.warn("The saved motion lab could not be read:", e); }
-  return { engine: LAB.engine.includes(v?.engine) ? v.engine : "strips", movers: LAB.movers.includes(v?.movers) ? v.movers : 12, kinds: LAB.kinds.includes(v?.kinds) ? v.kinds : "all" };
+  return { engine: LAB.engine.includes(v?.engine) ? v.engine : "strips", movers: LAB.movers.includes(v?.movers) ? v.movers : 12, kinds: LAB.kinds.includes(v?.kinds) ? v.kinds : "all", speed: LAB.speed.includes(v?.speed) ? v.speed : "slow" };
 }
 // The kinds in the order they are handed out, so two groups next to each other never get the same kind.
 const KIND_ORDER = { all: ["gleam", "ripple", "wave", "spot", "comet", "scan"], classic: ["gleam", "ripple", "wave"] };
@@ -804,7 +806,7 @@ function motionCss() {
   const px = (p) => (f) => `${n(p * f)}px`, pc = (f) => `${n(f * 100)}%`;
   return MOTIONS.map((m, i) => {
     const way = m.bounce ? (m.back ? "alternate-reverse" : "alternate") : m.back ? "reverse" : "normal";
-    const run = `${m.period}s linear calc(var(--mvd,0s) - var(--mvo,0s)) infinite ${way}`, me = `:root.shimmer .mv-${i}::after`, chart = `:root.shimmer .mvl.mv-${i}`;
+    const run = `${m.period}s linear var(--mvd,0s) infinite ${way}`, me = `:root.shimmer .mv-${i}::after`, chart = `:root.shimmer .mvl.mv-${i}`;
     let css;
     if (m.kind === "ripple") {
       // A swatch swells from its middle or a corner. A chart spreads rings from the middle or a corner of its marks: each
@@ -847,11 +849,17 @@ function motionCss() {
   }).join("\n");
 }
 
-if (typeof document === "object" && document.head && document.createElement) {
-  const style = document.createElement("style");
-  style.textContent = motionCss();
-  document.head.appendChild(style);
+// Sets every motion's period for a speed of the lab, and writes the motions' CSS again.
+let motionStyle = null;
+function applySpeed(speed) {
+  for (const m of MOTIONS) m.period = Number((m.base * (SPEED[speed] || 1)).toFixed(2));
+  if (motionStyle) motionStyle.textContent = motionCss();
 }
+if (typeof document === "object" && document.head && document.createElement) {
+  motionStyle = document.createElement("style");
+  document.head.appendChild(motionStyle);
+}
+applySpeed(savedLab().speed);
 
 // In the charts, each moving group gets its own layer over the plot, clipped to its marks. Its light moves as a
 // swatch's does, on the compositor: no script runs per frame and no mark is repainted. Every moving thing is a GPU layer,
@@ -871,7 +879,13 @@ const near = (fn) => (typeof IntersectionObserver === "function" ? new Intersect
 // A motion's phase is read off the page's own clock, not the moment its mark appeared: a mark that scrolls back into
 // view, or is drawn again, takes up the motion where every other mark of it is, with no jump back to the start.
 const clock = () => (typeof document === "object" && document.timeline ? document.timeline.currentTime || 0 : 0);
-const inStep = (el) => { if (el.style && el.style.setProperty) el.style.setProperty("--mvd", `${-clock() / 1000}s`); };
+// A mark's lead (--mvo, its group's offset from its neighbors) goes into the same delay. It is added here, not with
+// calc() in the animation rule: Safari dropped every swatch's and bar's animation that had calc(var(), var()) there.
+const inStep = (el) => {
+  if (!el.style || !el.style.setProperty) return;
+  const lead = parseFloat(el.style.getPropertyValue ? el.style.getPropertyValue("--mvo") : "") || 0;
+  el.style.setProperty("--mvd", `${Number((-clock() / 1000 - lead).toFixed(3))}s`);
+};
 const marksSeen = near((el, on) => { if (on && !el.classList.contains("vis")) inStep(el); el.classList.toggle("vis", on); });
 // Marks drawn outside a redraw (the 3D model's read-out) are watched as they arrive.
 function watchMarks(root) {
@@ -1567,6 +1581,7 @@ function setLab(name, value) {
   const v = name === "movers" ? Number(value) : value;
   if (!Object.hasOwn(LAB, name) || !LAB[name].includes(v)) return false;
   state.lab = { ...state.lab, [name]: v };
+  if (name === "speed") applySpeed(v);
   try { localStorage.setItem("motionLab", JSON.stringify(state.lab)); } catch (e) { console.warn("The motion lab lasts this visit only:", e); }
   GROUPS = new WeakMap();
   return true;
