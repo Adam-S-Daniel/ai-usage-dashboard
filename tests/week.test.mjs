@@ -3049,6 +3049,10 @@ test("looks: the shimmer moves only what the GPU composites, so nothing repaints
   const mark = { style: { props: { "--mvo": "1.5s" }, getPropertyValue(k) { return this.props[k] || ""; }, setProperty(k, v) { this.props[k] = v; } } };
   p.run("inStep(input)", mark);
   assert.equal(mark.style.props["--mvd"], "-1.5s");
+  // A bar's pass takes as long as its light needs at the motion's pace, read off its box.
+  const bar = { className: "share mv-0", classList: { contains: () => false }, style: { props: {}, getPropertyValue() { return ""; }, setProperty(k, v) { this.props[k] = v; } } };
+  p.run("inStep(input, { width: 400, height: 10 })", bar);
+  assert.equal(bar.style.props["--mvt"], `${p.run("passOf(MOTIONS[0], 400, 10)")}s`);
   // Every motion keeps the page's clock (--mvd), so a mark drawn again or scrolled back in does not jump to the start.
   for (const [, run] of p.run("motionCss()").matchAll(/animation:(mv-[\w-]+ [^;}]*)/g)) assert.match(run, /var\(--mvd,0s\)/, run);
   for (const [whole, body] of frames) for (const [, prop] of body.matchAll(/[{;]\s*([\w-]+)\s*:/g)) assert.ok(prop === "transform" || prop === "opacity", `${prop} in ${whole.slice(0, 40)}`);
@@ -3066,9 +3070,17 @@ test("looks: the shimmer moves only what the GPU composites, so nothing repaints
   p.ctx.document.createElement = () => ({ style: {} });
   for (let i = 0; i < 48; i++) {
     const [, look, go, copies] = p.run(`stripOf({ motion: ${i}, lag: 0.3 }, 360, 200)`);
-    // One light per pass, taking the motion's own period, as a swatch's or bar's does.
-    assert.equal(go.seconds, p.run(`MOTIONS[${i}].period`));
+    // One light per pass, crossing at the same pace (pixels a second) as a bar's light, whatever the two lengths.
     assert.equal(copies, 1);
+    const m = p.run(`MOTIONS[${i}]`), pace = p.run(`paceOf(MOTIONS[${i}])`);
+    if (m.kind === "ripple") { assert.equal(go.seconds, m.period); assert.equal(p.run(`passOf(MOTIONS[${i}], 240, 12)`), m.period); continue; }
+    const at = (f) => Number(/translateX\((-?[\d.]+)px\)/.exec(f.transform)[1]);
+    assert.ok(Math.abs((at(go.frames[1]) - at(go.frames[0])) / go.seconds - pace) < 0.5, `motion ${i} chart`);
+    const t = (m.angle * Math.PI) / 180, bar = 2.4 * (300 * Math.cos(t) ** 2 + 300 * Math.sin(t) ** 2);
+    assert.ok(Math.abs(bar / p.run(`passOf(MOTIONS[${i}], 300, 300)`) - pace) < 0.5, `motion ${i} bar`);
+    // A swatch keeps one period per pass; a short bar's pass is never under half a second.
+    assert.equal(p.run(`passOf(MOTIONS[${i}], 10, 10)`), m.period);
+    assert.equal(p.run(`passOf(MOTIONS[${i}], 24, 24)`), Math.max(Number(((2.4 * 24) / pace).toFixed(3)), 0.5));
     for (const f of go.frames) assert.deepEqual(Object.keys(f).filter((k) => k !== "transform" && k !== "opacity"), [], `motion ${i}`);
     const [w, h] = [/width:([\d.]+)px/, /height:([\d.]+)px/].map((r) => Number(r.exec(look)[1]));
     assert.ok(Math.min(w, h) <= 150, `motion ${i}: ${w}x${h}`);
