@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-K67UJPVWphCBoFPVeGpthi0Dz9zHTUoWY4c5pOUe4V8=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-viW+haSmxmgPi0AO62iIFdDUyrUe+93lHOllYG7sjXY=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -953,7 +953,7 @@ function stripOf(g, w, h) {
     size = `left:${r(at[0] - ring / 2)}px;top:${r(at[1] - ring / 2)}px;width:${ring}px;height:${ring}px`;
     paint = "border-radius:50%;background:radial-gradient(circle,#fff0 52%,#fffc 62%,#0005 70%,#fff0 78%)";
     frames = [{ transform: "scale(0.1)", opacity: 1 }, { transform: `scale(${big})`, opacity: 0.15 }];
-    return [el, `${size};${paint}`, { frames, seconds: m.period * 1.5, ahead: leadOf(g) * 1.5, back: m.back }, 2];
+    return [el, `${size};${paint}`, { frames, seconds: m.period, ahead: leadOf(g), back: m.back }, 1];
   }
   // How far across the light reaches, along the way it travels; a spot is as long as it is wide.
   const deep = { gleam: 44, wave: 96, comet: 150, scan: 8, spot: 56 }[m.kind], long = m.kind === "spot" ? 56 : r(d + 4);
@@ -963,8 +963,9 @@ function stripOf(g, w, h) {
     : m.kind === "wave" ? `background:repeating-linear-gradient(90deg,#0004 0px,#0000 6px,#fff9 14px,#fff0 20px,#0004 32px)`
     : `background:linear-gradient(90deg,${(m.kind === "comet" ? COMET : m.kind === "scan" ? SCAN : RIDGE)((f) => `${+(f * 100).toFixed(1)}%`)})`;
   frames = [{ transform: run(-(d / 2 + deep)) }, { transform: run(d / 2 + deep) }];
-  // One light per 140px or so of the way across, at least two, so the group is lit most of the time.
-  return [el, `${size};${paint}`, { frames, seconds: m.period * 2, ahead: leadOf(g) * 2, back: false }, Math.min(6, Math.max(2, Math.round((d + 2 * deep) / 140)))];
+  // One light crossing the marks per period, as a swatch's or bar's does, so a group's band and its bar keep one pace
+  // (the owner, 2026-12-11: the bars ran slower than the chart when the chart sent several lights per period).
+  return [el, `${size};${paint}`, { frames, seconds: m.period, ahead: leadOf(g), back: false }, 1];
 }
 function buildLayers(svg, plot) {
   const nodes = [], box = svg.getBoundingClientRect(), at = plot.getBoundingClientRect(), by = new Map();
@@ -987,6 +988,7 @@ function buildLayers(svg, plot) {
     const d = k.marks.map(([el, m]) => clipOf(el, m, l, t)).join("");
     const layer = document.createElement("div"), i = motionOf(g);
     layer.setAttribute("aria-hidden", "true");
+    layer.dataset.motion = i;
     const place = `position:absolute;pointer-events:none;left:${l - dx}px;top:${t - dy}px;width:${w}px;height:${h}px;clip-path:path("${d}")`;
     if (strips) {
       const [light, look, go, copies] = stripOf(g, w, h);
