@@ -4,7 +4,9 @@ Dated figures moved out of `AGENTS.md` (prompt-audit sweep issue
 Adam-S-Daniel/ai-usage-dashboard#86), which keeps each rule and a pointer here.
 Verbatim, with the dates they were taken.
 
-## The week's inferred rise, for scale (week of Nov 30)
+## The week's inferred rise, for scale
+
+This is the paragraph that followed the "Weights against the meter" section's weight comparison in AGENTS.md.
 
 That week's inferred rise, for scale: 7.9 points "Cloud, inferred", 7.5 of it beside cloud sessions with no log on the laptop and 6.8 between midnight and 10 AM Eastern; 30 cloud sessions had 13.6 points of tokens the service counted beyond their logs, of which `trace()` placed 2.4 before traces linked to sessions.
 
