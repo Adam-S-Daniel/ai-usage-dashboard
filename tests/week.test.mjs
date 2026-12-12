@@ -3065,7 +3065,10 @@ test("looks: the shimmer moves only what the GPU composites, so nothing repaints
   // A chart's light strips move by transform and opacity alone, and each is small: a strip, a spot or a ring.
   p.ctx.document.createElement = () => ({ style: {} });
   for (let i = 0; i < 48; i++) {
-    const [, look, go] = p.run(`stripOf({ motion: ${i}, lag: 0.3 }, 360, 200)`);
+    const [, look, go, copies] = p.run(`stripOf({ motion: ${i}, lag: 0.3 }, 360, 200)`);
+    // One light per pass, taking the motion's own period, as a swatch's or bar's does.
+    assert.equal(go.seconds, p.run(`MOTIONS[${i}].period`));
+    assert.equal(copies, 1);
     for (const f of go.frames) assert.deepEqual(Object.keys(f).filter((k) => k !== "transform" && k !== "opacity"), [], `motion ${i}`);
     const [w, h] = [/width:([\d.]+)px/, /height:([\d.]+)px/].map((r) => Number(r.exec(look)[1]));
     assert.ok(Math.min(w, h) <= 150, `motion ${i}: ${w}x${h}`);

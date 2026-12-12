@@ -9,3 +9,5 @@ A group that names nothing ("No …") is the neutral color when it is the only o
 Speed: each motion's period is its base times the lab's speed (`SPEED`; Slow, twice the base, is the default, since the owner found the base too fast). A mark's lead goes into its own `--mvd` (`inStep()`), never into the animation rule as `calc(var(--mvd), var(--mvo))`: Safari drops the whole animation for that, and every swatch and bar stopped moving on a phone while the charts (Web Animations) still moved. A test holds `motionCss()` free of `calc(`.
 
 Anything that draws a group's look from a copy (Totals lines in `outline()`, the model's layers) carries `motion` and `lag` with `color` and `pat`: `motionOf()` reads them from the object, so a copy without them stands still while its group moves elsewhere. A test checks every Totals line against its group.
+
+Pace: a chart's light strip makes one pass over its group's marks per period, the same as the group's swatch and bar (the owner found the bars slower when the chart sent several lights per period). `tools/check-motion.mjs` compares the two in Chromium and WebKit.
