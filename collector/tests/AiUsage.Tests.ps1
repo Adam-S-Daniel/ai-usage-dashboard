@@ -576,6 +576,10 @@ Describe 'CI workflow' {
         $nodeDetect = @($ci.jobs['node-test'].steps | Where-Object { $_.name -eq 'Detect salient changes' })
         $nodeDetect[0].run | Should -Match '(?m)^\s*[^)]*\|\.github/workflows/actions\.lock[|)][^\n]*run=true; break ;;$'
 
+        # Both suites read the port documents (tests/account-export.test.mjs, tests/usage-feed-port.test.mjs and "the port documents" below):
+        # a change to docs/ports alone must run them.
+        foreach ($d in @($pesterDetect[0], $nodeDetect[0])) { $d.run | Should -Match '(?m)^\s*[^)]*\|docs/ports/\*\|[^)]*\) run=true; break ;;$' }
+
         $verifySteps = @($ci.jobs.pester.steps | Where-Object { $_.name -eq 'Verify action lockfile' })
         $verifySteps.Count | Should -Be 1
         $verifySteps[0].uses | Should -MatchExactly '^Adam-S-Daniel/verify-actions-lock@v\d+\.\d+\.\d+$'
@@ -599,9 +603,9 @@ Describe 'CI workflow' {
         $parseErrors = $null
         $installerAst = [System.Management.Automation.Language.Parser]::ParseInput($parserStep.run, [ref]$tokens, [ref]$parseErrors)
         @($parseErrors).Count | Should -Be 0
-        $installerCommands = @($installerAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Install-Module' }, $true))
+        $installerCommands = @($installerAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Install-PSResource' }, $true))
         $installerCommands.Count | Should -Be 1
-        ($installerCommands[0].CommandElements | ForEach-Object { $_.Extent.Text }) -join ' ' | Should -Be 'Install-Module -Name powershell-yaml -RequiredVersion 0.4.12 -Repository PSGallery -Scope CurrentUser -Force -ErrorAction Stop'
+        ($installerCommands[0].CommandElements | ForEach-Object { $_.Extent.Text }) -join ' ' | Should -Be 'Install-PSResource -Name powershell-yaml -Version 0.4.12 -Repository PSGallery -Scope CurrentUser -TrustRepository -ErrorAction Stop'
     }
 }
 
