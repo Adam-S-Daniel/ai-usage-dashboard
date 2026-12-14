@@ -224,15 +224,20 @@ Describe 'Test runner' {
         New-Item -ItemType Directory $script:RunnerTmp | Out-Null
         # No closing brace: the file does not parse, so Pester counts a failed container and no failed test.
         Set-Content -LiteralPath (Join-Path $script:RunnerTmp 'Broken.Tests.ps1') -Value "Describe 'broken' { It 'never runs' { 1 | Should -Be 1 }"
-        function Invoke-Runner([string]$File) {
-            $saved = $env:RUN_TESTS_NESTED
+        Set-Content -LiteralPath (Join-Path $script:RunnerTmp 'Good.Tests.ps1') -Value "Describe 'good' { It 'good one passes' { 1 | Should -Be 1 }; It 'good two is skipped' -Skip { } }"
+        Set-Content -LiteralPath (Join-Path $script:RunnerTmp 'Fine.Tests.ps1') -Value "Describe 'fine' { It 'fine one passes' { 2 | Should -Be 2 } }"
+        Set-Content -LiteralPath (Join-Path $script:RunnerTmp 'Failing.Tests.ps1') -Value "Describe 'failing' { It 'failing one fails' { 1 | Should -Be 2 } }"
+        Set-Content -LiteralPath (Join-Path $script:RunnerTmp 'Slow.Tests.ps1') -Value "Describe 'slow' { It 'slow one never ends' { Start-Sleep -Seconds 120 } }"
+        function Invoke-Runner([string[]]$File, [string]$TimeoutSeconds) {
+            $saved = $env:RUN_TESTS_NESTED, $env:RUN_TESTS_TIMEOUT_SECONDS
             $env:RUN_TESTS_NESTED = '1'
+            $env:RUN_TESTS_TIMEOUT_SECONDS = $TimeoutSeconds
             try {
                 $runnerArgs = @('-NoProfile', '-File', $script:Runner)
-                if ($File) { $runnerArgs += @('-Path', (Join-Path $script:RunnerTmp $File)) }
+                if ($File) { $runnerArgs += @('-Path', ((@($File) | ForEach-Object { Join-Path $script:RunnerTmp $_ }) -join ',')) }
                 $out = & $script:RunnerPwsh @runnerArgs 2>&1 | Out-String
                 [pscustomobject]@{ Code = $LASTEXITCODE; Out = $out }
-            } finally { $env:RUN_TESTS_NESTED = $saved }
+            } finally { $env:RUN_TESTS_NESTED, $env:RUN_TESTS_TIMEOUT_SECONDS = $saved }
         }
     }
     AfterAll { Remove-Item -LiteralPath $script:RunnerTmp -Recurse -Force -ErrorAction SilentlyContinue }
@@ -250,5 +255,26 @@ Describe 'Test runner' {
         $r = Invoke-Runner ''
         $r.Code | Should -Be 1
         $r.Out | Should -Match 'Run-Tests: a nested run needs -Path'
+    }
+    It 'runs several files in parallel, sums their counts and keeps each file''s output together' {
+        $r = Invoke-Runner 'Good.Tests.ps1', 'Fine.Tests.ps1'
+        $r.Code | Should -Be 0
+        $r.Out | Should -Match 'Run-Tests: 3 tests in 2 files: 2 passed, 0 failed, 1 skipped, 0 not run, 0 files that did not load'
+        # Each file's own lines come after its header and before the next one.
+        $r.Out | Should -Match '(?s)===== Good\.Tests\.ps1 =====(?:(?!=====).)*\[\+\] [^\n]*Good\.Tests\.ps1(?:(?!=====).)*Skipped: 1,(?:(?!=====).)*===== Fine\.Tests\.ps1 =====(?:(?!=====).)*\[\+\] [^\n]*Fine\.Tests\.ps1(?:(?!=====).)*Skipped: 0,'
+    }
+    It 'fails a parallel run on a failing test and on a file that does not load' {
+        $r = Invoke-Runner 'Good.Tests.ps1', 'Failing.Tests.ps1', 'Broken.Tests.ps1'
+        $r.Code | Should -Be 1
+        $r.Out | Should -Match 'Run-Tests: FAILED \(Failing\.Tests\.ps1 exited 1; Broken\.Tests\.ps1 exited 1\)'
+        $r.Out | Should -Match 'Run-Tests: 3 tests in 3 files: 1 passed, 1 failed, 1 skipped, 0 not run, 1 files that did not load'
+        $r.Out | Should -Match 'failing one fails'
+    }
+    It 'stops a file that does not finish in time and fails the run' {
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $r = Invoke-Runner 'Good.Tests.ps1', 'Slow.Tests.ps1' -TimeoutSeconds 8
+        $clock.Elapsed.TotalSeconds | Should -BeLessThan 60
+        $r.Code | Should -Be 1
+        $r.Out | Should -Match 'Run-Tests: FAILED \(Slow\.Tests\.ps1 did not finish within 8 s\)'
     }
 }
