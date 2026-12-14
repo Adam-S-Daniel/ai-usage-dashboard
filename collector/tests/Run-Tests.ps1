@@ -13,7 +13,9 @@ if ($env:RUN_TESTS_NESTED -and -not $Path) { Write-Host 'Run-Tests: a nested run
 $testFiles = if ($Path) { @($Path | ForEach-Object { $_ -split ',' } | Where-Object { $_ } | ForEach-Object { [IO.Path]::GetFullPath($_) }) } else { @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.Tests.ps1' -File | Sort-Object Name | ForEach-Object FullName) }
 $missing = @($testFiles | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) })
 if ($testFiles.Count -eq 0 -or $missing.Count -gt 0) { Write-Host "Run-Tests: no test files, or missing: $($missing -join ', ')"; exit 1 }
-$pester = Get-Module -ListAvailable Pester | Where-Object { $_.Version.Major -ge 5 } | Sort-Object @{ Expression = { $_.Version.Major -ne 5 } }, @{ Expression = 'Version'; Descending = $true } | Select-Object -First 1
+# Pester 5 only, the newest 5.x installed: Pester 6 changes behavior the suite relies on. CI installs 5.x when the image
+# lacks it (ci.yml, "Install Pester 5 if missing"); without it the run fails rather than run on another major version.
+$pester = Get-Module -ListAvailable Pester | Where-Object { $_.Version.Major -eq 5 } | Sort-Object Version -Descending | Select-Object -First 1
 if ($pester) {
     if (-not $env:RUN_TESTS_NESTED) {
         $limit = 600
@@ -46,7 +48,7 @@ if ($pester) {
     }
     exit 0
 }
-if ($env:GITHUB_ACTIONS -or $env:CI) { Write-Host 'Run-Tests: Pester 5 or later is required in CI; the built-in shim is for machines without it.'; exit 1 }
+if ($env:GITHUB_ACTIONS -or $env:CI) { Write-Host 'Run-Tests: Pester 5 is required in CI; the built-in shim is for machines without it.'; exit 1 }
 $script:Fail = 0; $script:Pass = 0
 function BeforeAll([scriptblock]$Block) { . $Block }
 function Describe([string]$Name, [scriptblock]$Block) { Write-Host $Name; . $Block }
