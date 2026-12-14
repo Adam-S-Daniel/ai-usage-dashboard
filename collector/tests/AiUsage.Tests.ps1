@@ -619,6 +619,73 @@ Describe 'CI workflow' {
         $installerCommands.Count | Should -Be 1
         ($installerCommands[0].CommandElements | ForEach-Object { $_.Extent.Text }) -join ' ' | Should -Be 'Install-PSResource -Name powershell-yaml -Version 0.4.12 -Repository PSGallery -Scope CurrentUser -TrustRepository -ErrorAction Stop'
     }
+    It 'installs Pester 5 only when the image lacks it, at an exact version, before the tests run' {
+        if (-not (Get-Command ConvertFrom-Yaml -ErrorAction SilentlyContinue)) {
+            if ($env:GITHUB_ACTIONS -or $env:CI) { throw 'ConvertFrom-Yaml is required in CI; the workflow must install the pinned powershell-yaml parser before running Pester.' }
+            if (Get-Command Set-ItResult -ErrorAction SilentlyContinue) { Set-ItResult -Skipped -Because 'No YAML parser is installed locally; CI installs the pinned powershell-yaml parser.' }
+            return
+        }
+        $steps = @((Get-Content -Raw "$PSScriptRoot/../../.github/workflows/ci.yml" | ConvertFrom-Yaml).jobs.pester.steps)
+        $names = @($steps | ForEach-Object { $_.name })
+        $at = [array]::IndexOf($names, 'Install Pester 5 if missing')
+        $at | Should -BeGreaterThan -1
+        $at | Should -BeLessThan ([array]::IndexOf($names, 'Run tests'))
+        $step = $steps[$at]
+        $step['if'] | Should -Be "steps.changes.outputs.run == 'true'"
+        $step.shell | Should -Be 'pwsh'
+        $tokens = $null; $parseErrors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($step.run, [ref]$tokens, [ref]$parseErrors)
+        @($parseErrors).Count | Should -Be 0
+        # One `if`, on there being no Pester 5.x, around the one install.
+        $ifs = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] }, $true))
+        $ifs.Count | Should -Be 1
+        $ifs[0].Clauses[0].Item1.Extent.Text | Should -BeExactly '-not (Get-Module -ListAvailable Pester | Where-Object { $_.Version.Major -eq 5 })'
+        $installs = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Install-PSResource' }, $true))
+        $installs.Count | Should -Be 1
+        $ifs[0].Clauses[0].Item2.Extent.Text | Should -Match ([regex]::Escape($installs[0].Extent.Text))
+        ($installs[0].CommandElements | ForEach-Object { $_.Extent.Text }) -join ' ' | Should -Be 'Install-PSResource -Name Pester -Version 5.9.1 -Repository PSGallery -Scope CurrentUser -TrustRepository -ErrorAction Stop'
+    }
+    It 'installs every PowerShell module in every workflow at an exact version, from a pwsh step' {
+        if (-not (Get-Command ConvertFrom-Yaml -ErrorAction SilentlyContinue)) {
+            if ($env:GITHUB_ACTIONS -or $env:CI) { throw 'ConvertFrom-Yaml is required in CI; the workflow must install the pinned powershell-yaml parser before running Pester.' }
+            if (Get-Command Set-ItResult -ErrorAction SilentlyContinue) { Set-ItResult -Skipped -Because 'No YAML parser is installed locally; CI installs the pinned powershell-yaml parser.' }
+            return
+        }
+        $installers = 'Install-Module', 'Install-PSResource', 'Save-Module', 'Save-PSResource', 'Install-Package', 'Update-Module', 'Update-PSResource'
+        $found = 0
+        foreach ($file in @(Get-ChildItem "$PSScriptRoot/../../.github/workflows" -File | Where-Object { $_.Extension -in '.yml', '.yaml' })) {
+            $wf = Get-Content -Raw $file.FullName | ConvertFrom-Yaml
+            foreach ($id in @($wf['jobs'].Keys)) {
+                foreach ($step in @($wf['jobs'][$id]['steps'] | Where-Object { $null -ne $_ })) {
+                    $run = [string]$step['run']
+                    if (-not $run) { continue }
+                    $where = "$($file.Name) job $id step '$($step['name'])'"
+                    if ($step['shell'] -ne 'pwsh') {
+                        # An install hidden in another shell (pwsh -c "...") would escape the check below.
+                        foreach ($i in $installers) { $run | Should -Not -Match "\b$i\b" -Because "$where installs a module outside a pwsh step" }
+                        continue
+                    }
+                    $tokens = $null; $parseErrors = $null
+                    $ast = [System.Management.Automation.Language.Parser]::ParseInput($run, [ref]$tokens, [ref]$parseErrors)
+                    @($parseErrors).Count | Should -Be 0 -Because "$where must parse"
+                    foreach ($cmd in @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $installers -contains $n.GetCommandName() }, $true))) {
+                        $found++
+                        $cmd.GetCommandName() | Should -BeIn 'Install-Module', 'Install-PSResource' -Because "$where may only install"
+                        $elements = @($cmd.CommandElements)
+                        $want = if ($cmd.GetCommandName() -eq 'Install-Module') { 'RequiredVersion' } else { 'Version' }
+                        $params = @($elements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] })
+                        @($params | Where-Object { $_.ParameterName -in 'MinimumVersion', 'MaximumVersion', 'AllowPrerelease', 'Prerelease' }).Count | Should -Be 0 -Because "$where installs at a range"
+                        $versions = @($params | Where-Object { $_.ParameterName -eq $want })
+                        $versions.Count | Should -Be 1 -Because "$where must name -$want"
+                        $value = $elements[[array]::IndexOf($elements, $versions[0]) + 1]
+                        $value | Should -BeOfType ([System.Management.Automation.Language.ConstantExpressionAst]) -Because "$where must give the version as a literal"
+                        [string]$value.Value | Should -MatchExactly '^[0-9]+\.[0-9]+\.[0-9]+$' -Because "$where must give one exact version"
+                    }
+                }
+            }
+        }
+        $found | Should -BeGreaterOrEqual 2
+    }
 }
 
 Describe 'Claude pacing from a manual reset' {

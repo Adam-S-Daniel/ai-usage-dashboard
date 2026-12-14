@@ -149,7 +149,7 @@ When the usage endpoint answers 429, the collector waits as long as its `Retry-A
     node --test tests/*.test.mjs
     pwsh -NoProfile -File collector/tests/Run-Tests.ps1
 
-[CI](.github/workflows/ci.yml) runs both suites on Ubuntu for pull requests and pushes to `main`, with `node-test` and `pester` intended as required checks. Changes outside each suite's salient paths report success without running that suite. The workflow policy test uses `ConvertFrom-Yaml`: CI installs the pinned `powershell-yaml` 0.4.12 module before Pester and fails if the parser is unavailable. Locally, when the module is absent, only the workflow policy assertions are visibly skipped.
+[CI](.github/workflows/ci.yml) runs both suites on Ubuntu for pull requests and pushes to `main`, with `node-test` and `pester` intended as required checks. Changes outside each suite's salient paths report success without running that suite. The workflow policy test uses `ConvertFrom-Yaml`: CI installs the pinned `powershell-yaml` 0.4.12 module before Pester and fails if the parser is unavailable. The tests run on Pester 5 only (the newest 5.x installed); CI installs Pester 5.9.1 when the runner image has no 5.x, and the runner fails in CI rather than run on another major version. Locally, when the module is absent, only the workflow policy assertions are visibly skipped.
 
 The jobs and their steps omit `timeout-minutes` because GitHub reports timed-out jobs as `cancelled`, which can block a required check.
 
