@@ -3104,6 +3104,25 @@ test("the page's script declares each function once, so none silently takes anot
   assert.deepEqual(names.filter((n, i) => names.indexOf(n) !== i), []);
 });
 
+test("looks: a motion belongs to a look, so every group wearing a moving look moves, as the chart lights it", async () => {
+  const p = await boot({ hash: "#demo" });
+  // Sessions of different weeks can share a look; the chart lights marks by fill, so their Totals bars must move too.
+  const list = [
+    { key: "big", color: "var(--s0)", pat: "" }, { key: "other", color: "var(--s1)", pat: "" },
+    { key: "small", color: "var(--s0)", pat: "" }, { key: "dotted", color: "var(--s0)", pat: "dots" },
+  ];
+  const total = [["big", 9], ["other", 5], ["small", 1], ["dotted", 0.5]];
+  const got = plain(p.run(`assignMotions(input.list, new Map(input.total), { movers: 2, kinds: "all" })`, { list, total }));
+  const by = Object.fromEntries(got.map((g) => [g.key, g]));
+  assert.ok(Number.isInteger(by.big.motion));
+  assert.equal(by.small.motion, by.big.motion);
+  assert.equal(by.small.lag, by.big.lag);
+  assert.ok(Number.isInteger(by.other.motion));
+  assert.notEqual(by.other.motion, by.big.motion);
+  // A different pattern is a different look, and only two looks move.
+  assert.equal(by.dotted.motion, undefined);
+});
+
 test("looks: a slice's largest groups move, each its own way, set apart from its neighbors, in every place", async () => {
   const p = await boot({ file: seal(doc()) });
   // Thirty groups, the n-th used n times; group 7 wears a still color and group 3 the neutral one.
