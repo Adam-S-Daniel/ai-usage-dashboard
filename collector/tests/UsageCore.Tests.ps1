@@ -224,15 +224,19 @@ Describe 'Test runner' {
         New-Item -ItemType Directory $script:RunnerTmp | Out-Null
         # No closing brace: the file does not parse, so Pester counts a failed container and no failed test.
         Set-Content -LiteralPath (Join-Path $script:RunnerTmp 'Broken.Tests.ps1') -Value "Describe 'broken' { It 'never runs' { 1 | Should -Be 1 }"
-        function Invoke-Runner([string]$File) {
-            $saved = $env:RUN_TESTS_NESTED
-            $env:RUN_TESTS_NESTED = '1'
+        Set-Content -LiteralPath (Join-Path $script:RunnerTmp 'Good.Tests.ps1') -Value "Describe 'good' { It 'good one passes' { 1 | Should -Be 1 } }"
+        Set-Content -LiteralPath (Join-Path $script:RunnerTmp 'Slow.Tests.ps1') -Value "Describe 'slow' { It 'slow one never ends' { Start-Sleep -Seconds 120 } }"
+        # -Bounded starts the runner as CI does (not nested), so it runs the tests in a child under its time limit.
+        function Invoke-Runner([string[]]$File, [switch]$Bounded, [string]$TimeoutSeconds) {
+            $saved = $env:RUN_TESTS_NESTED, $env:RUN_TESTS_TIMEOUT_SECONDS
+            $env:RUN_TESTS_NESTED = $(if ($Bounded) { $null } else { '1' })
+            $env:RUN_TESTS_TIMEOUT_SECONDS = $TimeoutSeconds
             try {
                 $runnerArgs = @('-NoProfile', '-File', $script:Runner)
-                if ($File) { $runnerArgs += @('-Path', (Join-Path $script:RunnerTmp $File)) }
+                if ($File) { $runnerArgs += @('-Path', ((@($File) | ForEach-Object { Join-Path $script:RunnerTmp $_ }) -join ',')) }
                 $out = & $script:RunnerPwsh @runnerArgs 2>&1 | Out-String
                 [pscustomobject]@{ Code = $LASTEXITCODE; Out = $out }
-            } finally { $env:RUN_TESTS_NESTED = $saved }
+            } finally { $env:RUN_TESTS_NESTED, $env:RUN_TESTS_TIMEOUT_SECONDS = $saved }
         }
     }
     AfterAll { Remove-Item -LiteralPath $script:RunnerTmp -Recurse -Force -ErrorAction SilentlyContinue }
@@ -250,5 +254,21 @@ Describe 'Test runner' {
         $r = Invoke-Runner ''
         $r.Code | Should -Be 1
         $r.Out | Should -Match 'Run-Tests: a nested run needs -Path'
+    }
+    It 'runs the tests under its time limit and passes their result through' {
+        $r = Invoke-Runner 'Good.Tests.ps1' -Bounded
+        $r.Code | Should -Be 0
+        $r.Out | Should -Match 'Tests Passed: 1,'
+        $r = Invoke-Runner 'Good.Tests.ps1', 'Broken.Tests.ps1' -Bounded
+        $r.Code | Should -Be 1
+        $r.Out | Should -Match 'Run-Tests: FAILED \(.*1 files that did not load, 2 of 2 files run\)'
+    }
+    It 'stops a test file that does not finish in time, and everything it started, and fails the run' {
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $r = Invoke-Runner 'Good.Tests.ps1', 'Slow.Tests.ps1' -Bounded -TimeoutSeconds 3
+        $clock.Elapsed.TotalSeconds | Should -BeLessThan 60
+        $r.Code | Should -Be 1
+        $r.Out | Should -Match 'Run-Tests: FAILED \(the tests did not finish within 3 s;'
+        @(Get-Process | Where-Object { $_.Id -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains($script:RunnerTmp) }).Count | Should -Be 0
     }
 }
