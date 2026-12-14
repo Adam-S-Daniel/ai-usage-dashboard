@@ -3,6 +3,9 @@
 # Exits 0 only when every test file was found, loaded and passed; 1 otherwise. (An exit code is taken modulo 256, and
 # Pester counts a file that fails to parse in FailedContainersCount, not FailedCount, so neither count is the exit code.)
 param([string[]]$Path)
+# A nested run (the runner's own tests start it as a child) must name its files: if -Path ever stopped binding, the child
+# would find this suite, run the runner's tests and start itself again without end.
+if ($env:RUN_TESTS_NESTED -and -not $Path) { Write-Host 'Run-Tests: a nested run needs -Path'; exit 1 }
 $testFiles = if ($Path) { @($Path) } else { @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.Tests.ps1' -File | Sort-Object Name | ForEach-Object FullName) }
 $missing = @($testFiles | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) })
 if ($testFiles.Count -eq 0 -or $missing.Count -gt 0) { Write-Host "Run-Tests: no test files, or missing: $($missing -join ', ')"; exit 1 }

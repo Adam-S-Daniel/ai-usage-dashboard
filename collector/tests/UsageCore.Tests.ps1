@@ -225,8 +225,14 @@ Describe 'Test runner' {
         # No closing brace: the file does not parse, so Pester counts a failed container and no failed test.
         Set-Content -LiteralPath (Join-Path $script:RunnerTmp 'Broken.Tests.ps1') -Value "Describe 'broken' { It 'never runs' { 1 | Should -Be 1 }"
         function Invoke-Runner([string]$File) {
-            $out = & $script:RunnerPwsh -NoProfile -File $script:Runner -Path (Join-Path $script:RunnerTmp $File) 2>&1 | Out-String
-            [pscustomobject]@{ Code = $LASTEXITCODE; Out = $out }
+            $saved = $env:RUN_TESTS_NESTED
+            $env:RUN_TESTS_NESTED = '1'
+            try {
+                $runnerArgs = @('-NoProfile', '-File', $script:Runner)
+                if ($File) { $runnerArgs += @('-Path', (Join-Path $script:RunnerTmp $File)) }
+                $out = & $script:RunnerPwsh @runnerArgs 2>&1 | Out-String
+                [pscustomobject]@{ Code = $LASTEXITCODE; Out = $out }
+            } finally { $env:RUN_TESTS_NESTED = $saved }
         }
     }
     AfterAll { Remove-Item -LiteralPath $script:RunnerTmp -Recurse -Force -ErrorAction SilentlyContinue }
@@ -239,5 +245,10 @@ Describe 'Test runner' {
         $r = Invoke-Runner 'Missing.Tests.ps1'
         $r.Code | Should -Be 1
         $r.Out | Should -Match 'Run-Tests: no test files, or missing: .*Missing\.Tests\.ps1'
+    }
+    It 'refuses a nested run that names no file, so it cannot start itself again' {
+        $r = Invoke-Runner ''
+        $r.Code | Should -Be 1
+        $r.Out | Should -Match 'Run-Tests: a nested run needs -Path'
     }
 }
