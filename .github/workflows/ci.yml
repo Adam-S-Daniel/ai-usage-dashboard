@@ -33,20 +33,7 @@ jobs:
             base="$PR_BASE"
             head="$PR_HEAD"
           fi
-          run=true
-          if [[ "$base" =~ ^[0-9a-f]{40}$ && "$head" =~ ^[0-9a-f]{40}$ ]] &&
-             git cat-file -e "$base^{commit}" 2>/dev/null &&
-             git cat-file -e "$head^{commit}" 2>/dev/null; then
-            if git diff --no-renames --name-only -z "$base" "$head" > "$RUNNER_TEMP/changed-paths"; then
-              run=false
-              while IFS= read -r -d '' path; do
-                case "$path" in
-                  index.html|week.html|vendor/*|tests/*|tools/*|docs/ports/*|collector/timeline-weights.json|collector/AiUsage.psm1|collector/Timeline.psm1|.github/workflows/ci.yml|.github/workflows/actions.lock) run=true; break ;;
-                esac
-              done < "$RUNNER_TEMP/changed-paths"
-            fi
-          fi
-          printf 'run=%s\n' "$run" >> "$GITHUB_OUTPUT"
+          bash tools/ci-salient.sh node-test "$base" "$head" >> "$GITHUB_OUTPUT"
       - name: No salient changes
         if: steps.changes.outputs.run != 'true'
         run: echo 'No relevant changes; required check succeeds.'
@@ -82,20 +69,7 @@ jobs:
             base="$PR_BASE"
             head="$PR_HEAD"
           fi
-          run=true
-          if [[ "$base" =~ ^[0-9a-f]{40}$ && "$head" =~ ^[0-9a-f]{40}$ ]] &&
-             git cat-file -e "$base^{commit}" 2>/dev/null &&
-             git cat-file -e "$head^{commit}" 2>/dev/null; then
-            if git diff --no-renames --name-only -z "$base" "$head" > "$RUNNER_TEMP/changed-paths"; then
-              run=false
-              while IFS= read -r -d '' path; do
-                case "$path" in
-                  collector/AiUsage.psm1|collector/Timeline.psm1|collector/timeline-weights.json|collector/tests/*|tests/fixtures/*|docs/ports/*|tools/fill-sealed-evals.ps1|.github/workflows/*|.github/actions/*) run=true; break ;;
-                esac
-              done < "$RUNNER_TEMP/changed-paths"
-            fi
-          fi
-          printf 'run=%s\n' "$run" >> "$GITHUB_OUTPUT"
+          bash tools/ci-salient.sh pester "$base" "$head" >> "$GITHUB_OUTPUT"
       - name: No salient changes
         if: steps.changes.outputs.run != 'true'
         run: echo 'No relevant changes; required check succeeds.'
