@@ -5,8 +5,8 @@ log of them. On the plan, that use moved the meter with nothing under `projects/
 as inferred. What each run does leave is one `summary.json` per trial. `Update-EvalRuns` in `collector/Timeline.psm1`
 counts those from the sources that `timeline.evalRuns` names in `config.json` (README, "Eval runs").
 
-This page gives each rule the reader keeps, with its reason. [`AGENTS.md`](../AGENTS.md) ("Runs that keep no
-transcript") has the short form.
+This page gives each rule the reader keeps, with its reason. [`agent-rules/runs-without-transcript.md`](agent-rules/runs-without-transcript.md)
+has the short form, moved there from `AGENTS.md` ("Runs that keep no transcript").
 
 - **Where they are read from.** A results branch is read from a bare, shallow, single-branch clone the collector keeps in the config folder and fetches at most every `everyMinutes` (15); what to open is the diff between the commit read last and the new one (`Read-EvalRunRepo`). The other choice was a working checkout something else keeps fresh, as `meterHistory` is: it would put thousands of long paths on disk, need a freshness rule of its own and say nothing about what changed. Results kept on this machine are folders, listed like transcripts (`Read-EvalRunFolder`). The address must be `https://` and the branch a plain name, because both reach a `git` command line (`Get-EvalRunRoots`).
 - **What counts.** Only `run.billing` of `subscription`: a run on an API key moved no plan meter, and one that does not say is not guessed into the plan. Only `usage.measured.scope` of `trial`: an arm's aggregate summary repeats its trials. Each role's tokens go to the end of that role's calls, shared among them by duration, at the transcript weights. A summary gives no finer time, and `infer()` matches a rise with logged use six hours either side, so which five minutes they land in matters little. A role gives its 5-minute and 1-hour cache writes for all its models together (`Get-EvalRoleTokens` says how they are told apart).
