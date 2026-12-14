@@ -60,12 +60,12 @@ Workflows name actions by release tag; [`.github/workflows/actions.lock`](.githu
 
 ### CI salient paths
 
-[CI](.github/workflows/ci.yml) always reports `node-test` and `pester` on pull requests and pushes to `main`; both are intended required checks. Repository settings are managed separately. Each job detects changes after checkout, runs its suite on uncertain comparisons, and succeeds without testing when no salient path changed.
+[CI](.github/workflows/ci.yml) always reports `node-test` and `pester` on pull requests and pushes to `main`; both are intended required checks. Repository settings are managed separately. Each job detects changes after checkout with [`tools/ci-salient.sh`](tools/ci-salient.sh), which holds both lists below, runs its suite on uncertain comparisons, and succeeds without testing when no salient path changed.
 
 | Job | Salient paths |
 |---|---|
 | `node-test` | `index.html`, `week.html`, `vendor/**` (the tests check its hashes), `tests/**`, `docs/ports/**`, `tools/**` and `collector/timeline-weights.json` (the tools are tested), `collector/AiUsage.psm1` and `collector/Timeline.psm1` (encryption interoperability), `.github/workflows/ci.yml`, `.github/workflows/actions.lock` |
-| `pester` | `collector/AiUsage.psm1`, `collector/Timeline.psm1`, `collector/timeline-weights.json`, `collector/tests/**`, `tests/fixtures/**` (the real loop status fixture), `docs/ports/**`, `tools/fill-sealed-evals.ps1` (the tests run it as a script), `.github/workflows/*`, `.github/actions/*` (lockfile verification covers every workflow and local action) |
+| `pester` | `collector/AiUsage.psm1`, `collector/Timeline.psm1`, `collector/timeline-weights.json`, `collector/tests/**`, `tests/fixtures/**` (the real loop status fixture), `docs/ports/**`, `tools/fill-sealed-evals.ps1` (the tests run it as a script), `tools/ci-salient.sh` (the policy tests read it), `.github/workflows/*`, `.github/actions/*` (lockfile verification covers every workflow and local action) |
 
 ### Vendored three.js
 

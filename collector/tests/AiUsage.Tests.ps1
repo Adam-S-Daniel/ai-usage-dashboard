@@ -561,24 +561,36 @@ Describe 'CI workflow' {
                     }
                 }
             }
+            # One detect script for both jobs (tools/ci-salient.sh), called with the job's own id and nothing else in the
+            # step that decides: its output is the step's `run`, and every later step is gated on it.
             $detect = @($job.steps | Where-Object { $_.name -eq 'Detect salient changes' })
             $detect.Count | Should -Be 1
-            $detect[0].run | Should -Match '(?m)^\s*if git diff --no-renames --name-only -z "\$base" "\$head" >'
-            $detect[0].run | Should -Not -Match 'git diff --name-only'
+            $detect[0].id | Should -Be 'changes'
+            $detect[0].shell | Should -Be 'bash'
+            $calls = @($detect[0].run -split "`n" | Where-Object { $_ -match 'ci-salient' })
+            $calls.Count | Should -Be 1
+            $calls[0].Trim() | Should -BeExactly "bash tools/ci-salient.sh $id `"`$base`" `"`$head`" >> `"`$GITHUB_OUTPUT`""
+            $detect[0].run | Should -Not -Match 'run=|git diff'
+            foreach ($step in @($job.steps | Select-Object -Skip ([array]::IndexOf(@($job.steps), $detect[0]) + 1))) {
+                if ($step.name -eq 'No salient changes') { $step['if'] | Should -Be "steps.changes.outputs.run != 'true'"; continue }
+                if ($step.name -eq 'Verify action lockfile') { continue }
+                $step['if'] | Should -Be "steps.changes.outputs.run == 'true'" -Because "$id step '$($step.name)' runs only when something salient changed"
+            }
             $command = if ($id -eq 'node-test') { 'node --test tests/*.test.mjs' } else { 'pwsh -NoProfile -File collector/tests/Run-Tests.ps1' }
             @($job.steps | Where-Object { $_.run -eq $command }).Count | Should -Be 1
         }
 
-        $pesterDetect = @($ci.jobs.pester.steps | Where-Object { $_.name -eq 'Detect salient changes' })
-        $pesterDetect[0].run | Should -Match '(?m)^\s*[^)]*\|\.github/workflows/\*\|\.github/actions/\*\) run=true; break ;;$'
-        # The one tool these tests run as a script (Timeline.Tests.ps1, "runs as the tool"): a change to it alone must run them.
-        $pesterDetect[0].run | Should -Match '(?m)^\s*[^)]*\|tools/fill-sealed-evals\.ps1\|[^)]*\) run=true; break ;;$'
-        $nodeDetect = @($ci.jobs['node-test'].steps | Where-Object { $_.name -eq 'Detect salient changes' })
-        $nodeDetect[0].run | Should -Match '(?m)^\s*[^)]*\|\.github/workflows/actions\.lock[|)][^\n]*run=true; break ;;$'
-
-        # Both suites read the port documents (tests/account-export.test.mjs, tests/usage-feed-port.test.mjs and "the port documents" below):
-        # a change to docs/ports alone must run them.
-        foreach ($d in @($pesterDetect[0], $nodeDetect[0])) { $d.run | Should -Match '(?m)^\s*[^)]*\|docs/ports/\*\|[^)]*\) run=true; break ;;$' }
+        # The salient paths themselves are in tools/ci-salient.sh, whose behavior tests/ci-salient.test.mjs runs for each job.
+        $salient = Get-Content -Raw "$PSScriptRoot/../../tools/ci-salient.sh"
+        $lists = [regex]::Matches($salient, '(?m)^\s*(node-test|pester)\)\s*\n\s*case "\$1" in\s*\n\s*([^\n]+)\) return 0 ;;$')
+        $lists.Count | Should -Be 2
+        $paths = @{}
+        foreach ($m in $lists) { $paths[$m.Groups[1].Value] = @($m.Groups[2].Value -split '\|') }
+        # Lockfile verification covers every workflow and local action; the one tool these tests run as a script
+        # (Timeline.Tests.ps1, "runs as the tool") and this script itself; both suites read the port documents
+        # (tests/account-export.test.mjs, tests/usage-feed-port.test.mjs and "the port documents" below).
+        foreach ($p in '.github/workflows/*', '.github/actions/*', 'tools/fill-sealed-evals.ps1', 'tools/ci-salient.sh', 'docs/ports/*', 'collector/tests/*') { $paths.pester | Should -Contain $p }
+        foreach ($p in '.github/workflows/actions.lock', '.github/workflows/ci.yml', 'tools/*', 'docs/ports/*', 'tests/*') { $paths['node-test'] | Should -Contain $p }
 
         $verifySteps = @($ci.jobs.pester.steps | Where-Object { $_.name -eq 'Verify action lockfile' })
         $verifySteps.Count | Should -Be 1
