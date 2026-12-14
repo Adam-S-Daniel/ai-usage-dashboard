@@ -104,7 +104,7 @@ jobs:
       - name: Install YAML parser
         if: steps.changes.outputs.run == 'true'
         shell: pwsh
-        run: Install-Module -Name powershell-yaml -RequiredVersion 0.4.12 -Repository PSGallery -Scope CurrentUser -Force -ErrorAction Stop
+        run: Install-PSResource -Name powershell-yaml -Version 0.4.12 -Repository PSGallery -Scope CurrentUser -TrustRepository -ErrorAction Stop
       - name: Run tests
         if: steps.changes.outputs.run == 'true'
         run: pwsh -NoProfile -File collector/tests/Run-Tests.ps1
