@@ -79,6 +79,13 @@ jobs:
         if: steps.changes.outputs.run == 'true'
         shell: pwsh
         run: Install-PSResource -Name powershell-yaml -Version 0.4.12 -Repository PSGallery -Scope CurrentUser -TrustRepository -ErrorAction Stop
+      - name: Install Pester 5 if missing
+        if: steps.changes.outputs.run == 'true'
+        shell: pwsh
+        run: |
+          if (-not (Get-Module -ListAvailable Pester | Where-Object { $_.Version.Major -eq 5 })) {
+            Install-PSResource -Name Pester -Version 5.9.1 -Repository PSGallery -Scope CurrentUser -TrustRepository -ErrorAction Stop
+          }
       - name: Run tests
         if: steps.changes.outputs.run == 'true'
         run: pwsh -NoProfile -File collector/tests/Run-Tests.ps1
