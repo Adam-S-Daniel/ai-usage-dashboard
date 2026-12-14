@@ -1,11 +1,23 @@
 # Runs the tests with Pester 5 when installed; otherwise with a minimal built-in shim
 # that supports BeforeAll / Describe / It / Should -Be.
-$testFiles = "$PSScriptRoot/AiUsage.Tests.ps1", "$PSScriptRoot/Timeline.Tests.ps1", "$PSScriptRoot/UsageCore.Tests.ps1"
-if (Get-Module -ListAvailable Pester | Where-Object { $_.Version.Major -ge 5 }) {
+# Exits 0 only when every test file was found, loaded and passed; 1 otherwise. (An exit code is taken modulo 256, and
+# Pester counts a file that fails to parse in FailedContainersCount, not FailedCount, so neither count is the exit code.)
+param([string[]]$Path)
+$testFiles = if ($Path) { @($Path) } else { @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.Tests.ps1' -File | Sort-Object Name | ForEach-Object FullName) }
+$missing = @($testFiles | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) })
+if ($testFiles.Count -eq 0 -or $missing.Count -gt 0) { Write-Host "Run-Tests: no test files, or missing: $($missing -join ', ')"; exit 1 }
+$pester = Get-Module -ListAvailable Pester | Where-Object { $_.Version.Major -ge 5 } | Sort-Object @{ Expression = { $_.Version.Major -ne 5 } }, @{ Expression = 'Version'; Descending = $true } | Select-Object -First 1
+if ($pester) {
+    Import-Module Pester -RequiredVersion $pester.Version -ErrorAction Stop
+    Write-Host "Pester $($pester.Version)"
     $r = Invoke-Pester -Path $testFiles -PassThru
-    exit $r.FailedCount
+    if ($null -eq $r -or $r.Result -ne 'Passed' -or $r.TotalCount -lt 1 -or $r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or @($r.Containers).Count -ne $testFiles.Count) {
+        Write-Host "Run-Tests: FAILED (result '$($r.Result)', $($r.FailedCount) failed tests, $($r.FailedContainersCount) files that did not load, $(@($r.Containers).Count) of $($testFiles.Count) files run)"
+        exit 1
+    }
+    exit 0
 }
-
+if ($env:GITHUB_ACTIONS -or $env:CI) { Write-Host 'Run-Tests: Pester 5 or later is required in CI; the built-in shim is for machines without it.'; exit 1 }
 $script:Fail = 0; $script:Pass = 0
 function BeforeAll([scriptblock]$Block) { . $Block }
 function Describe([string]$Name, [scriptblock]$Block) { Write-Host $Name; . $Block }
@@ -26,4 +38,5 @@ function Should {
 }
 foreach ($testFile in $testFiles) { . $testFile }
 Write-Host "`nPassed: $script:Pass  Failed: $script:Fail"
-exit $script:Fail
+if ($script:Fail -gt 0 -or ($script:Pass + $script:Fail) -eq 0) { exit 1 }
+exit 0

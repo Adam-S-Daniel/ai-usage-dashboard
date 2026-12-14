@@ -212,3 +212,32 @@ Describe 'the estimator vectors through the collector' {
         }
     }
 }
+
+# The runner is what the required `pester` check runs, so what it exits with is tested here: a file Pester cannot load,
+# or one that is not there, must not come out green. Each case runs the runner in its own process, on a file made for it,
+# and checks the reason it printed, so a child that fails for some other reason does not pass for this one.
+Describe 'Test runner' {
+    BeforeAll {
+        $script:Runner = Join-Path $PSScriptRoot 'Run-Tests.ps1'
+        $script:RunnerPwsh = (Get-Process -Id $PID).Path
+        $script:RunnerTmp = Join-Path ([IO.Path]::GetTempPath()) ("run-tests-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory $script:RunnerTmp | Out-Null
+        # No closing brace: the file does not parse, so Pester counts a failed container and no failed test.
+        Set-Content -LiteralPath (Join-Path $script:RunnerTmp 'Broken.Tests.ps1') -Value "Describe 'broken' { It 'never runs' { 1 | Should -Be 1 }"
+        function Invoke-Runner([string]$File) {
+            $out = & $script:RunnerPwsh -NoProfile -File $script:Runner -Path (Join-Path $script:RunnerTmp $File) 2>&1 | Out-String
+            [pscustomobject]@{ Code = $LASTEXITCODE; Out = $out }
+        }
+    }
+    AfterAll { Remove-Item -LiteralPath $script:RunnerTmp -Recurse -Force -ErrorAction SilentlyContinue }
+    It 'exits 1 when a test file does not load' {
+        $r = Invoke-Runner 'Broken.Tests.ps1'
+        $r.Code | Should -Be 1
+        $r.Out | Should -Match 'Run-Tests: FAILED \(.*, 0 failed tests, 1 files that did not load,'
+    }
+    It 'exits 1 when a test file is not there' {
+        $r = Invoke-Runner 'Missing.Tests.ps1'
+        $r.Code | Should -Be 1
+        $r.Out | Should -Match 'Run-Tests: no test files, or missing: .*Missing\.Tests\.ps1'
+    }
+}
