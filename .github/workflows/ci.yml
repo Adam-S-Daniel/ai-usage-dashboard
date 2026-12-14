@@ -79,12 +79,6 @@ jobs:
         if: steps.changes.outputs.run == 'true'
         shell: pwsh
         run: Install-PSResource -Name powershell-yaml -Version 0.4.12 -Repository PSGallery -Scope CurrentUser -TrustRepository -ErrorAction Stop
-      - name: TEMPORARY remove the image's Pester 5 (proof of the install on a miss; reverted in the next commit)
-        if: steps.changes.outputs.run == 'true'
-        shell: pwsh
-        run: |
-          Get-Module -ListAvailable Pester | Where-Object { $_.Version.Major -eq 5 } | ForEach-Object { Write-Host "removing $($_.Version) at $($_.ModuleBase)"; sudo rm -rf -- $_.ModuleBase }
-          if (Get-Module -ListAvailable Pester | Where-Object { $_.Version.Major -eq 5 }) { throw 'Pester 5 is still installed' }
       - name: Install Pester 5 if missing
         if: steps.changes.outputs.run == 'true'
         shell: pwsh
