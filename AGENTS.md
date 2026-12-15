@@ -138,4 +138,4 @@ Read [`docs/series-looks.md`](docs/series-looks.md) before changing a group's co
 
 ### Checking motion in Safari's engine
 
-The owner reads the Week page on an iPhone, and Chromium alone has passed shimmer that Safari dropped. After changing anything that draws or moves a group, run `node tools/check-motion.mjs`: it serves this checkout, opens `week.html#demo` in Chromium and WebKit, and fails unless every moving group's Totals bar and chart light run and keep one pace. `tools/ensure-webkit.sh` installs WebKit (and, as root, the system libraries it needs) into its own folder first; the script finds it there.
+The owner reads the Week page on an iPhone, and Chromium alone has passed shimmer that Safari dropped. After changing anything that draws or moves a group, run `node tools/check-motion.mjs`: it serves this checkout, opens `week.html#demo` in Chromium and WebKit, and fails unless every moving group's Totals bar and chart light run and its swatch, bar and chart light keep one pace. `tools/ensure-webkit.sh` installs WebKit (and, as root, the system libraries it needs) into its own folder first; the script finds it there.
