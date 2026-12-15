@@ -3,8 +3,8 @@
 // the Session slice, and fails unless, in each engine:
 //   - every Totals line of a moving group has a bar that runs its group's motion, and no other line moves;
 //   - the Usage chart has a light for each moving group it draws, running;
-//   - a group's bar light and its chart light cross at the same speed, in pixels a second (the owner: the bars must
-//     keep the chart's pace), wherever a bar is long enough not to be held to its shortest pass.
+//   - a group's swatch light, bar light and chart light cross at the same speed, in pixels a second, measured for the
+//     swatch and bar from where the engine has moved the light between two readings (the owner: three speeds was wrong).
 // Usage: node tools/check-motion.mjs [--webkit <folder from ensure-webkit.sh>]   (exit 0 when all hold)
 // No network: the demo is built into the page.
 import fs from "node:fs";
@@ -38,6 +38,7 @@ function webkitPath() {
 async function check(name, type, executablePath) {
   const browser = await type.launch(executablePath ? { executablePath } : {});
   const problems = [];
+  let compared = 0;
   try {
     const page = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
     page.on("pageerror", (e) => problems.push(`page error: ${e.message}`));
@@ -57,11 +58,18 @@ async function check(name, type, executablePath) {
         bar.scrollIntoView({ block: "center" });
         await new Promise((r) => setTimeout(r, 250));
         const after = getComputedStyle(bar, "::after"), m = /\bmv-(\d+)\b/.exec(bar.className);
-        const box = bar.getBoundingClientRect(), mo = m ? MOTIONS[m[1]] : null, t = mo ? (mo.angle * Math.PI) / 180 : 0, seconds = parseFloat(after.animationDuration);
-        // How fast its light crosses, in pixels a second: it travels 2.4 of the bar's lengths along its way per pass.
-        const long = box.width * Math.cos(t) ** 2 + box.height * Math.sin(t) ** 2;
-        const speed = mo && mo.kind !== "ripple" && long >= 24 ? (2.4 * long) / seconds : null;
-        out.push({ key, want: moving.get(key) ?? null, got: m ? Number(m[1]) : null, anim: after.animationName, seconds, speed, long, state: after.animationPlayState });
+        const mo = m ? MOTIONS[m[1]] : null, seconds = parseFloat(after.animationDuration);
+        // How fast a mark's light crosses, in pixels a second: where the engine has it now and a little later. Of
+        // three readings the nearer pair is taken, since the light may start over between two of them.
+        const speedOf = async (el) => {
+          const at = () => { const t = new DOMMatrixReadOnly(getComputedStyle(el, "::after").transform); return [t.e, t.f, performance.now()]; };
+          const seen = [at()];
+          for (let k = 0; k < 2; k++) { await new Promise((r) => setTimeout(r, 120)); seen.push(at()); }
+          return Math.min(...[0, 1].map((k) => Math.hypot(seen[k + 1][0] - seen[k][0], seen[k + 1][1] - seen[k][1]) / ((seen[k + 1][2] - seen[k][2]) / 1000)));
+        };
+        const chip = [...li.querySelectorAll(".mv")].find((el) => el !== bar && m && el.classList.contains(`mv-${m[1]}`));
+        const moves = mo && mo.kind !== "ripple" && after.animationName !== "none";
+        out.push({ key, want: moving.get(key) ?? null, got: m ? Number(m[1]) : null, anim: after.animationName, seconds, speed: moves ? await speedOf(bar) : null, chip: moves && chip ? await speedOf(chip) : null, state: after.animationPlayState });
       }
       return out;
     });
@@ -89,11 +97,13 @@ async function check(name, type, executablePath) {
       for (const c of chart) if (!c.running) problems.push(`chart light for motion ${c.motion} is not running`);
       for (const b of bars.filter((x) => x.want !== null)) {
         const c = chart.find((x) => x.motion === b.want);
-        // A bar whose pass at the chart's pace would be under half a second is held to half a second.
-        if (c && c.speed !== null && b.speed !== null && (2.4 * b.long) / c.speed >= 0.5 && Math.abs(c.speed - b.speed) > 2) problems.push(`motion ${b.want}: bar light ${b.speed.toFixed(1)} px/s, chart ${c.speed.toFixed(1)} px/s`);
+        if (!c || c.speed === null || b.speed === null) continue;
+        compared++;
+        if (Math.abs(c.speed - b.speed) > 0.05 * c.speed) problems.push(`motion ${b.want}: bar light ${b.speed.toFixed(1)} px/s, chart ${c.speed.toFixed(1)} px/s`);
+        if (b.chip === null) problems.push(`Totals line ${b.key}: no moving swatch found`);
+        else if (Math.abs(c.speed - b.chip) > 0.05 * c.speed) problems.push(`motion ${b.want}: swatch light ${b.chip.toFixed(1)} px/s, chart ${c.speed.toFixed(1)} px/s`);
       }
     }
-    const compared = chart ? bars.filter((b) => b.speed !== null && chart.some((c) => c.motion === b.want && c.speed !== null && (2.4 * b.long) / c.speed >= 0.5)).length : 0;
     if (!compared) problems.push("no bar's speed could be compared with its chart light's");
     console.log(`${name}: ${bars.filter((b) => b.want !== null).length} moving Totals bars of ${bars.length}, ${chart ? chart.length : 0} chart lights, ${compared} speeds compared, ${problems.length} problems`);
   } finally {
