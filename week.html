@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Z1P0NCjxEqKJZwFQsgd7S909QXKFIH6OQHxlw2GNgvA=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-h5qLeRL/O2sIA77eymJFHYaWOOzXF3tUTMJzOzE+Igg=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -765,17 +765,22 @@ function nthMotion(n, kinds) {
 }
 // Which groups of a slice move, and how. One set per slice, worked out once from all the use on record, so a group
 // moves in every place it is drawn (swatch, bar, chart, model) or in none, whatever the filter: the owner found a
-// group that moved in one place and not another confusing. The largest groups move, up to the lab's number; neutral
-// groups, the still colors and inferred use never do. Each moving group gets a motion no other group of the slice has,
+// group that moved in one place and not another confusing. The largest looks move, up to the lab's number; neutral
+// groups, the still colors and inferred use never do. Each moving look gets a motion no other look of the slice has,
 // and a lag: a share of its period that sets it apart from its neighbors, so one light never runs across two groups.
+// A motion belongs to a look, not a key: a large slice (sessions) gives one look to groups of different weeks, and a
+// chart lights marks by the fill they wear, so every group in a moving look moves, or a zoomed week's chart would move
+// where its Totals bars stood still (the owner, 2026-12-14).
 function assignMotions(list, total, lab = state.lab) {
-  const seen = new Set();
+  const lookOf = (g) => `${g.color} ${g.pat || ""}`;
   const can = (g) => { const m = /^var\(--([sc])(\d+)\)$/.exec(g.color || ""); return m && !(m[1] === "s" && STILL_COLORS.has(Number(m[2]))); };
-  const top = new Set(list.filter(can).sort((a, b) => (total.get(b.key) || 0) - (total.get(a.key) || 0))
-    .filter((g) => { const f = `${g.color} ${g.pat || ""}`; if (seen.has(f)) return false; seen.add(f); return true; }).slice(0, lab.movers));
-  let n = 0;
+  const top = new Set([...new Set(list.filter(can).sort((a, b) => (total.get(b.key) || 0) - (total.get(a.key) || 0)).map(lookOf))].slice(0, lab.movers));
+  // Motions are handed out in the slice's order, so neighbors differ.
+  const order = new Map();
+  for (const g of list) if (can(g) && top.has(lookOf(g)) && !order.has(lookOf(g))) order.set(lookOf(g), order.size);
   for (const g of list) {
-    if (top.has(g)) { g.motion = nthMotion(n, lab.kinds); g.lag = Number(((n * 0.618034) % 1).toFixed(3)); n++; }
+    const n = can(g) ? order.get(lookOf(g)) : undefined;
+    if (n !== undefined) { g.motion = nthMotion(n, lab.kinds); g.lag = Number(((n * 0.618034) % 1).toFixed(3)); }
     else { delete g.motion; delete g.lag; }
   }
   return list;
