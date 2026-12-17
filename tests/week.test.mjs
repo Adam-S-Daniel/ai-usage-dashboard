@@ -180,6 +180,24 @@ test("a rise is matched with logged use hours either side before it is called in
   assert.equal(total(s.extra).toFixed(9), "3.000000000");
 });
 
+test("a rise after a long flat stretch is paid from use logged since the previous rise, however old", async () => {
+  const p = await boot({ file: seal(doc()) });
+  // As on 2026-12-16/17: the meter shows 45 and next moves about 10.5 hours later; the logged use behind the point ran
+  // in the first hour of that stretch, further back than the six-hour match reaches.
+  const meter = [[T - 12 * H, 44, 1, RESET], [T - 11 * H, 45, 1, RESET], [T - H, 45, 1, RESET], [T - H + 300, 46, 1, RESET]];
+  const first = row(T - 11 * H - 600, 1);   // what the rise to 45 was made of
+  const s = split(p, doc({ meter, rows: [first, row(T - 11 * H + 300, 1.1), row(T - H, 0.3)] }));
+  assert.deepEqual(s.extra.filter((e) => e.t > T - 2 * H), []);
+  assert.equal(total(s.covered.filter((e) => e.t > T - 2 * H)).toFixed(9), "1.000000000");
+  // Use logged before the previous rise is not reached: what that rise left of it stays unspent.
+  const before = split(p, doc({ meter, rows: [row(T - 11 * H - 600, 5)] }));
+  assert.equal(total(before.extra.filter((e) => e.t > T - 2 * H)).toFixed(9), "1.000000000");
+  // The next rise starts from this one: it does not reach back over it for what was left.
+  const twice = split(p, doc({ meter: [...meter, [T + 8 * H, 47, 1, RESET]], rows: [first, row(T - 11 * H + 300, 1.5)] }));
+  assert.equal(total(twice.covered).toFixed(9), "2.000000000");
+  assert.equal(total(twice.extra).toFixed(9), "1.000000000");
+});
+
 test("an estimate the meter shows later is not counted twice, and a weekly reset starts over", async () => {
   const p = await boot({ file: seal(doc()) });
   assert.deepEqual(split(p, doc({ meter: [[T - 2 * H, 10, 0, RESET], [T - 2 * H + 600, 10, 0, RESET], [T - H, 12, 0, RESET]] })).extra, []);
