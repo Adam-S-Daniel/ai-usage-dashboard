@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ZGaNlwd4MK02nd4OQYk0gNdAy1L5FmBdKoEwa2jcAvQ=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-0DtYAwcuMepEgKXlUeRWXJ3NZH5Yz+xTLG0VG5LWlvE=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -1328,6 +1328,7 @@ function infer(doc, list) {
   }
   const spare = [];   // every queued estimate, to pay from later what is left of it
   let next = 0, prev = null, era = 0;
+  let rose = null;   // the time of the latest reading that showed a rise, or began a week
   for (const [t, used, , reset] of doc.meter) {
     const window = reset == null ? null : Math.round(reset / HOUR);
     while (next < list.length && list[next].t < t) { const e = list[next++], q = { t: e.t, src: e, left: e.points, era }; queue.push(q); spare.push(q); }
@@ -1336,6 +1337,8 @@ function infer(doc, list) {
       const isReset = used < prev.used || (window != null && prev.window != null && window !== prev.window);
       let rise = isReset ? used : used - prev.used;
       if (isReset) { queue.length = 0; resets.push(t); era++; }
+      const since = isReset ? null : rose;
+      if (isReset || rise > 0) rose = t;
       // Credited to the bucket just before the reading that showed it.
       const shown = floorTo(t - 1, BUCKET);
       for (const q of queue) {
@@ -1349,7 +1352,7 @@ function infer(doc, list) {
         const first = isReset ? shown : Math.min(shown, floorTo(prev.t, BUCKET) + BUCKET), n = Math.round((shown - first) / BUCKET) + 1;
         for (let k = 0; k < n; k++) {
           const at = first + k * BUCKET, cloud = seen.has(at);
-          extra.push({ t: at, era, surface: cloud ? "guess" : "unlogged", inferred: true, lane: cloud ? "inferred/cloud" : "inferred/unlogged",
+          extra.push({ t: at, era, since, until: t, surface: cloud ? "guess" : "unlogged", inferred: true, lane: cloud ? "inferred/cloud" : "inferred/unlogged",
             points: rise / n, weighted: true, confidence: "low", gap: t - prev.t > 1800, tools: [], skills: [] });
         }
       }
@@ -1372,8 +1375,19 @@ function infer(doc, list) {
     }
     if (e.points > 1e-9) kept.push(e);
   }
+  // Last, the meter's own bound: a rise after a long flat stretch was filled by the use since the rise before it,
+  // which can be further back than MATCH_SECONDS. What is left of that logged use pays for it too.
+  for (const e of kept) {
+    if (e.since == null) continue;
+    for (const q of free) {
+      if (e.points <= 1e-9 || q.t >= e.until) break;
+      if (q.t < e.since || q.era !== e.era) continue;
+      const take = Math.min(e.points, q.left);
+      if (take > 1e-9) { covered.push({ t: e.t, src: q.src, surface: q.src.surface, points: take }); q.left -= take; e.points -= take; }
+    }
+  }
   covered.sort((a, b) => a.t - b.t);
-  const { still, traced } = trace(doc, kept);
+  const { still, traced } = trace(doc, kept.filter((e) => e.points > 1e-9));
   return { extra: still, traced, covered, resets };
 }
 
@@ -2564,7 +2578,7 @@ function draw() {
       <p class="sub">An eval harness’s calls on the plan keep no session log. They are counted from the summary each run saves, at the time each call ended, with the session that ran them. Under Surface they are “Eval runs”, and a card names the role the summary gives the call. “Eval” files each by what its run tested, a skill or a section of the guidance, and by arm, in the summary’s own words; a call whose summary names nothing tested is “Eval run, target not recorded”, and everything that is no eval call is “Not an eval run”. Where the weights have none for a model, or a run kept a call’s cost and no token counts, the call is priced from the dollars the summary recorded, at $${doc.usd_per_point.toFixed(2)} for 1% of the week, and its card says so.</p>
       <p class="sub">Confidence is about the percent of week, not the token counts. <span class="conf high">high</span> under 25% of the estimate rests on assumed weights · <span class="conf medium">medium</span> 25% to under 75%, or priced from a routine’s or an eval run’s dollar cost · <span class="conf low">low</span> 75% or more, no weight, or inferred from the meter</p>
       <p class="sub">Cost per call is the estimate before that scaling, in dollars at $${doc.usd_per_point.toFixed(2)} for 1% of the week, averaged over the calls one piece of work made on one model, at one effort and prompt size, in five minutes.</p>
-      <p class="sub">“Inferred” is meter rise that no log within six hours can cover. “Traced” is such a rise put down to one cloud session: the service counted more tokens for that session than its log shows, and it was the only session with such a difference within fifteen minutes; its model and effort are not known. With two or more candidates the rise goes to all of them together as “Cloud, one of several sessions”, never split among them. “Cloud, inferred” is the rest that a cloud session was active within fifteen minutes of, not counting sessions whose log was known to hold everything the service counted for them by then. “Chats or other apps, inferred” is the rest: claude.ai and desktop chats, another device, or error in the weights. A session that is none of the named surfaces is shown by the entrypoint label its log carries, such as sdk-cli, or as “No entrypoint label”. Dashed line: even pace. Dotted line: Fable. “Driven from” is the client a person’s prompt came from; turns nothing human started read “No person”. “Skill” is the one the log puts on a call, counted for the five minutes of that session, agent, model, effort and prompt size it falls in, not the whole session; two or more together are a group of their own. “Routine” is the named schedule that started a session: a cloud run’s name is the one its session is titled with, a scheduled task on this machine names itself, and scheduled work with no name on record reads “Unnamed routine”. “Guidance” is whether the session loaded the fleet guidance, read from its log: Current (already installed) or Installed at start (the session-start hook wrote it), Loaded with no hook verdict, Partial (a degraded or cut-short load), Repo stub only (the repository’s pointer, not the guidance), Missing, or Skipped on purpose. A subagent counts with its session. “Guidance version” is the id of the text loaded, and “Guidance published” when the guidance repository’s main branch first held it, in US Eastern. Work sealed before these were collected is “Not recorded”. Codex and claude.ai chats leave no log, so they are not shown.</p>
+      <p class="sub">“Inferred” is meter rise that no log within six hours, or since the meter’s previous rise, can cover. “Traced” is such a rise put down to one cloud session: the service counted more tokens for that session than its log shows, and it was the only session with such a difference within fifteen minutes; its model and effort are not known. With two or more candidates the rise goes to all of them together as “Cloud, one of several sessions”, never split among them. “Cloud, inferred” is the rest that a cloud session was active within fifteen minutes of, not counting sessions whose log was known to hold everything the service counted for them by then. “Chats or other apps, inferred” is the rest: claude.ai and desktop chats, another device, or error in the weights. A session that is none of the named surfaces is shown by the entrypoint label its log carries, such as sdk-cli, or as “No entrypoint label”. Dashed line: even pace. Dotted line: Fable. “Driven from” is the client a person’s prompt came from; turns nothing human started read “No person”. “Skill” is the one the log puts on a call, counted for the five minutes of that session, agent, model, effort and prompt size it falls in, not the whole session; two or more together are a group of their own. “Routine” is the named schedule that started a session: a cloud run’s name is the one its session is titled with, a scheduled task on this machine names itself, and scheduled work with no name on record reads “Unnamed routine”. “Guidance” is whether the session loaded the fleet guidance, read from its log: Current (already installed) or Installed at start (the session-start hook wrote it), Loaded with no hook verdict, Partial (a degraded or cut-short load), Repo stub only (the repository’s pointer, not the guidance), Missing, or Skipped on purpose. A subagent counts with its session. “Guidance version” is the id of the text loaded, and “Guidance published” when the guidance repository’s main branch first held it, in US Eastern. Work sealed before these were collected is “Not recorded”. Codex and claude.ai chats leave no log, so they are not shown.</p>
       <p class="sub">“Skill use” counts pieces of work, not meter: a session (with its subagents) used a skill when its log puts one on any call. Its rates leave out, unless “Count everything” is on, Desktop scheduled tasks, routines and other scheduled work, and harness runs (a registered experiment, or a session run in a temporary folder; sessions read before the collector marked those are not marked), and they count a session whose only skills start or pace other work (launch-top-level-claude-session, schedule, loop) as using none. The surfaces are the ones skills-evals counts by, so the rates can be compared week by week.</p></details>` + sheet(m);
 }
 
