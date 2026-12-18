@@ -2663,7 +2663,8 @@ function Get-CloudKind($Item) {
 
 # The session that started this one, as a cse_ id (the service writes session_ or cse_), or '' when none is named.
 function Get-CloudParent($Item) {
-    $p = [string]((Get-Key $Item 'parent_session_id') ?? (Get-Key (Get-Key $Item 'config') 'parent_session_id'))
+    $p = [string](Get-Key $Item 'parent_session_id')
+    if (-not $p) { $p = [string](Get-Key (Get-Key $Item 'config') 'parent_session_id') }
     if ($p -match '^(?:session|cse)_([A-Za-z0-9_-]{1,80})$') { 'cse_' + $Matches[1] } else { '' }
 }
 
@@ -3801,7 +3802,7 @@ function ConvertTo-TimelineDocument {
                 $ps = if ($State.sessions.Contains($parent)) { $parent } else { $bridged[$parent] }
                 $pt = if ($ps) { $State.sessions[$ps].title }
                 if ($pt -and $State.sessions[$ps].title_rank -eq 0) { $pt = Format-TaskLine $pt }
-                $last['from'] = [ordered]@{ key = Get-ShortHash $(if ($ps) { $ps } else { $parent }); id = $parent.Substring($parent.Length - 8); title = $(if ($pt) { [string]$pt } else { $null }) }
+                $last['from'] = [ordered]@{ key = Get-ShortHash $(if ($ps) { $ps } else { $parent }); id = $parent.Substring([Math]::Max(0, $parent.Length - 8)); title = $(if ($pt) { [string]$pt } else { $null }) }
             }
             # Where the service starts compacting the session's context (0: compaction off), and the window it is out of.
             $compact = Get-Key $s 'compact_at'
@@ -3813,7 +3814,10 @@ function ConvertTo-TimelineDocument {
         }
         $sessionIndex[$sid]
     }
-    foreach ($key in @($State.rows.Keys | Sort-Object)) {
+    # By time, then by when each row's latest call came (`ct`), so within one five-minute bucket the page's last row of a
+    # session holds its latest prompt whatever band that call fell in (a compaction can drop it to a lower band).
+    $rowOrder = @($State.rows.Keys | Sort-Object @{ e = { [long]$_.Split('|')[0] } }, @{ e = { [long](Get-Key $State.rows[$_] 'ct') } }, @{ e = { $_ } })
+    foreach ($key in $rowOrder) {
         $p = $key.Split('|')
         $t = [long]$p[0]
         if ($t -ge $until) { continue }

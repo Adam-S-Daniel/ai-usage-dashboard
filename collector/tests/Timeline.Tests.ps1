@@ -187,6 +187,17 @@ Describe 'Prompt-size bands' {
         $st.rows[$keys[1]].cx | Should -Be 180060
         ($st.rows[$keys[2]].k -join ',') | Should -Be '10,20,30,250000,100'
     }
+    It 'publishes a bucket's rows of one session in the order of their latest calls, so the last holds the latest prompt' {
+        $dir = New-Dir; $file = Join-Path $dir 'session-aaaa.jsonl'
+        # A big prompt, then a compacted small one, in one five-minute bucket: band 14 sorts after band 0 as text.
+        Write-Lines $file (New-Call -Request 'a' -Read 700000 -Time '2026-10-04T10:01:00Z'), (New-Call -Request 'b' -Read 40000 -Time '2026-10-04T10:03:00Z')
+        $st = New-TimelineState
+        Update-FromTranscript -State $st -Path $file -Root 'windows'
+        $doc = ConvertTo-TimelineDocument -State $st -Weights (Get-TimelineWeights) -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now $script:Now -Days 400
+        @($doc.rows).Count | Should -Be 2
+        $doc.rows[-1][18] | Should -BeLessThan 100000
+        $doc.rows[0][18] | Should -BeGreaterThan 600000
+    }
     It 'adds output growth to the band row the request was filed under' {
         $dir = New-Dir; $file = Join-Path $dir 'session-aaaa.jsonl'
         Write-Lines $file (New-Call -Output 40 -Read 150000), (New-Call -Output 90 -Read 150000)
@@ -639,7 +650,7 @@ Describe 'Update-TimelineCloud' {
                             @{ id = 'cse_parent'; last_event_at = '2026-10-04T11:00:00Z'; title = 'Sample parent work'; config = @{ origin = 'claude_code_cli' } },
                             @{ id = 'cse_child'; last_event_at = '2026-10-04T11:00:00Z'; title = 'Sample child'; parent_session_id = 'session_parent'; config = @{ origin = 'claude_code_mcp_seed' }
                                 external_metadata = @{ autocompact_state = @{ enabled = $true; threshold = 784000 }; context_usage = @{ max_tokens = 1000000 } } },
-                            @{ id = 'cse_orphan'; last_event_at = '2026-10-04T11:00:00Z'; parent_session_id = 'session_gone'; config = @{ origin = 'some_new_origin' }
+                            @{ id = 'cse_orphan'; last_event_at = '2026-10-04T11:00:00Z'; parent_session_id = ''; config = @{ origin = 'some_new_origin'; parent_session_id = 'session_g' }
                                 external_metadata = @{ autocompact_state = @{ enabled = $false; threshold = 784000 } } }) } } }
             if ($Path -like 'v1/code/sessions[?]*') { return @{ status = 200; body = @{ data = @() } } }
             @{ status = 200; body = @{ data = @(@{ created_at = '2026-10-04T10:00:00Z'; payload = @{ type = 'assistant'; requestId = [guid]::NewGuid().ToString(); message = @{ model = 'claude-opus-5-5'; usage = @{ output_tokens = 1 } } } }) } }
@@ -662,7 +673,7 @@ Describe 'Update-TimelineCloud' {
         $child.compact_at | Should -Be 784000
         $child.ctx_window | Should -Be 1000000
         $orphan = @($doc.sessions | Where-Object { $_.from -and -not $_.from.title })[0]
-        $orphan.from.id | Should -Be 'cse_gone'
+        $orphan.from.id | Should -Be 'cse_g' -Because 'an id shorter than 8 characters is kept whole'
         $by['Sample parent work'].Contains('from') | Should -Be $false
     }
     It 'stops with a fixed phrase when the login is refused' {
