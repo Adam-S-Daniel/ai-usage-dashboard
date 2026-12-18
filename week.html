@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-0DtYAwcuMepEgKXlUeRWXJ3NZH5Yz+xTLG0VG5LWlvE=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-SnO8bea6e11J5mTWhBDKCrL/KYOjtXK6C6fGs2I3sDs=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -136,6 +136,7 @@ html.fullmodel{overflow:hidden}
 .pickout button{flex:0 0 auto;background:var(--zoomwash);border-color:var(--zoom)}
 .sums{display:flex;gap:16px;flex-wrap:wrap;margin:10px 0 0;font:13px var(--display);text-transform:uppercase;letter-spacing:.07em;color:var(--ink2)}
 .sums b{font:600 18px var(--mono);color:var(--ink);text-transform:none;letter-spacing:0}
+.sums b.of{font:500 12px var(--mono);color:var(--ink2)}
 .sub{color:var(--ink2);font-size:13px;margin:6px 0}
 .warn{color:var(--mark);font-size:14px}
 .ratehead{display:flex;align-items:flex-end;justify-content:space-between;gap:8px;margin:14px 0 6px}
@@ -268,6 +269,7 @@ a.open:hover{text-decoration-thickness:2px}
 .fill .grid{stroke:var(--rule)}
 .fill .floor{stroke:var(--faint)}
 .fill .near{stroke:var(--mark);stroke-dasharray:4 3;opacity:.7}
+.fill .handoff{stroke:var(--ink2);stroke-dasharray:1 2;opacity:.8}
 .fill .area{fill:var(--ink);opacity:.07}
 .fill .line{stroke:var(--ink);stroke-width:1.6;vector-effect:non-scaling-stroke}
 .fill .dots{fill:var(--ink)}
@@ -282,6 +284,7 @@ a.open:hover{text-decoration-thickness:2px}
 .key i{display:inline-block;width:18px;height:0;vertical-align:middle;margin-right:5px;border-top:1.6px solid var(--ink)}
 .key i.use{width:9px;height:9px;border:0;border-radius:1px;background:var(--ink2);opacity:.6}
 .key i.near{border-top:1px dashed var(--mark)}
+.key i.handoff{border-top:1px dotted var(--ink2)}
 .fulls{display:grid;gap:2px}
 .zoom h3{font:600 13px var(--display);margin:12px 0 4px;color:var(--ink2)}
 .ctxrow{display:grid;grid-template-columns:minmax(0,1fr) 6ch;grid-template-areas:"name num" "share share" "meta meta";gap:2px 8px;width:100%;border:0;border-bottom:1px solid var(--rule2);border-radius:0;text-transform:none;letter-spacing:0;font:14px/1.3 var(--text);text-align:left;padding:6px 0;min-height:44px}
@@ -293,6 +296,7 @@ a.open:hover{text-decoration-thickness:2px}
 .ctxrow.hot .share i{background:var(--mark)}
 .ctxrow.hot .num,.ctxrow.hot .meta{color:var(--mark)}
 .ctxrow .meta{grid-area:meta;font-size:12px;color:var(--faint)}
+.ctxrow.long{min-height:0}
 .group{font:600 12px var(--display);text-transform:uppercase;letter-spacing:.09em;margin-top:14px;border-bottom:1px solid var(--ink);padding-bottom:3px}
 .card{border-bottom:1px solid var(--rule);padding:10px 0;font-size:14px}
 .card h3{font:600 15px/1.3 var(--text);margin:0 0 2px;overflow-wrap:anywhere}
@@ -339,11 +343,11 @@ const MAX_TEXT = 4e6, MAX_API = 1e7, MAX_PLAIN = 2e7, MAX_ROWS = 60000, MAX_LIST
 // Surfaces in a fixed order with fixed colors: color follows the surface, whatever is on screen.
 const SURFACES = [
   ["thread", "Project threads", 0], ["subagent", "Subagents", 1], ["desktop", "Desktop", 2], ["cli", "CLI", 3],
-  ["coordinator", "Coordinators", 8], ["routine", "Routines", 5], ["mobile", "Phone & web", 6], ["cowork", "Cowork", 6], ["duet", "Claude Duet", 7], ["cloud", "Other cloud", 5], ["experiment", "Experiments", 4], ["evals", "Eval runs", 9]];
+  ["coordinator", "Coordinators", 8], ["routine", "Routines", 5], ["mobile", "Phone & web", 6], ["cowork", "Cowork", 6], ["duet", "Claude Duet", 7], ["cloud", "Other cloud", 5], ["spawned", "Started by a session", 5], ["experiment", "Experiments", 4], ["evals", "Eval runs", 9]];
 const SURFACE = new Map(SURFACES.map(([k, label, c]) => [k, { label, color: `var(--c${c})` }]));
 // One pattern for each, in the same order: two pairs of surfaces share a color and are told apart by these.
-const SURFACE_PATTERNS = ["", "dots", "dashes", "rows", "plus", "rings", "stars", "waves", "cols", "checks", "triangles", ""];
-const KINDS = { "Project thread": "thread", "Project coordinator": "coordinator", "Claude Duet": "duet", Routine: "routine", iPhone: "mobile", Android: "mobile", Web: "mobile", Desktop: "desktop", "Claude Code": "cli" };
+const SURFACE_PATTERNS = ["", "dots", "dashes", "rows", "plus", "rings", "stars", "waves", "cols", "checks", "", "triangles", ""];
+const KINDS = { "Project thread": "thread", "Project coordinator": "coordinator", "Claude Duet": "duet", Routine: "routine", iPhone: "mobile", Android: "mobile", Web: "mobile", Desktop: "desktop", "Claude Code": "cli", "Started by a session": "spawned" };
 // What the week can be sliced by. "surface" counts subagents on their own; "parent" counts them with their session.
 // An eval harness's calls (agent entries marked `harness`: they keep no log and are read from each run's summary) are
 // a surface of their own, "Eval runs", in a palette slot of their own (--c9, computed to stay apart from Experiments
@@ -352,7 +356,7 @@ const KINDS = { "Project thread": "thread", "Project coordinator": "coordinator"
 // (evalOf()).
 // "session" is one piece of work: a session with its subagents (a Duet task, a project thread, a terminal session), or a
 // routine known only from the fire ledger, by its name.
-const DIMS = [["surface", "Surface"], ["parent", "Parent surface"], ["project", "Project"], ["session", "Session"], ["repo", "Repo"], ["skill", "Skill"], ["eval", "Eval"], ["client", "Driven from"], ["trigger", "Started by"], ["app", "App"], ["where", "Ran on"], ["sched", "Scheduled"], ["routine", "Routine"], ["model", "Model"], ["effort", "Effort"], ["conf", "Confidence"], ["band", "Prompt size"], ["cost", "Cost per call"], ["guide", "Guidance"], ["gver", "Guidance version"], ["gpub", "Guidance published"]];
+const DIMS = [["surface", "Surface"], ["parent", "Parent surface"], ["project", "Project"], ["session", "Session"], ["repo", "Repo"], ["skill", "Skill"], ["eval", "Eval"], ["client", "Driven from"], ["trigger", "Turn started by"], ["from", "Started from"], ["app", "App"], ["where", "Ran on"], ["sched", "Scheduled"], ["routine", "Routine"], ["model", "Model"], ["effort", "Effort"], ["conf", "Confidence"], ["band", "Prompt size"], ["cost", "Cost per call"], ["guide", "Guidance"], ["gver", "Guidance version"], ["gpub", "Guidance published"]];
 // Use the meter shows that no log explains is grouped the same way however the rest is sliced.
 const GUESS = "~cloud", SEVERAL = "~several", NONE = "~none";
 
@@ -524,6 +528,18 @@ const routineOf = (e) => (e.routine ? e.routine.name : e.session.routine) || (is
 const CLIENTS = { ios: "iPhone app", android: "Android app", desktop_app: "Desktop app", web_claude_ai: "Browser", web: "Browser", "claude-in-hearth": "Project chat", terminal: "Terminal", cli: "Terminal" };
 const TRIGGERS = { human: "A person", scheduled: "A schedule", task_notification: "Background task", "task-notification": "Background task", peer: "Another session", sdk: "Script", system: "The system" };
 const named = (map, key) => (!key ? "Not recorded" : Object.hasOwn(map, key) ? map[key] : key);
+// The session that started this one (another session's create_session), by the name it goes by on this page; a fan-out
+// of many sessions is then one group. A parent with no record here is named by the title the collector kept, else its
+// short id. Work no session started is one group.
+const NOT_FROM = "Not started by a session", FROM = new WeakMap();
+function fromOf(s) {
+  if (!s.from) return NOT_FROM;
+  if (!FROM.has(s)) {
+    const parent = sessionByKey("session:" + s.from.key);
+    FROM.set(s, parent ? sessionName(parent) : s.from.title || "Session " + s.from.id);
+  }
+  return FROM.get(s);
+}
 // The program that ran the session.
 function appOf(e) {
   const s = e.session;
@@ -570,7 +586,7 @@ function compareModels(a, b) {
 // own: its groups run by use over everything on record, ahead of the ones that say there is nothing to name.
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"], CONFIDENCE = ["low", "medium", "high"];
 const SCHEDULED = ["On demand", "Scheduled", "Script-run, unknown"];
-const NOTHING = ["No project", "No repo", "No skill", "No person", NO_PUBLISH, NO_VERSION, "Not recorded", UNNAMED, NO_ROUTINE, NO_ENTRY];
+const NOTHING = [NOT_FROM, "No project", "No repo", "No skill", "No person", NO_PUBLISH, NO_VERSION, "Not recorded", UNNAMED, NO_ROUTINE, NO_ENTRY];
 // Entrypoint labels follow the surfaces in the order of their text, and the missing label comes after them.
 const ORDERS = {
   surface: { known: SURFACES.map(([k]) => k), last: [ENTRY] },
@@ -605,6 +621,7 @@ function keyOf(e, dim) {
     // A turn no person started was not driven from anywhere, whatever the last prompt came from.
     case "client": return e.routine || (e.trigger && e.trigger !== "human") ? "No person" : e.client ? named(CLIENTS, e.client) : "Not recorded";
     case "trigger": return e.routine ? "A schedule" : named(TRIGGERS, e.trigger);
+    case "from": return s ? fromOf(s) : NOT_FROM;
     case "app": return appOf(e);
     case "model": return modelName(e.model);
     case "effort": return effortName(e.effort);
@@ -1202,7 +1219,7 @@ function validate(doc) {
   list(doc.meter, "meter", MAX_LIST, (m) => Array.isArray(m) && num(m[0]) && num(m[1]) && onum(m[2]) && onum(m[3]));
   list(doc.models, "models", 200, str);
   list(doc.efforts, "efforts", 50, str);
-  list(doc.sessions, "sessions", MAX_LIST, (s) => obj(s) && ostr(s.project) && ostr(s.entry) && ostr(s.origin) && (s.scheduled == null || typeof s.scheduled === "boolean") && ostr(s.routine) && ostr(s.guide) && ostr(s.guide_v) && onum(s.guide_at) && ostr(s.key) && str(s.id) && ostr(s.title) && str(s.surface) && ostr(s.repo) && ostr(s.branch) && ostr(s.kind) && ostr(s.root) && ostr(s.link) && ostr(s.channel) && (s.temp == null || typeof s.temp === "boolean") && Array.isArray(s.prs) && s.prs.length <= 20 && s.prs.every(str));
+  list(doc.sessions, "sessions", MAX_LIST, (s) => obj(s) && ostr(s.project) && ostr(s.entry) && ostr(s.origin) && (s.scheduled == null || typeof s.scheduled === "boolean") && ostr(s.routine) && ostr(s.guide) && ostr(s.guide_v) && onum(s.guide_at) && ostr(s.key) && str(s.id) && ostr(s.title) && str(s.surface) && ostr(s.repo) && ostr(s.branch) && ostr(s.kind) && ostr(s.root) && ostr(s.link) && ostr(s.channel) && onum(s.compact_at) && onum(s.ctx_window) && (s.from == null || (obj(s.from) && str(s.from.key) && str(s.from.id) && ostr(s.from.title))) && (s.temp == null || typeof s.temp === "boolean") && Array.isArray(s.prs) && s.prs.length <= 20 && s.prs.every(str));
   list(doc.agents, "agents", MAX_LIST, (a) => obj(a) && ostr(a.key) && str(a.id) && ostr(a.type) && ostr(a.desc) && (a.harness == null || typeof a.harness === "boolean") && ostr(a.subject) && ostr(a.target) && ostr(a.arm));
   const idx = (i, n) => Number.isInteger(i) && i >= 0 && i < n;
   list(doc.rows, "rows", MAX_ROWS, (r) => Array.isArray(r) && r.length >= 14 && num(r[0]) && idx(r[1], doc.sessions.length) && (r[2] === -1 || idx(r[2], doc.agents.length)) &&
@@ -1263,6 +1280,9 @@ function entries(doc) {
 // A call's prompt (fresh input plus cache writes and reads) as a share of the model's window: 1M, except the models
 // named here (longest name prefix wins). A size the collector was given in config.json for a model takes precedence.
 const WINDOW_DEFAULT = 1000000, NEAR_FULL = 0.8;
+// Past HANDOFF tokens a session is meant to hand its work to a fresh one (the fleet guidance's "past ~150k" rule): the
+// zoom draws it as a line, and the week says what share of its use was calls whose prompt was that big or bigger.
+const HANDOFF = 150000;
 const WINDOWS = { "claude-haiku-4-5": 200000 };
 function windowFor(e, told) {
   for (const table of [told, WINDOWS]) {
@@ -1302,6 +1322,39 @@ function fullness(list, from, to, told) {
   }
   return lanes;
 }
+
+// Where the service starts compacting a session's context, as words: a share of the window it is out of (the
+// session's own, else the model's), "auto-compact off", or nothing where the collector was not told.
+function compactNote(s, window) {
+  if (!s || s.compact_at == null) return "";
+  if (s.compact_at === 0) return "auto-compact off";
+  const of = s.ctx_window || window;
+  return `compacts at ${of ? ctxShare(s.compact_at / of) : ctxSize(s.compact_at)}`;
+}
+// The week's use (scaled like every logged figure) by calls whose prompt was HANDOFF tokens or more. A row holds calls of
+// one 50k band (100k before the collector filed by 50k, 2026-12-18), and is counted by its largest prompt.
+function bigPrompts(parts) {
+  let big = 0, all = 0;
+  for (const e of parts) { if (e.inferred || e.traced) continue; all += e.points; if (e.ctx >= HANDOFF) big += e.points; }
+  return { big, all };
+}
+// Sessions that kept waking for days and are still carrying a large context: logged activity (subagents left out)
+// spanning LONG_DAYS or more by the end of this week, with use in this week, whose latest prompt was HANDOFF or more.
+const LONG_DAYS = 2;
+function longLived(all, week) {
+  const by = new Map();
+  for (const e of all) {
+    if (e.inferred || e.traced || e.agent || !e.session || e.t >= week.end) continue;
+    let l = by.get(e.session);
+    if (!l) by.set(e.session, (l = { s: e.session, e, first: e.t, last: e.t, ctx: 0, ctxAt: 0, points: 0 }));
+    l.first = Math.min(l.first, e.t); l.last = Math.max(l.last, e.t);
+    if (e.ctxLast > 0 && e.t >= l.ctxAt) { l.ctx = e.ctxLast; l.ctxAt = e.t; l.e = e; }
+    if (e.t >= week.start) l.points += e.points;
+  }
+  return [...by.values()].filter((l) => l.points > 0 && l.last - l.first >= LONG_DAYS * 86400 && l.ctx >= HANDOFF)
+    .sort((a, b) => b.ctx - a.ctx || b.last - a.last);
+}
+const longOf = (s) => (state.long && state.long.get(s)) || null;
 
 // Cloud sessions that left a trace within CLOUD_NEAR of [from, to), nearest first, with the distance in seconds.
 function cloudNear(doc, from, to) {
@@ -1548,6 +1601,8 @@ function merge(list, from, to) {
     if (!m) by.set(key, (m = { ...e, calls: 0, input: 0, write: 0, read: 0, output: 0, points: 0, usd: null, paid: 0, bare: 0, weighted: false, tools: Object.create(null), skills: [], worst: [], shares: [], first: e.t, last: e.t }));
     for (const k of ["calls", "input", "write", "read", "output"]) m[k] += e[k] || 0;
     m.points += e.points; m.last = e.t;
+    // The latest prompt of the merged stretch (the list runs oldest first).
+    if (e.ctxLast > 0) m.ctxLast = e.ctxLast;
     // One harness entry on one model can hold calls the weights priced, calls priced from the dollars their run's
     // summary recorded (`usd`, and `paid` the points those came to), and calls nothing could price (`bare`): it has
     // a price when any of its rows has one.
@@ -1622,7 +1677,7 @@ function savedOrder() {
   catch { return DEFAULT_ORDER.slice(); }
 }
 // The first three levels have names of their own; they are read from the order, so they cannot disagree with it.
-const state = { doc: null, all: null, split: null, week: -1, span: 3 * HOUR, from: null, bucket: null, lane: null, order: savedOrder(), filters: {}, layer: null, tower: null, cube: null, err: null, hours: null, groups: [], rateBy: savedRate(), refresh: null, full: false, opened: new Set(), lists: {}, duetAll: false, skillAll: false, look: savedLook(),
+const state = { doc: null, all: null, split: null, week: -1, span: 3 * HOUR, from: null, bucket: null, lane: null, order: savedOrder(), filters: {}, layer: null, tower: null, cube: null, err: null, hours: null, groups: [], rateBy: savedRate(), refresh: null, long: new Map(), full: false, opened: new Set(), lists: {}, duetAll: false, skillAll: false, look: savedLook(),
   get dim() { return this.order[0]; }, get cross() { return this.order[1] ?? null; }, get depth() { return this.order[2] ?? null; } };
 applyLook(state.look);
 state.lab = savedLab();
@@ -2276,6 +2331,20 @@ function skillUse(list, all) {
   return { rows, counted, total, skills: [...skills].sort((a, b) => b[1] - a[1] || compareText(a[0], b[0])) };
 }
 const pct = (a, n) => (n ? Math.round((a / n) * 100) + "%" : "–");
+const daysSpan = (l) => { const d = (l.last + BUCKET - l.first) / 86400; return `${d.toFixed(d < 10 ? 1 : 0)} days`; };
+// Sessions that kept waking for days at a large context (longLived()): each wake reads that whole context again.
+function longBlock(m) {
+  const list = [...state.long.values()];
+  if (!list.length) return "";
+  const row = (l) => {
+    const w = windowFor(l.e, state.doc?.context_windows), v = l.ctx / w, compact = compactNote(l.s, w);
+    const meta = [`woke over ${daysSpan(l)}`, `last ${fStamp(l.ctxAt)}`, compact, `≈${pts(l.points)}% this week`].filter(Boolean).join(" · ");
+    return `<div class="ctxrow long${v >= NEAR_FULL ? " hot" : ""}"><span class="name">${esc(sessionName(l.s))}</span><span class="num">${ctxSize(Math.round(l.ctx / 1000) * 1000)}</span><span class="share" title="${esc(`${ctxShare(v)} of ${ctxSize(w)}`)}"><i style="width:${Math.min(100, v * 100).toFixed(1)}%"></i></span><span class="meta">${esc(meta)} ${openLink(l.s, "icon")}</span></div>`;
+  };
+  return `<h2>Long-lived sessions <span class="sub">${list.length} still at 150k+</span></h2>
+    <p class="sub">Sessions that kept waking for ${LONG_DAYS} days or more (by their logged activity, this week and before) and whose latest prompt was still 150k tokens or more. Each wake reads the whole context again; past 150k a session should hand off to a fresh one.</p>
+    <div class="fulls">${list.slice(0, 8).map(row).join("")}</div>${list.length > 8 ? `<p class="sub">+${list.length - 8} more</p>` : ""}`;
+}
 function skillUseBlock(m) {
   const all = state.skillAll, u = skillUse(shownOnly(m.list), all);
   if (!u.rows.length) return "";
@@ -2350,7 +2419,7 @@ function zoom(m) {
     for (const b of f.series) { if (run.length && b.t - run.at(-1).t > BUCKET) flush(); run.push(b); }
     flush();
     const grid = ticks.map((t) => { const at = (((t - from) / state.span) * 1000).toFixed(1); return `<line x1="${at}" x2="${at}" y1="${ys(1)}" y2="${ys(0)}" class="grid"/>`; }).join("");
-    return `<svg class="fill" viewBox="0 0 1000 24" preserveAspectRatio="none" aria-hidden="true">${grid}${across(1, "grid")}${across(0.5, "grid")}<path d="${area}" class="area"/>${across(0, "floor")}${across(NEAR_FULL, "near")}<path d="${d}" fill="none" class="line"/><g class="dots">${dots}</g><line class="at" x1="0" x2="0" y1="${ys(1)}" y2="${ys(0)}" visibility="hidden"/></svg><span class="scale" data-top="${size(f.window)}" aria-hidden="true"><b>${size(f.window)}</b><b>0</b></span>`;
+    return `<svg class="fill" viewBox="0 0 1000 24" preserveAspectRatio="none" aria-hidden="true">${grid}${across(1, "grid")}${across(0.5, "grid")}<path d="${area}" class="area"/>${across(0, "floor")}${HANDOFF < f.window ? across(HANDOFF / f.window, "handoff") : ""}${across(NEAR_FULL, "near")}<path d="${d}" fill="none" class="line"/><g class="dots">${dots}</g><line class="at" x1="0" x2="0" y1="${ys(1)}" y2="${ys(0)}" visibility="hidden"/></svg><span class="scale" data-top="${size(f.window)}" aria-hidden="true"><b>${size(f.window)}</b><b>0</b></span>`;
   };
   const about = (f) => (f ? ` title="Context ${share(f.now.last)} of ${size(f.window)} at ${esc(fTime(f.now.t))}, peak ${share(f.peak)}"` : "");
   // A coordinator with threads listed under it also says what it and they used together.
@@ -2358,10 +2427,10 @@ function zoom(m) {
   const rolled = (l) => (under.get(l) || []).some((k) => !k.e.agent && k.e.parent === "thread") ? `<span class="with">with threads ${pts(sum(l))}%</span>` : "";
   const lane = (l, depth) => `<button class="lane${depth ? " child" : ""}${depth > 1 ? " deep" : ""}${rolled(l) ? " rolled" : ""}" data-lane="${esc(l.e.lane)}" aria-pressed="${state.lane === l.e.lane}"${about(full.get(l.e.lane))}><span class="name">${depth ? "↳ " : ""}${esc(title(l.e))}</span><span class="num">${pts(l.total)}%</span>${rolled(l)}${strip(l)}${fill(full.get(l.e.lane))}</button>`;
   const share = ctxShare, size = ctxSize;
-  const fullItem = (l, v, extra) => `<button class="ctxrow${v >= NEAR_FULL ? " hot" : ""}" data-lane="${esc(l.e.lane)}" aria-pressed="${state.lane === l.e.lane}"><span class="name">${esc(title(l.e))}</span><span class="num">${share(v)}</span><span class="share"><i style="width:${Math.min(100, v * 100).toFixed(1)}%"></i></span><span class="meta">${v >= NEAR_FULL ? "near full · " : ""}of ${size(l.window)}${l.drops ? ` · compacted ${l.drops}×` : ""}${extra}</span></button>`;
+  const fullItem = (l, v, extra) => `<button class="ctxrow${v >= NEAR_FULL ? " hot" : ""}" data-lane="${esc(l.e.lane)}" aria-pressed="${state.lane === l.e.lane}"><span class="name">${esc(title(l.e))}</span><span class="num">${share(v)}</span><span class="share"><i style="width:${Math.min(100, v * 100).toFixed(1)}%"></i></span><span class="meta">${v >= NEAR_FULL ? "near full · " : ""}of ${size(l.window)}${l.e.agent ? "" : [compactNote(l.e.session, l.window)].filter(Boolean).map((t) => " · " + t).join("")}${l.drops ? ` · compacted ${l.drops}×` : ""}${extra}</span></button>`;
   const fullest = (by, extra) => [...full.values()].sort((a, b) => by(b) - by(a)).slice(0, 5).map((l) => fullItem(l, by(l), extra(l))).join("");
   const contextBlock = full.size ? `<h2>Context fullness <span class="sub">share of the window</span></h2>
-    <p class="sub">Share of each model’s context window: 1M, or 200k for claude-haiku-4-5. A line that drops by half or more is a compaction.</p>
+    <p class="sub">Share of each model’s context window: 1M, or 200k for claude-haiku-4-5. A line that drops by half or more is a compaction. The dotted line in each lane is 150k, past which a session should hand its work to a fresh one.</p>
     <h3>Fullest at the end of this window</h3><div class="fulls">${fullest((l) => l.now.last, (l) => ` · as of ${esc(fTime(l.now.t))}`)}</div>
     <h3>Peak in this window</h3><div class="fulls">${fullest((l) => l.peak, () => "")}</div>` : "";
   const all = [...lanes.values()], byTotal = (a, b) => b.total - a.total;
@@ -2392,7 +2461,7 @@ function zoom(m) {
     <div class="plot"><svg viewBox="0 -8 ${W} ${H + 30}" height="${H + 30}" role="img" aria-label="Usage per five minutes">${g}</svg></div>
     ${totals(inSpan, "z", "zoom")}
     ${contextBlock}
-    <h2>Work <button data-all="1">Details</button></h2>${body && full.size ? '<p class="key"><span><i class="use"></i>use per five minutes</span><span><i></i>context fullness</span><span><i class="near"></i>80% full</span></p>' : ""}${body || '<p class="sub">Nothing recorded.</p>'}
+    <h2>Work <button data-all="1">Details</button></h2>${body && full.size ? '<p class="key"><span><i class="use"></i>use per five minutes</span><span><i></i>context fullness</span><span><i class="near"></i>80% full</span><span><i class="handoff"></i>150k, hand off</span></p>' : ""}${body || '<p class="sub">Nothing recorded.</p>'}
   </section>`;
 }
 
@@ -2406,7 +2475,8 @@ function sheet(m) {
   const rows = state.lane ? merged.filter((r) => r.lane === state.lane) : merged;
   const head = fRange(a, b);
   const f = state.lane && picked == null && state.ctx ? state.ctx.get(state.lane) : null;
-  const ctxNote = f ? `<p class="sub">Context ${ctxShare(f.now.last)} of ${ctxSize(f.window)} at ${esc(fTime(f.now.t))} · peak ${ctxShare(f.peak)}${f.drops ? ` · compacted ${f.drops}×` : ""}</p>` : "";
+  const compact = f && !f.e.agent ? compactNote(f.e.session, f.window) : "";
+  const ctxNote = f ? `<p class="sub">Context ${ctxShare(f.now.last)} of ${ctxSize(f.window)}${compact ? `, ${esc(compact)}` : ""} at ${esc(fTime(f.now.t))} · peak ${ctxShare(f.peak)}${f.drops ? ` · compacted ${f.drops}×` : ""}</p>` : "";
   const steps = picked != null ? '<button data-step="-1" aria-label="Five minutes earlier"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4L7 12l8 8"/></svg></button><button data-step="1" aria-label="Five minutes later"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4l8 8-8 8"/></svg></button>' : "";
   return `<aside class="sheet" aria-label="Details"><div class="bar"><h2>${esc(head)} <span class="sub">≈${pts(rows.reduce((t, r) => t + r.points, 0))}%</span></h2><nav>${steps}<button data-clear="1" aria-label="Close"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button></nav></div>${ctxNote}
     ${rows.slice(0, 40).map(card).join("") || '<p class="sub">Nothing recorded.</p>'}${rows.length > 40 ? `<p class="sub">+${rows.length - 40} smaller</p>` : ""}
@@ -2477,8 +2547,15 @@ function card(r) {
   if (r.stands && !r.agent) meta.push(`No project on record: shown under its ${r.stands.startsWith("Routine") ? "routine" : "repository"}`);
   if (r.timed) meta.push(`Project “${r.timed}”, placed by timing: every cloud trace around it points there`);
   if (r.skills.length) meta.push("skills: " + r.skills.join(", "));
-  if (logged && (r.client || r.trigger)) meta.push([appOf(r), r.client ? (r.trigger && r.trigger !== "human" ? "last prompt from " : "driven from ") + named(CLIENTS, r.client) : "", r.session.remote ? "Remote Control" : "", r.trigger ? "started by " + named(TRIGGERS, r.trigger).toLowerCase() : ""].filter(Boolean).join(" · "));
+  if (logged && (r.client || r.trigger)) meta.push([appOf(r), r.client ? (r.trigger && r.trigger !== "human" ? "last prompt from " : "driven from ") + named(CLIENTS, r.client) : "", r.session.remote ? "Remote Control" : "", r.trigger ? "last turn started by " + named(TRIGGERS, r.trigger).toLowerCase() : ""].filter(Boolean).join(" · "));
   if (s && s.from_task && !r.agent) meta.push(`task: “${s.title}”`);
+  if (s && s.from && !r.agent) meta.push(`started by another session: “${fromOf(s)}”`);
+  if (s && !r.agent && r.ctxLast > 0) {
+    const w = windowFor(r, state.doc?.context_windows), compact = compactNote(s, w);
+    meta.push(`latest prompt ${ctxShare(r.ctxLast / w)} of ${ctxSize(w)}${compact ? `, ${compact}` : ""}`);
+  }
+  const long = s && !r.agent ? longOf(s) : null;
+  if (long) meta.push(`long-lived: woke over ${daysSpan(long)} and last carried ${ctxSize(Math.round(long.ctx / 1000) * 1000)} of context`);
   if (r.routine) meta.push(`${fTime(r.routine.start)} to ${fTime(r.routine.end)}${r.routine.usd == null ? "" : ` · $${r.routine.usd.toFixed(2)}`}`);
   if (r.inferred) meta.push(r.surface === "guess" ? "meter rose while a cloud session not known to be fully logged was active"
     : r.surface === "several" ? `${r.sessions} cloud sessions nearby each used more than their logs show; which one, is not known`
@@ -2560,7 +2637,8 @@ function draw() {
   const where = [unreadCloud ? `${unreadCloud} in the cloud` : "", unreadFiles ? `${unreadFiles} on this machine` : ""].filter(Boolean).join(", ");
   const behind = unread ? `<p class="warn behind" role="status">▲ Still processing: ${unread} session log${unread === 1 ? "" : "s"} not read yet (${where}). Numbers such as “Cloud, inferred” may shift until they are.</p>`
     : doc.complete === false && !missing.length ? '<p class="warn behind" role="status">▲ Still processing: some session logs are not read yet. Numbers such as “Cloud, inferred” may shift until they are.</p>' : "";
-  const parts = meterParts(m), share = (test) => pts(parts.filter(test).reduce((t, e) => t + e.points, 0));
+  const parts = meterParts(m), share = (test) => pts(parts.filter(test).reduce((t, e) => t + e.points, 0)), big = bigPrompts(parts);
+  state.long = new Map(longLived(state.all, m.week).map((l) => [l.s, l]));
   const chips = legendGroups(m);
   // A category at level 2 or deeper wears its number on the strip.
   const chip = ([k, n]) => { const at = state.order.indexOf(k); return at > 0 ? `<button data-dim="${esc(k)}" aria-pressed="false" class="in" aria-label="${esc(n)}, level ${at + 1} of the order"><span class="ord" aria-hidden="true">${at + 1}</span>${esc(n)}</button>` : `<button data-dim="${esc(k)}" aria-pressed="${at === 0}">${esc(n)}</button>`; };
@@ -2569,9 +2647,9 @@ function draw() {
     (state.err ? `<p class="warn">▲ Refresh failed: ${esc(state.err)}</p>` : "") +
     (missing.length ? `<p class="warn">▲ Not read last run: ${esc(missing.join(", "))}</p>` : "") +
     (m.unmetered ? '<p class="sub">No meter readings from this week: the figures are estimates from the logs, not held to the meter.</p>' : "") +
-    `<div class="sums"><span>Logged <b>≈${share((e) => !e.inferred && !e.traced)}%</b></span>${m.traced > 0 ? `<span>Traced <b>≈${share((e) => e.traced)}%</b></span>` : ""}<span>Inferred <b>≈${share((e) => e.inferred)}%</b></span>${state.order.includes("project") ? `<span>Project filled in <b>≈${share((e) => e.filed)}%</b></span><span>Placed by timing <b>≈${share((e) => e.timed)}%</b></span>` : ""}${m.scale < 0.995 ? `<span>Scaled <b>×${m.scale.toFixed(2)}</b></span>` : ""}</div>` +
+    `<div class="sums"><span>Logged <b>≈${share((e) => !e.inferred && !e.traced)}%</b></span>${m.traced > 0 ? `<span>Traced <b>≈${share((e) => e.traced)}%</b></span>` : ""}<span>Inferred <b>≈${share((e) => e.inferred)}%</b></span>${state.order.includes("project") ? `<span>Project filled in <b>≈${share((e) => e.filed)}%</b></span><span>Placed by timing <b>≈${share((e) => e.timed)}%</b></span>` : ""}${big.all > 0 ? `<span title="Use by calls whose prompt was 150k tokens or more, past where a session should hand off: ${esc(pts(big.big))}% of the week, ${esc(pct(big.big, big.all))} of the logged use">Prompts 150k+ <b>≈${pts(big.big)}%</b> <b class="of">${pct(big.big, big.all)} of logged</b></span>` : ""}${m.scale < 0.995 ? `<span>Scaled <b>×${m.scale.toFixed(2)}</b></span>` : ""}</div>` +
     duetBlock(duetWeek(doc, m.week, Date.now() / 1000), state.duetAll) +
-    weekCharts(m) + totals(meterParts(m), "w", "week, % of meter") + crossTab(m) + skillUseBlock(m) + zoom(m) +
+    weekCharts(m) + totals(meterParts(m), "w", "week, % of meter") + crossTab(m) + longBlock(m) + skillUseBlock(m) + zoom(m) +
     `<details${state.about ? " open" : ""}><summary data-about="1">About these numbers</summary>
       <p class="sub">The red line is the account meter. Tokens, models, effort and titles come from session logs. Percent of week is estimated with weights measured on one account (${esc(doc.weights || "?")}), then scaled to fit the meter: ×${m.scale.toFixed(2)} this week, applied to every logged figure.</p>
       <p class="sub">Project: where a session’s log names none, it is filed by what else is known about it (Duet’s work, its routine, or its repository) when that is clear; what is left stands under its routine’s or repository’s name. Use inferred to be the cloud’s (“Cloud, inferred” or “Cloud, one of several sessions”) is placed by timing when every cloud trace around it points at one project, and stays in its inferred group otherwise. Use with no trace stays “Chats or other apps, inferred”. A card says how its project was found.</p>
