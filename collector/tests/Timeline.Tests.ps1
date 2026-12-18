@@ -187,7 +187,7 @@ Describe 'Prompt-size bands' {
         $st.rows[$keys[1]].cx | Should -Be 180060
         ($st.rows[$keys[2]].k -join ',') | Should -Be '10,20,30,250000,100'
     }
-    It 'publishes a bucket's rows of one session in the order of their latest calls, so the last holds the latest prompt' {
+    It 'publishes the rows of one session and bucket in the order of their latest calls, so the last holds the latest prompt' {
         $dir = New-Dir; $file = Join-Path $dir 'session-aaaa.jsonl'
         # A big prompt, then a compacted small one, in one five-minute bucket: band 14 sorts after band 0 as text.
         Write-Lines $file (New-Call -Request 'a' -Read 700000 -Time '2026-10-04T10:01:00Z'), (New-Call -Request 'b' -Read 40000 -Time '2026-10-04T10:03:00Z')

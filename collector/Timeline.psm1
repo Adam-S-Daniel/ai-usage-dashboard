@@ -3814,9 +3814,10 @@ function ConvertTo-TimelineDocument {
         }
         $sessionIndex[$sid]
     }
-    # By time, then by when each row's latest call came (`ct`), so within one five-minute bucket the page's last row of a
-    # session holds its latest prompt whatever band that call fell in (a compaction can drop it to a lower band).
-    $rowOrder = @($State.rows.Keys | Sort-Object @{ e = { [long]$_.Split('|')[0] } }, @{ e = { [long](Get-Key $State.rows[$_] 'ct') } }, @{ e = { $_ } })
+    # By key as before, except that one bucket's rows of one session, agent, model and effort follow when their latest
+    # call came (`ct`) rather than their band: the page's last such row then holds the latest prompt, whatever band that
+    # call fell in (a compaction can drop it to a lower band). Sessions, models and efforts keep their first-seen order.
+    $rowOrder = @($State.rows.Keys | Sort-Object @{ e = { ($_.Split('|')[0..4]) -join '|' } }, @{ e = { [long](Get-Key $State.rows[$_] 'ct') } }, @{ e = { $_ } })
     foreach ($key in $rowOrder) {
         $p = $key.Split('|')
         $t = [long]$p[0]
