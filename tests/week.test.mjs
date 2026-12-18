@@ -1212,7 +1212,7 @@ test("the order row adds a level with +, removes one with ✕, and says the new 
   assert.match(orderRow(p), /<span class="lvl"><button class="grip" data-grip="where"/);
   assert.equal((orderRow(p).match(/class="then"/g) || []).length, 1);
   const offered = () => [...orderRow(p).match(/<select data-add[\s\S]*?<\/select>/)[0].matchAll(/<option value="([^"]+)"/g)].map((m) => m[1]);
-  assert.equal(offered().length, 19);
+  assert.equal(offered().length, 20);
   assert.ok(!offered().includes("parent") && !offered().includes("where") && offered().includes("eval"));
   pick(p, { add: "" }, "project");
   assert.deepEqual(order(p), ["parent", "where", "project"]);
@@ -1236,7 +1236,7 @@ test("the order row adds a level with +, removes one with ✕, and says the new 
   // With every category in the order there is nothing left to add.
   p.run("setOrder(DIMS.map(([k]) => k)); render()");
   assert.doesNotMatch(orderRow(p), /data-add|class="add"/);
-  assert.equal((orderRow(p).match(/data-grip=/g) || []).length, 21);
+  assert.equal((orderRow(p).match(/data-grip=/g) || []).length, 22);
 });
 
 test("with a chip's grip focused, Left and Right move it along the order and the focus stays on it", async () => {
@@ -3202,4 +3202,52 @@ test("looks: a swatch moves only with Shimmer on, and inferred or neutral groups
   assert.equal(p.run(`motionOf({ color: "var(--other)" })`), null);
   assert.equal(p.run(`motionOf({ color: "var(--s2)", pat: "dots" })`), null);
   assert.equal(p.run(`motionOf({ color: "var(--c1)", hatch: true })`), null);
+});
+
+// Sessions another session started, their parent, context past 150k, the auto-compact point and long-lived sessions.
+test("a fan-out of sessions is its own surface and one group under Started from, with its context flagged", async () => {
+  const D = 86400;
+  const r = (t, s, points, ctx, last, trigger = "task-notification") => [t, s, -1, 0, 0, 1, 10, 20, 30, 1000, 100, points, 0.1, [["Bash", 1]], [], "", trigger, ctx, last];
+  const d = doc({
+    sessions: [
+      { key: "kparent", id: "parent01", title: "Fan-out root", surface: "cloud", kind: "Claude Code", root: "cloud", remote: false, prs: [] },
+      { key: "kchild1", id: "child001", title: "Child one", surface: "cloud", kind: "Started by a session", root: "cloud", remote: false, prs: [],
+        from: { key: "kparent", id: "parent01", title: "Fan-out root" }, compact_at: 784000, ctx_window: 1000000 },
+      { key: "kchild2", id: "child002", title: "Child two", surface: "cloud", kind: "Started by a session", root: "cloud", remote: false, prs: [],
+        from: { key: "kgone", id: "gone0001", title: "Gone parent" }, compact_at: 0 },
+    ],
+    rows: [
+      r(T - 3 * D, 1, 1, 300000, 300000), r(T - 2 * H + 300, 1, 2, 700000, 670000),
+      r(T - 2 * H + 600, 2, 1, 120000, 120000), r(T - 2 * H + 900, 0, 1, 40000, 40000, "human"),
+    ],
+  });
+  const p = await boot({ file: seal(d) });
+  const keys = (dim) => plain(p.run("state.all.filter((e) => !e.inferred).map((e) => keyOf(e, input))", dim));
+  assert.deepEqual(keys("surface"), ["spawned", "spawned", "spawned", "cli"]);
+  assert.equal(p.run('surfaceLabel("spawned")'), "Started by a session");
+  assert.deepEqual(keys("from"), ["Fan-out root", "Fan-out root", "Gone parent", "Not started by a session"]);
+  // Use by calls of 150k or more, of what the meter's rises paid for: child one's 2 points of the 4 in the metered stretch
+  // (the row three days back came before the first reading, so no rise pays for it).
+  const big = plain(p.run("bigPrompts(meterParts(state.model))"));
+  assert.equal((big.big / big.all).toFixed(3), "0.500");
+  assert.match(p.app(), /Prompts 150k\+ <b>≈[\d.]+%<\/b> <b class="of">50% of logged<\/b>/);
+  // Child one woke over three days and still carries 670k: the one long-lived session.
+  assert.deepEqual(plain(p.run("[...state.long.values()].map((l) => [l.s.id, l.ctx])")), [["child001", 670000]]);
+  assert.match(p.app(), /<h2>Long-lived sessions <span class="sub">1 still at 150k\+<\/span><\/h2>/);
+  assert.match(p.app(), /Child one<\/span><span class="num">670k<\/span>/);
+  assert.equal(p.run("compactNote(input, 1000000)", d.sessions[1]), "compacts at 78%");
+  assert.equal(p.run("compactNote(input, 1000000)", d.sessions[2]), "auto-compact off");
+  assert.equal(p.run("compactNote(input, 1000000)", d.sessions[0]), "");
+  // The zoom draws 150k in each lane; a card says what started the last turn, the parent, the context and the flag.
+  p.run("state.bucket = null; state.open = true; state.from = input; render()", T - 2 * H);
+  assert.match(p.app(), /class="handoff"/);
+  assert.match(p.app(), /last turn started by background task/);
+  assert.doesNotMatch(p.app(), /· started by background task/);
+  assert.match(p.app(), /started by another session: “Fan-out root”/);
+  assert.match(p.app(), /latest prompt 67% of 1M, compacts at 78%/);
+  assert.match(p.app(), /long-lived: woke over 2\.\d days and last carried 670k of context/);
+  // A parent field that is not well formed is refused with the rest of the document.
+  const bad = structuredClone(d);
+  bad.sessions[1].from = { key: 5 };
+  assert.match((await boot({ file: seal(bad) })).app(), /malformed: sessions\[1\]/);
 });

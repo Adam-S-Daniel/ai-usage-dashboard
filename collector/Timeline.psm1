@@ -437,8 +437,10 @@ function Add-AssistantEntry($State, $Entry, [string]$FileId, [string]$SessionId,
     if (-not $seen) {
         $bucket = $at - ($at % $script:BucketSeconds)
         $effort = [string](Get-Key $Entry 'effort')
-        # A call is filed by its prompt size in bands of 100k tokens, so the page can slice tokens by how full the context was.
-        $band = [long][Math]::Floor((Get-PromptSize $tokens) / 100000)
+        # A call is filed by its prompt size in bands of 50k tokens, so the page can slice tokens by how full the context
+        # was (in 100k bands, two of these each) and say what calls at 150k or more used. Rows filed before 2026-12-18 are
+        # in 100k bands; the page reads a row's largest size either way, so both kinds of key live side by side.
+        $band = [long][Math]::Floor((Get-PromptSize $tokens) / 50000)
         $rowKey = "$bucket|$SessionId|$AgentId|$model|$effort|$band"
         Add-RowTokens $State $rowKey $tokens 1 (Get-PromptSize $tokens) $at
         $seen = @{ f = $FileId; k = $rowKey; o = $tokens[4] }
@@ -2651,9 +2653,36 @@ function Get-CloudKind($Item) {
     if ($tags -contains 'hearth-thread') { return 'Project thread' }
     if ($tags -contains 'cowork-remote') { return 'Cowork' }
     if ($origin -eq 'claude-in-hearth') { return 'Project thread' }
+    # Started by another session (its create_session tool): the service names that session as the parent.
+    if ($origin -eq 'claude_code_mcp_seed') { return 'Started by a session' }
     if ($script:CloudKinds.Contains($origin)) { return $script:CloudKinds[$origin] }
     if ($origin -match 'trigger|routine|schedule') { return 'Routine' }
+    if (Get-CloudParent $Item) { return 'Started by a session' }
     'Session'
+}
+
+# The session that started this one, as a cse_ id (the service writes session_ or cse_), or '' when none is named.
+function Get-CloudParent($Item) {
+    $p = [string]((Get-Key $Item 'parent_session_id') ?? (Get-Key (Get-Key $Item 'config') 'parent_session_id'))
+    if ($p -match '^(?:session|cse)_([A-Za-z0-9_-]{1,80})$') { 'cse_' + $Matches[1] } else { '' }
+}
+
+# What the session list says of a session's kind, origin, parent and auto-compact point, onto its record. The point is
+# the service's own (external_metadata.autocompact_state.threshold, with the window it is out of), kept only while
+# compaction is on; a session that names neither keeps whatever an earlier read found.
+function Set-CloudListFacts($Session, $Item) {
+    $Session['kind'] = Get-CloudKind $Item
+    $Session['origin'] = ([string](Get-Key (Get-Key $Item 'config') 'origin')) -replace '[^A-Za-z_-]', ''
+    $parent = Get-CloudParent $Item
+    if ($parent) { $Session['parent'] = $parent }
+    $external = Get-Key $Item 'external_metadata'
+    $auto = Get-Key $external 'autocompact_state'
+    $n = 0L; $w = 0L
+    if ($auto -and (Get-Key $auto 'enabled') -ne $false -and [long]::TryParse([string](Get-Key $auto 'threshold'), [ref]$n) -and $n -ge 1000 -and $n -le 100000000) {
+        $Session['compact_at'] = $n
+        if ([long]::TryParse([string](Get-Key (Get-Key $external 'context_usage') 'max_tokens'), [ref]$w) -and $w -ge $n -and $w -le 100000000) { $Session['ctx_window'] = $w }
+    }
+    elseif ($auto -and (Get-Key $auto 'enabled') -eq $false) { $Session['compact_at'] = 0L }
 }
 
 # Sessions with activity since $Since, newest activity first.
@@ -2892,9 +2921,8 @@ function Get-RoutineSessions {
 # What the session list says about one session, onto its record.
 function Set-CloudSessionFacts($Session, $Listed) {
     $item = $Listed.item
-    $Session['kind'] = Get-CloudKind $item
+    Set-CloudListFacts $Session $item
     Set-RoutineFacts $Session $Listed
-    $Session['origin'] = ([string](Get-Key (Get-Key $item 'config') 'origin')) -replace '[^A-Za-z_-]', ''
     Set-SessionTitle $Session (Get-Key $item 'title') 4
     foreach ($o in @(Get-Key (Get-Key $item 'config') 'outcomes')) {
         $repo = [string](Get-Key (Get-Key $o 'git_info') 'repo')
@@ -3030,8 +3058,7 @@ function Update-TimelineCloud {
         # What the list says about a session already read is kept up to date without reading its log again.
         if ($State.sessions.Contains($session.id)) {
             Set-RoutineFacts $State.sessions[$session.id] $session
-            $State.sessions[$session.id]['kind'] = Get-CloudKind $session.item
-            $State.sessions[$session.id]['origin'] = ([string](Get-Key (Get-Key $session.item 'config') 'origin')) -replace '[^A-Za-z_-]', ''
+            Set-CloudListFacts $State.sessions[$session.id] $session.item
         }
     }
     $todo = foreach ($session in $listed) {
@@ -3738,6 +3765,9 @@ function ConvertTo-TimelineDocument {
     $duet = [Collections.Generic.List[object]]::new()
     $isDuet = { param([int]$i) $DuetCredit -and $sessions[$i].surface -eq 'duet' }
     $routineNames = Get-RoutineNames $State $Cloud $RoutineAliases
+    # A session run on this machine under Remote Control is known to the service by its bridge id.
+    $bridged = @{}
+    foreach ($sid in @($State.sessions.Keys)) { $b = [string](Get-Key $State.sessions[$sid] 'bridge'); if ($b) { $bridged[($b -replace '^session_', 'cse_')] = $sid } }
     $checkedAt = @{}
     if (Get-Key $State 'checked') { foreach ($id in $State.checked.Keys) { $checkedAt[(Get-ShortHash $id)] = [long]$State.checked[$id] } }
     # A session's place in the document's table, added the first time something names it.
@@ -3764,6 +3794,22 @@ function ConvertTo-TimelineDocument {
             if ($g.state) { $last['guide'] = $g.state }
             if ($g.v) { $last['guide_v'] = $g.v }
             if ($null -ne $g.at) { $last['guide_at'] = [long]$g.at }
+            # The session that started this one: keyed as that session's own `key`, so the page can tell its group, and
+            # titled when its record is here. Left out where none is named, like every older document.
+            $parent = [string](Get-Key $s 'parent')
+            if ($parent) {
+                $ps = if ($State.sessions.Contains($parent)) { $parent } else { $bridged[$parent] }
+                $pt = if ($ps) { $State.sessions[$ps].title }
+                if ($pt -and $State.sessions[$ps].title_rank -eq 0) { $pt = Format-TaskLine $pt }
+                $last['from'] = [ordered]@{ key = Get-ShortHash $(if ($ps) { $ps } else { $parent }); id = $parent.Substring($parent.Length - 8); title = $(if ($pt) { [string]$pt } else { $null }) }
+            }
+            # Where the service starts compacting the session's context (0: compaction off), and the window it is out of.
+            $compact = Get-Key $s 'compact_at'
+            if ($null -ne $compact) {
+                $last['compact_at'] = [long]$compact
+                $win = Get-Key $s 'ctx_window'
+                if ($win) { $last['ctx_window'] = [long]$win }
+            }
         }
         $sessionIndex[$sid]
     }
