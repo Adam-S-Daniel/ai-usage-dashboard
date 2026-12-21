@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-J5+In2m/BTakCRYSHyTiiO0WPqlnIIdxDfVyzxQJ3wg='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-pp/teGEqNAN0OxinM2slPAZrAom1qat9VhB1Qn3VUgM='; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="AI Usage">
@@ -440,7 +440,7 @@ function loopForecast(f0, error) {
     const tasks = rows ? `<div class="scroll"><table><tr><th>Task</th><th>Points per week</th></tr>${rows}</table></div>`
       : `<div class="sub">Per-task points: see the project dashboard's routines table.</div>`;
     body = `${basisNote(f0, wins, key, f)}<div class="row"><span>Catch-up</span><span class="big">${catchUp}</span></div>
-      <div class="sub">Keep-up ≈${f1(f.keep_up_points_per_week)} points/week · eval capacity ≈${f1(f.capacity_points_per_week)} points/week${loopWeek(f)} · non-eval use ≈${f1(f.non_eval_points_per_week)} points/week · open subjects ${esc(f.open_subjects)}</div>
+      <div class="sub">Keep-up ≈${f1(f.keep_up_points_per_week)} points/week · eval capacity ≈${f1(f.capacity_points_per_week)} points/week${loopWeek(f)} · non-eval use ${f.non_eval_points_per_week == null ? "not measured" : `≈${f1(f.non_eval_points_per_week)} points/week`} · open subjects ${esc(f.open_subjects)}</div>
       ${forecastBar(f)}
       ${fitNote(f)}${replayNote(f.pace_replay)}${calcSteps(f.calculation)}${tasks}<div class="sub">Forecast as of ${esc(localTime(f.as_of))}</div>`;
   }
@@ -574,9 +574,17 @@ async function open(text, key) {
   return validateUsage(parseJson(plain));
 }
 
-// Reject, never coerce: the page renders only a document that passed this.
+// Reject, never coerce: the page renders only what passed this. Each source is checked on its own: one that fails is
+// replaced by a note naming the bad field, and the others still render (2026-12-21: one null in the loop's forecast
+// blanked the whole page). A bad document, or one with no source left, is refused whole. A document that lost a part
+// is in `partial`, and its link is not saved on this device.
+const partial = new WeakSet();
 function validateUsage(doc) {
-  const bad = (p) => { throw new Error("usage.json is malformed: " + p); };
+  class Malformed extends Error {}
+  const bad = (p) => { throw new Malformed("usage.json is malformed: " + p); };
+  const rejected = [];
+  // Runs one part's checks; for a part that fails them, returns the reason. Any other error is a bug here and is thrown.
+  const failure = (check) => { try { check(); return null; } catch (e) { if (!(e instanceof Malformed)) throw e; rejected.push(e.message); return e.message; } };
   const obj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
   const num = (v) => typeof v === "number" && isFinite(v) && Math.abs(v) <= MAX_NUM; // bounded, so sums stay finite
   const str = (v) => typeof v === "string" && v.length <= MAX_STR;
@@ -601,14 +609,19 @@ function validateUsage(doc) {
   recent(doc.generated_at, "generated_at");
   opt(doc.host, str, "host");
   need(obj(doc.sources), "sources");
+  let kept = 0;
   const src = (name, body) => {
     const s = doc.sources[name], p = "sources." + name;
     if (s == null) return;
-    need(obj(s), p);
-    need(typeof s.ok === "boolean", p + ".ok");
-    opt(s.error, errText, p + ".error");
-    opt(s.fetched_at, when, p + ".fetched_at");
-    body(s, p);
+    const why = failure(() => {
+      need(obj(s), p);
+      need(typeof s.ok === "boolean", p + ".ok");
+      opt(s.error, errText, p + ".error");
+      opt(s.fetched_at, when, p + ".fetched_at");
+      body(s, p);
+    });
+    if (why) doc.sources[name] = { ok: false, error: "Left out: " + why };
+    else kept++;
   };
   for (const name of ["claude", "codex"]) src(name, (s, p) => {
     opt(s.plan, str, p + ".plan");
@@ -676,17 +689,18 @@ function validateUsage(doc) {
       for (const f of ["eval_committed_points", "estimated_points", "eval_estimated_points", "improve_estimated_points", "loop_jobs_so_far_points"]) nn(st.loop[f], "loop." + f);
       if (st.loop.estimated_points != null) for (const f of ["eval_estimated_points", "improve_estimated_points", "loop_jobs_so_far_points"]) n(st.loop[f], "loop." + f);
     }
-    const forecast = (f, q) => {
-      need(obj(f) && when(f.as_of), q + ".forecast");
-      opt(f.basis_window_days, (v) => num(v) && v >= 1, q + ".forecast.basis_window_days");
-      opt(f.basis_meter_days, num, q + ".forecast.basis_meter_days");
-      opt(f.basis_fade_days, (v) => num(v) && v >= 0, q + ".forecast.basis_fade_days");
-      for (const k of ["keep_up_points_per_week", "capacity_points_per_week", "non_eval_points_per_week"]) n(f[k], "forecast." + k);
-      for (const k of ["loop_jobs_points_per_week", "improve_points_per_week"]) opt(f[k], num, `${q}.forecast.${k}`);
-      need(num(f.open_subjects) && f.open_subjects >= 0, q + ".forecast.open_subjects");
-      if (f.catch_up_date != null) { need(obj(f.catch_up_date), q + ".forecast.catch_up_date"); for (const k of ["central", "fast", "slow"]) opt(f.catch_up_date[k], when, `${q}.forecast.catch_up_date.${k}`); }
+    const forecast = (f, at) => {
+      need(obj(f) && when(f.as_of), at);
+      opt(f.basis_window_days, (v) => num(v) && v >= 1, at + ".basis_window_days");
+      opt(f.basis_meter_days, num, at + ".basis_meter_days");
+      opt(f.basis_fade_days, (v) => num(v) && v >= 0, at + ".basis_fade_days");
+      for (const k of ["keep_up_points_per_week", "capacity_points_per_week"]) need(num(f[k]), `${at}.${k}`);
+      for (const k of ["non_eval_points_per_week", "loop_jobs_points_per_week", "improve_points_per_week"]) // absent or null: not measured
+        opt(f[k], num, `${at}.${k}`);
+      need(num(f.open_subjects) && f.open_subjects >= 0, at + ".open_subjects");
+      if (f.catch_up_date != null) { need(obj(f.catch_up_date), at + ".catch_up_date"); for (const k of ["central", "fast", "slow"]) opt(f.catch_up_date[k], when, `${at}.catch_up_date.${k}`); }
       if (f.calculation != null) {
-        const c = f.calculation, r = q + ".forecast.calculation";
+        const c = f.calculation, r = at + ".calculation";
         need(obj(c) && num(c.subjects_total) && c.subjects_total >= 0 && obj(c.backlog_points), r);
         for (const k of ["central", "low", "high"]) opt(c.backlog_points[k], num, `${r}.backlog_points.${k}`);
         for (const k of ["backlog_pairs", "usd_per_point", "account_stop_points", "weekly_cap_points", "loop_jobs_points", "after_loop_jobs_points", "improve_points", "after_improve_points", "capacity_points", "keep_up_points", "room_points", "weeks_central"]) opt(c[k], num, `${r}.${k}`);
@@ -698,26 +712,31 @@ function validateUsage(doc) {
       }
       if (f.pace_replay != null) {
         const r = f.pace_replay;
-        need(obj(r) && num(r.weeks) && r.weeks >= 0, q + ".forecast.pace_replay");
-        for (const k of ["low_points", "high_points", "flat_points"]) n(r[k], "forecast.pace_replay." + k);
-        opt(r.half_spent_by_hours, num, q + ".forecast.pace_replay.half_spent_by_hours");
+        need(obj(r) && num(r.weeks) && r.weeks >= 0, at + ".pace_replay");
+        for (const k of ["low_points", "high_points", "flat_points"]) need(num(r[k]), `${at}.pace_replay.${k}`);
+        opt(r.half_spent_by_hours, num, at + ".pace_replay.half_spent_by_hours");
       }
-      list(f.tasks, q + ".forecast.tasks", 50, (t, r) => { need(str(t.task), r + ".task"); need(num(t.points_per_week), r + ".points_per_week"); });
+      list(f.tasks, at + ".tasks", 50, (t, r) => { need(str(t.task), r + ".task"); need(num(t.points_per_week), r + ".points_per_week"); });
     };
     if (st.forecast != null) {
-      forecast(st.forecast, q);
-      const w = st.forecast.by_window;
-      if (w != null) {
-        need(obj(w) && Object.keys(w).length <= 8, q + ".forecast.by_window");
+      const at = q + ".forecast", why = failure(() => {
+        forecast(st.forecast, at);
+        const w = st.forecast.by_window;
+        if (w == null) return;
+        need(obj(w) && Object.keys(w).length <= 8, at + ".by_window");
         for (const k of Object.keys(w)) {
-          need(BASIS.test(k), q + ".forecast.by_window");
-          forecast(w[k], `${q}.forecast.by_window.${k}`);
-          need(w[k].by_window == null && w[k].basis_window_days === Number(k), `${q}.forecast.by_window.${k}.basis_window_days`);
+          need(BASIS.test(k), at + ".by_window");
+          forecast(w[k], `${at}.by_window.${k}`);
+          need(w[k].by_window == null && w[k].basis_window_days === Number(k), `${at}.by_window.${k}.basis_window_days`);
         }
-      }
+      });
+      // The guard, pace and spend do not depend on the forecast: only it is left out.
+      if (why) { st.forecast = null; st.forecast_error = "Left out: " + why; }
     }
     opt(st.forecast_error, errText, q + ".forecast_error");
   });
+  if (rejected.length && !kept) throw new Error(rejected[0]);
+  if (rejected.length) partial.add(doc);
   return doc;
 }
 
@@ -800,7 +819,7 @@ async function load(adopt) {
     }
     const doc = await open(text, key);
     if (my !== seq) return; // a newer load began while this one was reading or decrypting
-    data = doc; err = null; ok = true;
+    data = doc; err = null; ok = !partial.has(doc);
   } catch (e) { if (my !== seq) return; err = e.message; }
   $("#refresh").disabled = false;
   // Save only after the page has actually rendered this gist.
