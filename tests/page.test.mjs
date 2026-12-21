@@ -592,7 +592,9 @@ test("r3-2: validation runs on the DECRYPTED document: invalid fields are reject
     const p = await boot({ hash: `#${A}.${k}`, gists: { [A]: encrypt(doc, k) } });
     assert.match(p.app(), new RegExp("usage\\.json is malformed: .*" + path), path);
     assert.doesNotMatch(p.app(), /<img/);
-    assert.doesNotMatch(p.app(), /example-model/);
+    // The bad source draws none of its own data; the platform's card stays when the bad source is another one.
+    assert.equal(/example-model/.test(p.app()), path === "used_pct", path);
+    if (path === "used_pct") assert.doesNotMatch(p.app(), /% used/);
     assert.equal(p.store.has("gist"), false);
   }
 });
@@ -999,6 +1001,48 @@ test("loop-breakdown: the forecast splits the loop's weekly spend and draws it l
   // A forecast without the improve figure draws no forecast bar and adds no breakdown.
   const plain = await loopApp(loopDoc());
   assert.doesNotMatch(plain, /Loop spend, a typical week|· loop spend ≈/);
+});
+
+test("one-bad-source: a source that fails its checks is left out with a note, and the rest renders", async () => {
+  for (const [name, set, path] of [
+    ["loop", (d) => { d.sources.loop.status.guard = null; }, "sources\\.loop\\.status\\.guard"],
+    ["claude", (d) => { d.sources.claude.windows[0].used_pct = "<img src=x>"; }, "sources\\.claude\\.windows\\[0\\]\\.used_pct"],
+    ["codex", (d) => { d.sources.codex = "<img src=x>"; }, "sources\\.codex"],
+  ]) {
+    const doc = loopDoc(); set(doc);
+    const p = await boot({ hash: "#" + A, gists: { [A]: doc } }), app = p.app();
+    assert.match(app, new RegExp("▲ Left out: usage\\.json is malformed: " + path), name);
+    assert.doesNotMatch(app, /Could not load data|<img/, name);
+    assert.match(app, /example-model/, name + ": the platform card still renders");
+    assert.equal(/Paused: ahead of pace/.test(app), name !== "loop", name);
+    assert.equal(p.store.has("gist"), false, name + ": a link whose data failed a check is not saved");
+  }
+});
+
+test("one-bad-source: with no source left the whole document is refused", async () => {
+  const doc = validDoc();
+  doc.sources = { claude: { ok: "yes" } };
+  assert.match((await boot({ hash: "#" + A, gists: { [A]: doc } })).app(), /Could not load data[\s\S]*malformed: sources\.claude\.ok/);
+});
+
+test("loop-non-eval-null: an unmeasured non-eval rate is said, not refused (the 2026-12-21 document)", async () => {
+  for (const v of [null, undefined]) {
+    const st = loopStatus(), f = { ...st.forecast, basis_window_days: 28, non_eval_points_per_week: v, loop_jobs_points_per_week: null };
+    st.forecast = { ...f, by_window: { 14: { ...f, basis_window_days: 14 }, 28: { ...f } } };
+    const app = await loopApp(loopDoc(st));
+    assert.doesNotMatch(app, /malformed|Could not load data/);
+    assert.match(app, /non-eval use not measured · open subjects 21/);
+  }
+});
+
+test("loop-bad-forecast: a bad forecast is left out alone, and the note names the window it is in", async () => {
+  const st = loopStatus(), f = { ...st.forecast, basis_window_days: 28 };
+  st.forecast = { ...f, by_window: { 14: { ...f, basis_window_days: 14, non_eval_points_per_week: "60" }, 28: { ...f } } };
+  const app = await loopApp(loopDoc(st));
+  assert.match(app, /▲ Forecast: Left out: usage\.json is malformed: sources\.loop\.status\.forecast\.by_window\.14\.non_eval_points_per_week</);
+  assert.match(app, /Paused: ahead of pace/);
+  assert.match(app, /Next weekly reset/);
+  assert.doesNotMatch(app, /Could not load data|Catch-up</);
 });
 
 test("loop-basis-bad: a malformed window is rejected", async () => {
