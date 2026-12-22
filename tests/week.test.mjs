@@ -3040,7 +3040,7 @@ test("looks: shimmer on a device set to reduce motion says why nothing moves", a
 
 test("looks: gleams, waves, ripples, comets, scans and spots, each in several directions and speeds, all running one way", async () => {
   const p = await boot({ file: seal(doc()) });
-  const all = plain(p.run("MOTIONS"));
+  const all = plain(p.run("MOTIONS.filter((m) => m.kind !== 'live')"));
   assert.equal(new Set(all.map((m) => JSON.stringify(m))).size, all.length);
   assert.equal(all.length, 48);
   for (const kind of ["gleam", "wave", "ripple", "comet", "scan", "spot"]) {
@@ -3171,6 +3171,7 @@ test("looks: a slice's largest groups move, each its own way, set apart from its
   assert.deepEqual([...new Set(classic.map((g) => kinds[g.motion].kind))].sort(), ["gleam", "ripple", "wave"]);
   // Who moves is worked out over all the use on record, so a filter changes nothing.
   click(p, { look: "shimmer" });
+  p.listeners.change({ target: { dataset: { lab: "shows" }, value: "apart" } });
   const movers = () => plain(p.run("groups(state.dim, state.all).filter((g) => motionOf(g) !== null).map((g) => [g.key, g.motion])"));
   const before = movers();
   assert.ok(before.length > 0);
@@ -3191,6 +3192,75 @@ test("looks: a slice's largest groups move, each its own way, set apart from its
   assert.equal(p.run("MOTIONS[0].period"), p.run("MOTIONS[0].base") * 2);
   p.listeners.change({ target: { dataset: { lab: "speed" }, value: "slower" } });
   assert.equal(p.run("MOTIONS[0].period"), Number((p.run("MOTIONS[0].base") * 3).toFixed(2)));
+});
+
+// The demo's last hour has three sessions in use (0, 3 and 6), whatever the time it is opened at.
+test("looks: by default light marks what was in use in the last hour, and nothing else", async () => {
+  const p = await boot({ hash: "#demo" });
+  assert.equal(p.run("state.lab.shows"), "now");
+  click(p, { look: "shimmer" });
+  click(p, { dim: "session" });
+  const lit = () => plain(p.run("state.groups.filter((g) => motionOf(g) !== null)"));
+  const recent = plain(p.run(`[...new Set(state.all.filter((e) => !e.inferred && !e.traced && e.points > 0 && e.t > Date.parse(state.doc.generated_at) / 1000 - 3600).map((e) => keyOf(e, "session")))]`));
+  assert.equal(recent.length, 3);
+  assert.deepEqual(lit().map((g) => g.key).sort(), recent.sort());
+  // One motion for all of them, each with a lead of its own and brighter for a larger share.
+  assert.deepEqual([...new Set(lit().map((g) => g.motion))], [p.run("LIVE")]);
+  assert.equal(new Set(lit().map((g) => g.lag)).size, 3);
+  for (const g of lit()) assert.ok(g.power >= 0.55 && g.power <= 1, String(g.power));
+  assert.ok(p.run("powerOf(0.5) > powerOf(0.1)"));
+  // The key names them, and the choices that tell groups apart are put away.
+  for (const g of lit()) assert.ok(/<p class="live">.*<\/p>/.exec(p.app())[0].includes(p.run("esc(input)", g.label)), g.label);
+  assert.doesNotMatch(p.app(), /data-lab="(engine|movers|kinds)"/);
+  // Every mark of a lit group in the charts says whose it is, those too thin for a pattern as well.
+  const tagged = new Set([...p.app().matchAll(/data-mv="(\d+)"/g)].map((m) => p.run("state.groups")[m[1]].key));
+  assert.deepEqual([...tagged].sort(), recent);
+  assert.match(p.run(`bars([{ t: 0, by: { [state.groups.find((g) => motionOf(g) !== null).key]: 1 }, total: 1 }], () => 0, (v) => 2 - v, 1)`), /data-mv=/);
+  // Two sessions can wear one look: only the one in use is lit, since a mark is matched by its group and not its fill.
+  assert.deepEqual(plain(p.run(`(() => {
+    const on = state.groups.find((g) => motionOf(g) !== null), off = state.groups.find((g) => motionOf(g) === null && !g.hatch), was = { color: off.color, pat: off.pat };
+    Object.assign(off, { color: on.color, pat: on.pat });
+    const got = [fill(on) === fill(off), !!tag(on), !!tag(off)];
+    Object.assign(off, was);
+    return got;
+  })()`)), [true, true, false]);
+  // A filter changes nothing; a week that is over, or data over an hour old, has nothing in use now, and says so.
+  p.run("state.filters.session = state.groups.find((g) => motionOf(g) === null).key; render()");
+  assert.equal(lit().length, 3);
+  p.run("state.filters = {}; state.week = 0; render()");
+  assert.equal(lit().length, 0);
+  assert.match(p.app(), /nothing moves in a week that is over/);
+  p.run("state.week = 1e9; render()");
+  assert.equal(lit().length, 3);
+  p.run("state.doc.generated_at = new Date(Date.parse(state.doc.generated_at) - 2 * 3600e3).toISOString(); render()");
+  assert.equal(lit().length, 0);
+  assert.match(p.app(), /over an hour old, so nothing moves/);
+});
+
+test("looks: in an open group of Totals, only the lines that were in use themselves are lit", async () => {
+  const p = await boot({ hash: "#demo" });
+  click(p, { look: "shimmer" });
+  p.run("setOrder(['surface', 'session']); render()");
+  const lines = plain(p.run("outline(meterParts(state.model), state.order, () => true)")).filter((l) => l.level === 2 && !l.more);
+  const used = (l) => p.run(`recentUse(state.all).some((e) => input.every(([d, k]) => keyOf(e, d) === k))`, l.path);
+  assert.ok(lines.some((l) => used(l)) && lines.some((l) => !used(l)));
+  for (const l of lines) assert.equal(Number.isInteger(l.motion), used(l), l.label);
+});
+
+test("looks: the light of what is in use is one light on the page, whatever the mark's size or shape", async () => {
+  const p = await boot({ hash: "#demo" });
+  p.ctx.document.createElement = () => ({ style: {} });
+  const m = plain(p.run("MOTIONS[LIVE]")), width = p.run("LIGHT");
+  // Where the light is on the page at a share of its period: the same for a sliver, a bar and a tall band anywhere.
+  const at = (left, x0, x1, u) => left + x0 + (x1 - x0) * u;
+  for (const [left, w, h] of [[0, 16, 16], [213, 1.7, 90], [180.5, 150, 10], [36, 400, 280], [300, 3, 4]]) {
+    const pass = p.run(`passOf(MOTIONS[LIVE], ${w}, ${h}, ${left})`), [, look, go] = p.run(`stripOf({ motion: LIVE, lag: 0, power: 0.7 }, ${w}, ${h}, ${left})`);
+    const [a, b] = go.frames.map((f) => Number(/^translateX\((-?[\d.]+)px\)$/.exec(f.transform)[1]));
+    assert.equal(pass.seconds, m.period); assert.equal(go.seconds, m.period);
+    assert.match(look, new RegExp(`width:${width}px`));
+    for (const u of [0, 0.3, 1]) for (const got of [at(left, pass.x0, pass.x, u), at(left, a, b, u)]) assert.ok(Math.abs(got - (-width + m.lane * u)) < 0.11, `${w}x${h} at ${left}: ${got}`);
+  }
+  assert.equal(p.run("paceOf(MOTIONS[LIVE])"), 120);
 });
 
 test("looks: a swatch moves only with Shimmer on, and inferred or neutral groups never", async () => {

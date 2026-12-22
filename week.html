@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-SnO8bea6e11J5mTWhBDKCrL/KYOjtXK6C6fGs2I3sDs=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-f0OiUAgFWDboZJ3pkOpeUkReEt6vvtbuZyO//we7f2s=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -169,6 +169,9 @@ svg text.what{font:italic 12px var(--text);paint-order:stroke;stroke:var(--sheet
 .key .sw{margin:0}
 .looks{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px;font:12px var(--display);text-transform:uppercase;letter-spacing:.08em;color:var(--ink2)}
 .looks button{min-height:44px;font-size:12px}
+.live{display:flex;flex-wrap:wrap;gap:4px 14px;margin:8px 0 0;font-size:13px;color:var(--ink2)}
+.live span{overflow-wrap:anywhere}
+.live b{font:600 13px var(--mono);color:var(--ink)}
 .lab label{display:inline-flex;gap:6px;align-items:center}
 .lab select{min-height:44px;font:13px var(--body,inherit);text-transform:none;letter-spacing:0}
 /* A tile is 8px: it is centered on a bar, and made smaller for the thinner bars of nested lines. */
@@ -760,17 +763,25 @@ const MOTIONS = Array.from({ length: 8 * MOTION_KINDS.length }, (_, i) => {
   const j = Math.floor(i / MOTION_KINDS.length), turn = j % 8, kind = MOTION_KINDS[i % MOTION_KINDS.length], ring = kind === "ripple";
   return { kind, angle: ring ? 0 : ANGLES[turn], back: ring && turn % 2 === 1, corner: ring && turn % 4 >= 2, bounce: false, base: PERIODS[(i + j + (ring && turn >= 4 ? 1 : 0)) % 3], period: PERIODS[(i + j + (ring && turn >= 4 ? 1 : 0)) % 3] };
 });
+// The one motion of what is in use now: a light LIGHT px wide that crosses the page from left to right, the way time runs
+// in the charts, and shows only where it passes over a mark in use. It is placed by the page, not by the mark, so a
+// sliver, a full bar, a tall band and a block of the model are all lit by the same light at the same pace, and a group's
+// swatch, bar and band light up in turn as it goes by. It crosses `lane` px a period: the page, and then a rest.
+const LIVE = MOTIONS.length, LIGHT = 72, LIVE_PACE = 240;
+MOTIONS.push({ kind: "live", angle: 0, back: false, corner: false, bounce: false, base: 3, period: 3, lane: 720 });
 // The motion lab (the owner, 2026-12-11: there is no Safari or iPhone to try them on here, so a switch lets him compare):
 // how charts draw motion ("strips": one small light per group that travels over its marks; "layers": a full layer of
 // repeating light per group), how many groups of a slice move, and which kinds are used. Saved per browser.
-const LAB = { engine: ["strips", "layers"], movers: [4, 8, 12, 16, 24], kinds: ["all", "classic"], speed: ["slow", "slower", "before"] };
-const LAB_NAMES = { engine: "Chart motion", movers: "Moving groups", kinds: "Motions", speed: "Speed", strips: "Light strips", layers: "Full layers", all: "All six kinds", classic: "Gleam, wave, ripple", slow: "Slow", slower: "Slower", before: "Fast (as before)" };
+// What motion says comes first: "now", the default, lights what the meter is being spent on (assignLive()); "apart" gives
+// the largest groups a motion each, to tell them apart (assignMotions()), and only then do the other choices apply.
+const LAB = { shows: ["now", "apart"], engine: ["strips", "layers"], movers: [4, 8, 12, 16, 24], kinds: ["all", "classic"], speed: ["slow", "slower", "before"] };
+const LAB_NAMES = { shows: "Shows", now: "What is in use now", apart: "Groups apart", engine: "Chart motion", movers: "Moving groups", kinds: "Motions", speed: "Speed", strips: "Light strips", layers: "Full layers", all: "All six kinds", classic: "Gleam, wave, ripple", slow: "Slow", slower: "Slower", before: "Fast (as before)" };
 // How many times longer each motion takes than its base period (the owner, 2026-12-11: the motions were too fast).
 const SPEED = { slow: 2, slower: 3, before: 1 };
 function savedLab() {
   let v = null;
   try { v = JSON.parse(localStorage.getItem("motionLab")); } catch (e) { console.warn("The saved motion lab could not be read:", e); }
-  return { engine: LAB.engine.includes(v?.engine) ? v.engine : "strips", movers: LAB.movers.includes(v?.movers) ? v.movers : 12, kinds: LAB.kinds.includes(v?.kinds) ? v.kinds : "all", speed: LAB.speed.includes(v?.speed) ? v.speed : "slow" };
+  return { shows: LAB.shows.includes(v?.shows) ? v.shows : "now", engine: LAB.engine.includes(v?.engine) ? v.engine : "strips", movers: LAB.movers.includes(v?.movers) ? v.movers : 12, kinds: LAB.kinds.includes(v?.kinds) ? v.kinds : "all", speed: LAB.speed.includes(v?.speed) ? v.speed : "slow" };
 }
 // The kinds in the order they are handed out, so two groups next to each other never get the same kind.
 const KIND_ORDER = { all: ["gleam", "ripple", "wave", "spot", "comet", "scan"], classic: ["gleam", "ripple", "wave"] };
@@ -802,11 +813,42 @@ function assignMotions(list, total, lab = state.lab) {
   }
   return list;
 }
-// The series colors whose groups stay still: the owner asked for some not to move, so long as those are very distinct
-// from each other. stillColors() in tools/series-palette.mjs picks them, and a test compares.
+// Which groups are in use now: the largest few of the hour before the collector last read the logs, inferred use aside.
+// Any color may move here, neutral ones too, since a still mark says "not in use". `power` is how bright its light is, by
+// its share of that hour.
+const LIVE_SECONDS = 3600, LIVE_MAX = 6;
+const readAt = () => (state.doc ? Date.parse(state.doc.generated_at) / 1000 : NaN);
+const powerOf = (share) => Number((0.55 + 0.45 * Math.sqrt(Math.min(1, Math.max(0, share)))).toFixed(2));
+let RECENT = new WeakMap();
+function recentUse(all) {
+  if (!RECENT.has(all)) { const at = readAt(); RECENT.set(all, all.filter((e) => e.t > at - LIVE_SECONDS && e.t <= at && e.points > 0)); }
+  return RECENT.get(all);
+}
+const pointsOf = (list) => list.reduce((a, e) => a + e.points, 0);
+function assignLive(list, dim, all) {
+  const recent = recentUse(all), sum = pointsOf(recent), by = new Map();
+  for (const e of recent) { const k = keyOf(e, dim); by.set(k, (by.get(k) || 0) + e.points); }
+  const top = new Set(list.filter((g) => by.has(g.key)).sort((a, b) => by.get(b.key) - by.get(a.key)).slice(0, LIVE_MAX).map((g) => g.key));
+  let n = 0;
+  for (const g of list) if (top.has(g.key)) Object.assign(g, { motion: LIVE, lag: Number(((n++ * 0.618034) % 1).toFixed(3)), power: powerOf(by.get(g.key) / sum) });
+  return list;
+}
+// The light says "now", so it shows only in the week that is running, and only while the data is under an hour old.
+function liveNow() {
+  const week = state.model && state.model.week, at = readAt();
+  return !!week && at >= week.start && at < week.end && Date.now() / 1000 - at < LIVE_SECONDS;
+}
+// A nested Totals line moves only when that very piece of a moving group was in use, so an open group shows which one.
+function liveLine(path, wear) {
+  if (!wear || wear.motion !== LIVE) return wear ? { motion: wear.motion, lag: wear.lag } : {};
+  const recent = recentUse(state.all), own = pointsOf(recent.filter((e) => path.every(([dim, key]) => keyOf(e, dim) === key)));
+  return own > 0 ? { motion: LIVE, lag: wear.lag, power: powerOf(own / pointsOf(recent)) } : {};
+}
+// The series colors whose groups stay still when motion tells groups apart: the owner asked for some not to move, so
+// long as those are very distinct from each other. stillColors() in tools/series-palette.mjs picks them, and a test compares.
 const STILL_COLORS = new Set([2, 6, 9, 10, 13, 18]);
 // The motion a group was given by assignMotions(), or none.
-const motionOf = (g) => (g && !g.hatch && Number.isInteger(g.motion) && g.motion >= 0 && g.motion < MOTIONS.length ? g.motion : null);
+const motionOf = (g) => (g && !g.hatch && Number.isInteger(g.motion) && g.motion >= 0 && g.motion < MOTIONS.length && (g.motion !== LIVE || liveNow()) ? g.motion : null);
 // How far ahead of the page's clock a group's motion runs, in seconds of its period (CSS: --mvo).
 const leadOf = (g) => { const i = motionOf(g); return i === null ? 0 : Number(((Number(g.lag) || 0) * MOTIONS[i].period).toFixed(3)); };
 // How far through its path a motion is after some seconds, 0 to 1.
@@ -823,6 +865,8 @@ const SPREAD = (at) => `radial-gradient(circle at ${at},${Array.from({ length: 2
 const RIDGE = (at) => `#0000 ${at(0.30)},#fffc ${at(0.42)},#fff3 ${at(0.5)},#0005 ${at(0.58)},#0000 ${at(0.7)}`;
 const COMET = (at) => `#fff0 ${at(0.05)},#fff3 ${at(0.45)},#fffe ${at(0.62)},#fff0 ${at(0.68)}`;
 const SCAN = (at) => `#fff0 ${at(0.44)},#ffff ${at(0.5)},#fff0 ${at(0.56)}`;
+// The live light: a soft trail that brightens to its leading edge, with a thin shade behind so it reads on pale colors.
+const GLINT = "linear-gradient(90deg,#0000 0,#0003 16%,#0000 36%,#fff5 56%,#fffd 82%,#fff0 100%)";
 function motionCss() {
   const n = (x) => Number(x.toFixed(3));
   const px = (p) => (f) => `${n(p * f)}px`, pc = (f) => `${n(f * 100)}%`;
@@ -830,6 +874,7 @@ function motionCss() {
     const way = m.bounce ? (m.back ? "alternate-reverse" : "alternate") : m.back ? "reverse" : "normal";
     const run = `${m.period}s linear var(--mvd,0s) infinite ${way}`, own = `var(--mvt,${m.period}s) linear var(--mvd,0s) infinite ${way}`, me = `:root.shimmer .mv-${i}::after`, chart = `:root.shimmer .mvl.mv-${i}`;
     let css;
+    if (m.kind === "live") return `@keyframes mv-${i}{from{transform:translate(var(--mvx0,-${LIGHT}px),0)}to{transform:translate(var(--mvx,${m.lane - LIGHT}px),0)}}\n@media (prefers-reduced-motion:no-preference){${me}{left:0;top:0;bottom:0;width:${LIGHT}px;opacity:var(--mva,1);background:${GLINT};animation:mv-${i} ${own}}}`;
     if (m.kind === "ripple") {
       // A swatch swells from its middle or a corner. A chart spreads rings from the middle or a corner of its marks: each
       // ring is half again as far out as the last, so growing by half brings every ring to the next and the loop is seamless.
@@ -879,12 +924,15 @@ function motionCss() {
 // A mark too long for one LANE takes a whole number of them, in as many periods, so the pace holds. A ripple swells
 // in place, once a period. LANE keeps a phone-width chart's light at the pace it had.
 const LANE = 480;
-const paceOf = (m) => LANE / m.period;
+const paceOf = (m) => (m.lane || LANE) / m.period;
 // How many LANEs a light needs to clear a mark of some reach along its way (px), from one side to the other.
 const lapsOf = (reach) => Math.max(1, Math.ceil(reach / LANE));
 // A swatch's or bar's pass: how long it takes, and where its light's layer starts and ends (CSS: --mvt, --mvx0 and on).
 // The light sits in the middle of a layer three times the mark, and is at most a little over half the mark deep.
-function passOf(m, w, h) {
+// The live light's path is measured from the page's left edge (originX), so every mark is `left` px along the same path.
+let originX = 0;
+function passOf(m, w, h, left = 0) {
+  if (m.kind === "live") { const x0 = Number((-LIGHT - left).toFixed(1)); return { seconds: m.period, x0, x: Number((x0 + m.lane).toFixed(1)), y: 0 }; }
   if (m.kind === "ripple") return { seconds: m.period };
   const t = (m.angle * Math.PI) / 180, c = Math.cos(t), sn = Math.sin(t), laps = lapsOf(2.2 * (w * Math.abs(c) + h * Math.abs(sn))), half = (laps * LANE) / 2, r = (v) => Number(v.toFixed(1)) || 0;
   return { seconds: Number((laps * m.period).toFixed(3)), x: r(c * half), y: r(sn * half) };
@@ -892,6 +940,10 @@ function passOf(m, w, h) {
 // Sets every motion's period for a speed of the lab, and writes the motions' CSS again.
 let motionStyle = null;
 function applySpeed(speed) {
+  // The page and the light fit in one crossing: a phone's is shorter, so its light comes round sooner at the same pace.
+  const live = MOTIONS[LIVE];
+  live.lane = typeof innerWidth === "number" && innerWidth >= 640 ? 1280 : 720;
+  live.base = live.lane / LIVE_PACE;
   for (const m of MOTIONS) m.period = Number((m.base * (SPEED[speed] || 1)).toFixed(2));
   if (motionStyle) motionStyle.textContent = motionCss();
 }
@@ -910,7 +962,7 @@ applySpeed(savedLab().speed);
 const SVG_NS = "http://www.w3.org/2000/svg";
 // A chart that changes size without a redraw (a scrollbar, a late font) is laid over again; so is a change of Reduce Motion.
 const sized = new WeakMap();
-let again = 0, movingFills = new Map();
+let again = 0;
 const relay = () => { if (!again && typeof requestAnimationFrame === "function") again = requestAnimationFrame(() => { again = 0; animateCharts(); }); };
 const resized = typeof ResizeObserver === "function" ? new ResizeObserver((seen) => { if (seen.some((e) => sized.get(e.target) !== `${e.target.clientWidth}x${e.target.clientHeight}`)) relay(); }) : null;
 if (typeof matchMedia === "function") { const still = matchMedia("(prefers-reduced-motion: reduce)"); if (still && still.addEventListener) still.addEventListener("change", relay); }
@@ -927,15 +979,31 @@ const inStep = (el, box) => {
   if (k && MOTIONS[k[1]] && (box || el.getBoundingClientRect)) {
     const r = box || el.getBoundingClientRect();
     if (r.width) {
-      const pass = passOf(MOTIONS[k[1]], r.width, r.height);
+      const pass = passOf(MOTIONS[k[1]], r.width, r.height, (r.left || 0) - originX);
       el.style.setProperty("--mvt", `${pass.seconds}s`);
-      if (pass.x !== undefined) for (const [name, v] of [["--mvx0", -pass.x], ["--mvy0", -pass.y], ["--mvx", pass.x], ["--mvy", pass.y]]) el.style.setProperty(name, `${v || 0}px`);
+      if (pass.x !== undefined) for (const [name, v] of [["--mvx0", pass.x0 ?? -pass.x], ["--mvy0", -pass.y], ["--mvx", pass.x], ["--mvy", pass.y]]) el.style.setProperty(name, `${v || 0}px`);
     }
   }
   const lead = parseFloat(el.style.getPropertyValue ? el.style.getPropertyValue("--mvo") : "") || 0;
   el.style.setProperty("--mvd", `${Number((-clock() / 1000 - lead).toFixed(3))}s`);
 };
-const marksSeen = near((el, on, box) => { if (on && !el.classList.contains("vis")) inStep(el, box); el.classList.toggle("vis", on); });
+const marksSeen = near((el, on, box) => {
+  if (on && !el.classList.contains("vis")) { inStep(el, box); pin(el); }
+  el.classList.toggle("vis", on);
+});
+// An animation starts when the engine gets to it, not when its delay was worked out: on a busy page WebKit was seen to
+// start marks up to a second late (measured 2026-12-22), and each kept that lag against the charts. So once a batch of
+// marks has its motion, each start is set to the moment its delay counts from. One pass a batch, so styles settle once.
+let pinned = [];
+function pin(el) {
+  if (!el.getAnimations || typeof queueMicrotask !== "function") return;
+  if (!pinned.length) queueMicrotask(() => {
+    const batch = pinned;
+    pinned = [];
+    for (const [mark, from] of batch) for (const a of mark.getAnimations({ subtree: true })) if (/^mv-/.test(a.animationName || "")) a.startTime = from;
+  });
+  pinned.push([el, clock()]);
+}
 // Marks drawn outside a redraw (the 3D model's read-out) are watched as they arrive.
 function watchMarks(root) {
   if (!root || !root.querySelectorAll || !state.look.shimmer) return;
@@ -989,13 +1057,19 @@ function layerPlot(svg) {
 function travel(el, { frames, seconds, ahead, back }) {
   if (!el.animate) return;
   const ms = seconds * 1000, a = el.animate(frames, { duration: ms, iterations: Infinity, easing: "linear", direction: back ? "reverse" : "normal" });
-  a.currentTime = (((clock() + ahead * 1000) % ms) + ms) % ms;
+  // Its start is set, not its time now: a start still pending would hold that time until the engine got to it.
+  if (document.timeline) a.startTime = -ahead * 1000;
 }
 // One group's light as a strip: a few small elements, laid over the middle of the group's marks and sent across them.
 // Every frame is a transform or an opacity, so the compositor runs it.
-function stripOf(g, w, h) {
+function stripOf(g, w, h, left = 0) {
   const m = MOTIONS[g.motion], el = document.createElement("div"), d = Math.hypot(w, h), r = (v) => +v.toFixed(1);
   let size, paint, frames;
+  if (m.kind === "live") {
+    const pass = passOf(m, w, h, left);
+    frames = [{ transform: `translateX(${pass.x0}px)` }, { transform: `translateX(${pass.x}px)` }];
+    return [el, `left:0;top:0;width:${LIGHT}px;height:${r(h)}px;opacity:${g.power || 1};background:${GLINT}`, { frames, seconds: pass.seconds, ahead: leadOf(g), back: false }, 1];
+  }
   if (m.kind === "ripple") {
     // A ring that grows from the middle or a corner until it has passed the farthest point of the marks, then fades.
     const ring = 64, at = m.corner ? [0, h] : [w / 2, h / 2], far = m.corner ? d : d / 2, big = r((2 * far) / ring + 0.5);
@@ -1020,8 +1094,9 @@ function stripOf(g, w, h) {
 function buildLayers(svg, plot) {
   const nodes = [], box = svg.getBoundingClientRect(), at = plot.getBoundingClientRect(), by = new Map();
   if (!box.width || !box.height) return nodes;
-  for (const el of svg.querySelectorAll("rect[fill], path[fill]")) {
-    const g = movingFills.get(el.getAttribute("fill")), m = !g || el.closest("defs, pattern, clipPath, mask") ? null : el.getScreenCTM();
+  // Marks name their moving group (tag()), not their fill: a mark too thin for its pattern is filled with the plain color.
+  for (const el of svg.querySelectorAll("[data-mv]")) {
+    const g = state.groups[Number(el.dataset.mv)], m = !g || motionOf(g) === null || el.closest("defs, pattern, clipPath, mask") ? null : el.getScreenCTM();
     if (!m || m.b || m.c || (el.tagName.toLowerCase() === "path" && !DRAWN.test(el.getAttribute("d") || ""))) continue;
     const r = el.getBoundingClientRect();
     if (!r.width || !r.height) continue;
@@ -1030,18 +1105,19 @@ function buildLayers(svg, plot) {
     k.marks.push([el, m]);
     k.l = Math.min(k.l, r.left); k.t = Math.min(k.t, r.top); k.r = Math.max(k.r, r.right); k.b = Math.max(k.b, r.bottom);
   }
-  const dx = at.left + plot.clientLeft, dy = at.top + plot.clientTop, strips = state.lab.engine === "strips";
+  const dx = at.left + plot.clientLeft, dy = at.top + plot.clientTop;
   for (const [g, k] of by) {
     // The layer covers the marks' bounds within the chart, and each mark is placed in the layer's own pixels.
     const l = Math.max(k.l, box.left), t = Math.max(k.t, box.top), w = Math.min(k.r, box.right) - l, h = Math.min(k.b, box.bottom) - t;
     if (w <= 0 || h <= 0) continue;
     const d = k.marks.map(([el, m]) => clipOf(el, m, l, t)).join("");
-    const layer = document.createElement("div"), i = motionOf(g);
+    const layer = document.createElement("div"), i = motionOf(g), strips = i === LIVE || state.lab.engine === "strips";
     layer.setAttribute("aria-hidden", "true");
     layer.dataset.motion = i;
+    layer.dataset.key = g.key;
     const place = `position:absolute;pointer-events:none;left:${l - dx}px;top:${t - dy}px;width:${w}px;height:${h}px;clip-path:path("${d}")`;
     if (strips) {
-      const [light, look, go, copies] = stripOf(g, w, h);
+      const [light, look, go, copies] = stripOf(g, w, h, l - originX);
       layer.className = "mvl";
       layer.style.cssText = `${place};overflow:hidden`;
       // The copies follow one another evenly spaced along the same way.
@@ -1078,10 +1154,9 @@ function animateCharts() {
   built = new WeakMap();
   if (!state.look.shimmer || !document.body || !document.createElementNS) return;
   if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const app = $("#app");
+  originX = app && app.getBoundingClientRect ? app.getBoundingClientRect().left : 0;
   watchMarks(document);
-  // The moving groups of every slice in the order, by the fill their marks wear; the first slice's come first.
-  movingFills = new Map();
-  for (const dim of state.order) for (const g of groups(dim, state.all)) if (motionOf(g) !== null && !movingFills.has(fill(g))) movingFills.set(fill(g), g);
   [...document.querySelectorAll(".plot > svg:not(.mvl)")].forEach((svg) => {
     sized.set(svg, `${svg.clientWidth}x${svg.clientHeight}`);
     if (resized) resized.observe(svg);
@@ -1091,8 +1166,21 @@ function animateCharts() {
 
 // Shimmer asked for on a device set to reduce motion does nothing, so the row says why.
 const stilled = () => state.look.shimmer && typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-const labRow = () => (state.look.shimmer ? `<div class="looks lab" role="group" aria-label="Motion lab"><span>Motion lab</span>${Object.keys(LAB).map((k) => `<label>${LAB_NAMES[k]} <select data-lab="${k}">${LAB[k].map((v) => `<option value="${v}"${state.lab[k] === v ? " selected" : ""}>${LAB_NAMES[v] || v}</option>`).join("")}</select></label>`).join("")}</div>` : "");
-const lookRow = () => `<div class="looks" role="group" aria-label="Swatch look"><span>Look</span>${LOOK.map(([k, label]) => `<button data-look="${k}" aria-pressed="${state.look[k]}">${label}</button>`).join("")}${stilled() ? '<span role="status">Reduce Motion is on, so nothing moves</span>' : ""}</div>${labRow()}`;
+const labRow = () => (state.look.shimmer ? `<div class="looks lab" role="group" aria-label="Motion lab"><span>Motion lab</span>${Object.keys(LAB).filter((k) => state.lab.shows === "apart" || k === "shows" || k === "speed").map((k) => `<label>${LAB_NAMES[k]} <select data-lab="${k}">${LAB[k].map((v) => `<option value="${v}"${state.lab[k] === v ? " selected" : ""}>${LAB_NAMES[v] || v}</option>`).join("")}</select></label>`).join("")}</div>` : "");
+const lookRow = () => `<div class="looks" role="group" aria-label="Swatch look"><span>Look</span>${LOOK.map(([k, label]) => `<button data-look="${k}" aria-pressed="${state.look[k]}">${label}</button>`).join("")}${stilled() ? '<span role="status">Reduce Motion is on, so nothing moves</span>' : ""}</div>${labRow()}${liveRow()}`;
+// The key to the light, in words and figures: which groups were in use in the last hour, and how much each took. It says
+// so too when nothing moves, since stillness then means something.
+function liveRow() {
+  if (!state.look.shimmer || state.lab.shows !== "now" || !state.model) return "";
+  const say = (text) => `<p class="live">${text}</p>`, at = readAt(), week = state.model.week;
+  if (!(at >= week.start && at < week.end)) return say("Light marks what is in use now, so nothing moves in a week that is over.");
+  if (!liveNow()) return say("Light marks what is in use now. This data is over an hour old, so nothing moves.");
+  const when = `the hour to ${esc(fTime(at))}`, recent = recentUse(state.model.list), by = new Map();
+  for (const e of recent) { const k = keyOf(e, state.dim); by.set(k, (by.get(k) || 0) + e.points); }
+  const lit = groups(state.dim, state.all).filter((g) => motionOf(g) !== null && by.has(g.key)), rest = pointsOf(recent) - lit.reduce((a, g) => a + by.get(g.key), 0);
+  if (!lit.length) return say(`No logged use in ${when}, so nothing moves.`);
+  return say(`<span>Lit: used in ${when}, brighter for more</span>${lit.map((g) => `<span>${sw(g)}${esc(g.label)} <b>${pts(by.get(g.key))}%</b></span>`).join("")}${rest > 1e-9 ? `<span>Other or inferred <b>${pts(rest)}%</b></span>` : ""}`);
+}
 
 // Groups of one dimension in their one order, each with its label and color. Every chart, table, legend and list of
 // groups takes its order from here. Color goes with the name, not its place: a fixed color for a fixed value, else by
@@ -1172,7 +1260,8 @@ function makeGroups(dim, all) {
   }
   // A group with no look of its own names nothing (no project, no routine): the neutral color, told apart by pattern.
   let neutral = 0;
-  return assignMotions(named.map(([key, label, color, pat]) => (color ? { key, label, color, pat } : { key, label, color: "var(--other)", pat: PATTERNS[neutral++ % PATTERNS.length] })), total).concat(
+  const looks = named.map(([key, label, color, pat]) => (color ? { key, label, color, pat } : { key, label, color: "var(--other)", pat: PATTERNS[neutral++ % PATTERNS.length] }));
+  return (state.lab.shows === "now" ? assignLive(looks, dim, all) : assignMotions(looks, total)).concat(
     { key: SEVERAL, label: "Cloud, one of several sessions", color: "var(--c6)", hatch: true }, { key: GUESS, label: "Cloud, inferred", color: "var(--c5)", hatch: true },
     { key: NONE, label: "Chats or other apps, inferred", color: "var(--other)", hatch: true });
 }
@@ -1767,7 +1856,9 @@ const marks = (g) => {
   return i === null ? still : `${still}${still ? " " : ""}mv mv-${i}`;
 };
 // A moving mark runs its group's lead ahead of the page's clock.
-const lead = (g) => (state.look.shimmer && motionOf(g) !== null ? `;--mvo:${leadOf(g)}s` : "");
+const lead = (g) => (state.look.shimmer && motionOf(g) !== null ? `;--mvo:${leadOf(g)}s${g.power ? `;--mva:${g.power}` : ""}` : "");
+// Names a chart's mark as its moving group's, for buildLayers().
+const tag = (g) => (state.look.shimmer && motionOf(g) !== null ? ` data-mv="${state.groups.indexOf(g)}"` : "");
 const sw = (g) => `<span class="sw${marks(g) ? " " + marks(g) : ""}" style="background-color:${g.color}${lead(g)}"></span>`;
 const bit = (g, width) => `<i${marks(g) ? ` class="${marks(g)}"` : ""} style="width:${width}%;background-color:${g.color}${lead(g)}"></i>`;
 const patternId = (g) => (g.hatch ? "h-" + (g.key === GUESS ? "cloud" : g.key === SEVERAL ? "several" : "none") : `s-${g.color.replace(/[^a-z0-9]/g, "")}-${g.pat}`);
@@ -1822,12 +1913,13 @@ const L = 36, R = 8;
 // Stacked bars in group order, a 1px gap between segments where there is room.
 function bars(slots, x, y, w) {
   let g = "";
+  const tags = new Map(state.groups.map((grp) => [grp, tag(grp)]));
   for (const s of slots) {
     let base = 0;
     for (const grp of state.groups) {
       const v = s.by[grp.key]; if (!(v > 0)) continue;
       const top = y(base + v), h = y(base) - top;
-      g += `<rect x="${x(s.t).toFixed(2)}" y="${top.toFixed(2)}" width="${w.toFixed(2)}" height="${Math.max(0.6, h - (h > 3 ? 1 : 0)).toFixed(2)}" fill="${grp.hatch || (h >= 4 && w >= 2.5) ? fill(grp) : grp.color}"/>`;
+      g += `<rect x="${x(s.t).toFixed(2)}" y="${top.toFixed(2)}" width="${w.toFixed(2)}" height="${Math.max(0.6, h - (h > 3 ? 1 : 0)).toFixed(2)}" fill="${grp.hatch || (h >= 4 && w >= 2.5) ? fill(grp) : grp.color}"${tags.get(grp)}/>`;
       base += v;
     }
   }
@@ -1891,7 +1983,7 @@ function climbAreas(m, x, y) {
     let d = `M${x(times[0]).toFixed(1)} ${y(above[0]).toFixed(1)}`;
     for (let n = 1; n < times.length; n++) d += `H${x(times[n]).toFixed(1)}V${y(above[n]).toFixed(1)}`;
     for (let n = times.length - 1; n >= 0; n--) d += `L${x(times[n]).toFixed(1)} ${y(below[n]).toFixed(1)}` + (n ? `V${y(below[n - 1]).toFixed(1)}` : "");
-    g += `<path d="${d}Z" fill="${fill(grp)}" opacity=".82"/>`;
+    g += `<path d="${d}Z" fill="${fill(grp)}" opacity=".82"${tag(grp)}/>`;
     below = above;
   }
   return g;
@@ -2213,12 +2305,14 @@ function outline(list, order, isOpen) {
     const known = groups(dim, state.all);
     // Largest first, as the bars read; groups with the same use keep the dimension's one order.
     for (const k of sortKeys(dim, kept.keys()).sort((x, y) => kept.get(y) - kept.get(x))) {
-      const g = named_(known, k), here = path.concat([[dim, k]]), shade = level === 1 ? g : wear;
+      const g = named_(known, k), here = path.concat([[dim, k]]), shade = level === 1 ? g : wear, moves = level === 1 ? g : liveLine(here, wear);
       const kids = level < order.length && k !== GUESS && k !== SEVERAL && k !== NONE, open = kids && isOpen(here);
-      out.push({ level, path: here, key: k, label: g.label, color: shade.color, pat: shade.pat, motion: shade.motion, lag: shade.lag, hatch: level === 1 && !!g.hatch, value: kept.get(k), kids, open });
+      out.push({ level, path: here, key: k, label: g.label, color: shade.color, pat: shade.pat, motion: moves.motion, lag: moves.lag, power: moves.power, hatch: level === 1 && !!g.hatch, value: kept.get(k), kids, open });
       if (open) under(part.filter((e) => keyOf(e, dim) === k), here, shade);
     }
-    if (level > 1 && used.length > keep) out.push({ level, more: used.length - keep, color: wear.color, pat: wear.pat, motion: wear.motion, lag: wear.lag, value: used.slice(keep).reduce((a, [, v]) => a + v, 0) });
+    // What is folded away says nothing of which of it is in use, so in "now" it stays still.
+    const fold = wear && wear.motion !== LIVE ? wear : {};
+    if (level > 1 && used.length > keep) out.push({ level, more: used.length - keep, color: wear.color, pat: wear.pat, motion: fold.motion, lag: fold.lag, value: used.slice(keep).reduce((a, [, v]) => a + v, 0) });
   };
   under(list, [], null);
   return out;
@@ -2596,8 +2690,8 @@ function render() {
   draw();
   if (state.full && !(state.doc && state.depth && state.cube)) { setFull(false); draw(); }
   if (document.documentElement) document.documentElement.classList.toggle("fullmodel", state.full);
-  cube3d.sync(state.doc && state.depth ? state.cube : null);
   animateCharts();
+  cube3d.sync(state.doc && state.depth ? state.cube : null);
   const again_ = $(".sheet");
   if (again_ && kept) again_.scrollTop = kept;
   [...document.querySelectorAll(".strip")].forEach((el, i) => { el.scrollLeft = scrolled[i] || 0; });
@@ -2709,12 +2803,17 @@ const cube3d = (() => {
         "vec3 sized = vec3(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz), length(modelMatrix[2].xyz));\n" +
         "vec3 at = (position + 0.5) * sized;\n" +
         "vTile = (abs(normal.x) > 0.5 ? at.zy : abs(normal.y) > 0.5 ? at.xz : at.xy) / tileUnit;");
-      shader.fragmentShader = "uniform sampler2D tile; uniform float tileOn, mvKind, mvPhase, mvCorner; uniform vec2 mvWay; uniform vec3 tileInk; varying vec2 vTile;\n" + shader.fragmentShader
+      shader.fragmentShader = "uniform sampler2D tile; uniform float tileOn, mvKind, mvPhase, mvCorner; uniform vec2 mvWay; uniform vec3 mvPage; uniform float mvPower; uniform vec3 tileInk; varying vec2 vTile;\n" + shader.fragmentShader
         .replace("#include <color_fragment>", `#include <color_fragment>
           if (tileOn > 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, tileInk, 0.85 * texture2D(tile, vTile).a);
           float lit = 0.0;
           float run = fract(dot(vTile, mvWay) / 3.0 - mvPhase);
-          if (mvKind > 5.5) lit = smoothstep(0.3, 0.0, length(fract(vTile / 3.0 - mvWay * mvPhase) - 0.5));
+          // The live light is placed on the page, as everywhere else: mvPage is the canvas's left, its pixels per px, and the lane.
+          if (mvKind > 6.5) {
+            float along = (gl_FragCoord.x / mvPage.y + mvPage.x + LIGHT_PX - mvPhase * mvPage.z) / LIGHT_PX;
+            lit = mvPower * smoothstep(0.3, 0.82, along) * smoothstep(1.0, 0.82, along);
+          }
+          else if (mvKind > 5.5) lit = smoothstep(0.3, 0.0, length(fract(vTile / 3.0 - mvWay * mvPhase) - 0.5));
           else if (mvKind > 4.5) lit = smoothstep(0.04, 0.0, abs(run - 0.5));
           else if (mvKind > 3.5) lit = run < 0.55 ? pow(run / 0.55, 3.0) : smoothstep(0.62, 0.55, run);
           else if (mvKind > 2.5) {
@@ -2725,15 +2824,17 @@ const cube3d = (() => {
             lit = max(w, 0.0);
             diffuseColor.rgb *= 1.0 - 0.4 * max(-w, 0.0);
           } else if (mvKind > 0.5) lit = smoothstep(0.22, 0.0, abs(fract(dot(vTile, mvWay) / 3.0 - mvPhase) - 0.5));
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), 0.65 * lit);`);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), 0.65 * lit);`.replaceAll("LIGHT_PX", LIGHT.toFixed(1)));
     };
     material.customProgramCacheKey = () => "series-look";
     return material;
   }
   // What the shader needs to know of a motion; none is kind 0.
-  function uniformsOf(i) {
+  const page = { value: null };
+  function uniformsOf(i, power = 1) {
     const m = i === null ? null : MOTIONS[i], turn = m ? (m.angle * Math.PI) / 180 : 0;
-    return { mvKind: { value: m ? MOTION_KINDS.indexOf(m.kind) + 1 : 0 }, mvPhase: { value: 0 }, mvCorner: { value: m && m.corner ? 1 : 0 }, mvWay: { value: new T.Vector2(Math.cos(turn), -Math.sin(turn)) } };
+    page.value ||= new T.Vector3(0, 1, 720);
+    return { mvPage: page, mvPower: { value: power }, mvKind: { value: i === LIVE ? 7 : m ? MOTION_KINDS.indexOf(m.kind) + 1 : 0 }, mvPhase: { value: 0 }, mvCorner: { value: m && m.corner ? 1 : 0 }, mvWay: { value: new T.Vector2(Math.cos(turn), -Math.sin(turn)) } };
   }
   const frame = () => { if (!raf) raf = requestAnimationFrame(tick); };
   const fail = (host, why, e) => { failed = why; console.warn("The 3D view failed:", e); host.textContent = why; };
@@ -2817,7 +2918,7 @@ const cube3d = (() => {
       const c = colorOf(inked(l.color));
       if (l.hatch) c.lerp(sheet, 0.45);
       const map = state.look.patterns && l.pat && !l.hatch ? tileOf(l.pat) : null;
-      const i = state.look.shimmer && !calm() ? motionOf(l) : null, motion = uniformsOf(i);
+      const i = state.look.shimmer && !calm() ? motionOf(l) : null, motion = uniformsOf(i, l.power);
       if (i !== null) motions.push([MOTIONS[i], motion.mvPhase, leadOf(l)]);
       const wear = (material, ink) => (map || i !== null ? patterned(material, map, ink, motion) : material);
       return [l.key, { on: wear(lambert(c), sheet), off: wear(lambert(c.clone().lerp(sheet, 0.74)), sheet) }];
@@ -3016,8 +3117,9 @@ const cube3d = (() => {
         if (gl.canvas.parentNode !== host) { host.textContent = ""; host.appendChild(gl.canvas); }
         const w = host.clientWidth || 320, h = host.clientHeight || 330;
         if (w !== gl.w || h !== gl.h) { gl.w = w; gl.h = h; gl.renderer.setSize(w, h, false); }
-        const sig = JSON.stringify([model.rows, model.cols, model.layers, model.towers, css("--sheet"), phone(), state.look]);
+        const sig = JSON.stringify([model.rows, model.cols, model.layers, model.towers, css("--sheet"), phone(), state.look, liveNow()]);
         if (!built || built.sig !== sig) build(model, sig);
+        if (page.value) page.value.set(gl.canvas.getBoundingClientRect().left - originX, gl.renderer.getPixelRatio(), MOTIONS[LIVE].lane);
         aim();
         cancelAnimationFrame(raf); raf = 0;
         tick(performance.now());
@@ -3489,8 +3591,9 @@ function demo(at = Date.now()) {
     .map((s, i) => (i % 5 === 4 ? s : { ...s, guide: ["current", "installed", "current", "stub"][i % 4], ...(i % 4 === 3 ? {} : { guide_v: i % 4 === 1 ? "00000000" : "11111111", guide_at: now - (i % 4 === 1 ? 20 : 12) * 86400 }) }));
   const rows = [], held = sessions.map((_, i) => 60000 + i * 90000);
   for (let t = now - 9 * 86400; t < now; t += BUCKET) {
-    const block = Math.floor(t / (3 * HOUR)), s = block % sessions.length, busy = (block * 7) % 5 < 2;
-    if (!busy || rnd() < 0.35) continue;
+    // In the last hour three sessions take turns, so there is always something in use now to show.
+    const block = Math.floor(t / (3 * HOUR)), late = now - t <= HOUR, s = late ? [0, 3, 0, 6][(t / BUCKET) % 4] : block % sessions.length, busy = late || (block * 7) % 5 < 2;
+    if (!busy || (!late && rnd() < 0.35)) continue;
     const p = rnd() * 0.12;
     const before = held[s];
     held[s] = before > 880000 ? 110000 : before + Math.round(rnd() * 45000);
@@ -3533,7 +3636,7 @@ let resizing = null;
 // Only a change of width redraws: a phone's toolbar showing or hiding as the page scrolls changes the height alone, and
 // redrawing then would restart every motion mid-scroll.
 let drawnWidth = typeof innerWidth === "number" ? innerWidth : 0;
-addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(() => { if (state.doc && innerWidth !== drawnWidth) { drawnWidth = innerWidth; render(); } }, 150); });
+addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(() => { if (state.doc && innerWidth !== drawnWidth) { drawnWidth = innerWidth; applySpeed(state.lab.speed); render(); } }, 150); });
 // Only a tap reports itself; the reloads the page does on its own stay quiet.
 let settle = null;
 function mark(v) {
