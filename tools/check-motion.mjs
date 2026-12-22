@@ -5,6 +5,9 @@
 //   - the Usage chart has a light for each moving group it draws, running;
 //   - a group's swatch light, bar light and chart light cross at the same speed, in pixels a second, measured for the
 //     swatch and bar from where the engine has moved the light between two readings (the owner: three speeds was wrong).
+// That is the "Groups apart" motion. For the default, "What is in use now", it scrolls the page and fails unless every
+// light on it (swatches, bars, chart bands) is the same width and stands where the page's one light for its group should
+// be at that moment, whatever its mark's size, and only groups in use in the last hour are lit.
 // Usage: node tools/check-motion.mjs [--webkit <folder from ensure-webkit.sh>]   (exit 0 when all hold)
 // No network: the demo is built into the page.
 import fs from "node:fs";
@@ -35,6 +38,50 @@ function webkitPath() {
   return found.at(-1) || null;
 }
 
+async function checkLive(name, type, executablePath) {
+  const browser = await type.launch(executablePath ? { executablePath } : {});
+  const problems = [];
+  try {
+    const page = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+    page.on("pageerror", (e) => problems.push(`page error: ${e.message}`));
+    await page.addInitScript(() => {
+      localStorage.setItem("sliceOrder", JSON.stringify(["session"]));
+      localStorage.setItem("look", JSON.stringify({ patterns: true, vivid: true, shimmer: true }));
+    });
+    await page.goto(url);
+    await page.waitForFunction(() => typeof state === "object" && state.doc && document.querySelector(".share i"));
+    const seen = await page.evaluate(async () => {
+      const m = MOTIONS[LIVE], lit = state.groups.filter((g) => motionOf(g) !== null), left = document.querySelector("#app").getBoundingClientRect().left, out = [];
+      const shift = (style) => new DOMMatrixReadOnly(style.transform).e;
+      const note = (what, w, h, lead, x, light) => {
+        const u = (((document.timeline.currentTime / 1000 + lead) / m.period) % 1 + 1) % 1, off = Math.abs(x - left - (m.lane * u - LIGHT));
+        out.push({ what, w, h, light, off: Math.min(off, Math.abs(m.lane - off)) });
+      };
+      for (let y = 0; y < document.documentElement.scrollHeight; y += 500) {
+        scrollTo(0, y);
+        await new Promise((r) => setTimeout(r, 300));
+        for (const el of document.querySelectorAll(".mv.vis")) {
+          const r = el.getBoundingClientRect(), s = getComputedStyle(el, "::after");
+          note(el.closest(".share") ? "bar" : "swatch", r.width, r.height, parseFloat(el.style.getPropertyValue("--mvo")) || 0, r.left + shift(s), parseFloat(s.width));
+        }
+        for (const l of document.querySelectorAll("div.mvl")) {
+          const r = l.getBoundingClientRect(), s = getComputedStyle(l.firstChild), g = lit.find((g) => l.dataset.key === g.key);
+          note("chart", r.width, r.height, g ? leadOf(g) : NaN, r.left + shift(s), parseFloat(s.width));
+        }
+      }
+      return { out, lit: lit.length, light: LIGHT };
+    });
+    if (!seen.lit) problems.push("no group is in use");
+    for (const what of ["swatch", "bar", "chart"]) if (!seen.out.some((x) => x.what === what)) problems.push(`no ${what} is lit`);
+    for (const x of seen.out) if (x.light !== seen.light || !(x.off < 2)) problems.push(`${x.what} ${x.w.toFixed(1)}x${x.h.toFixed(1)}: light ${x.light} px wide, ${x.off.toFixed(1)} px from where it should be`);
+    const wide = seen.out.map((x) => x.w), tall = seen.out.map((x) => x.h);
+    console.log(`${name}, in use now: ${seen.lit} groups, ${seen.out.length} lights on marks ${Math.min(...wide).toFixed(0)} to ${Math.max(...wide).toFixed(0)} px wide and ${Math.min(...tall).toFixed(0)} to ${Math.max(...tall).toFixed(0)} tall, at most ${Math.max(...seen.out.map((x) => x.off)).toFixed(2)} px out, ${problems.length} problems`);
+  } finally {
+    await browser.close();
+  }
+  return problems;
+}
+
 async function check(name, type, executablePath) {
   const browser = await type.launch(executablePath ? { executablePath } : {});
   const problems = [];
@@ -45,6 +92,7 @@ async function check(name, type, executablePath) {
     await page.addInitScript(() => {
       localStorage.setItem("sliceOrder", JSON.stringify(["session"]));
       localStorage.setItem("look", JSON.stringify({ patterns: true, vivid: true, shimmer: true }));
+      localStorage.setItem("motionLab", JSON.stringify({ shows: "apart" }));
     });
     await page.goto(url);
     await page.waitForFunction(() => typeof state === "object" && state.doc && document.querySelector(".share i"));
@@ -62,9 +110,10 @@ async function check(name, type, executablePath) {
         // How fast a mark's light crosses, in pixels a second: where the engine has it now and a little later. Of
         // three readings the nearer pair is taken, since the light may start over between two of them.
         const speedOf = async (el) => {
-          const at = () => { const t = new DOMMatrixReadOnly(getComputedStyle(el, "::after").transform); return [t.e, t.f, performance.now()]; };
-          const seen = [at()];
-          for (let k = 0; k < 2; k++) { await new Promise((r) => setTimeout(r, 120)); seen.push(at()); }
+          // Read at the start of a frame, where the page's clock and the light's place are of the same moment.
+          const at = async () => { await new Promise((r) => requestAnimationFrame(r)); const t = new DOMMatrixReadOnly(getComputedStyle(el, "::after").transform); return [t.e, t.f, document.timeline.currentTime]; };
+          const seen = [await at()];
+          for (let k = 0; k < 2; k++) { await new Promise((r) => setTimeout(r, 200)); seen.push(await at()); }
           return Math.min(...[0, 1].map((k) => Math.hypot(seen[k + 1][0] - seen[k][0], seen[k + 1][1] - seen[k][1]) / ((seen[k + 1][2] - seen[k][2]) / 1000)));
         };
         const chip = [...li.querySelectorAll(".mv")].find((el) => el !== bar && m && el.classList.contains(`mv-${m[1]}`));
@@ -118,8 +167,9 @@ try {
   const wk = webkitPath();
   if (wk) engines.push(["webkit", webkit, wk]);
   else { console.log("webkit: not installed (run tools/ensure-webkit.sh)"); failed = true; }
-  for (const [name, type, exe] of engines) {
-    const problems = await check(name, type, exe);
+  // The engines and the two motions are checked side by side.
+  const runs = await Promise.all(engines.flatMap(([name, type, exe]) => [check, checkLive].map(async (one) => [name, await one(name, type, exe)])));
+  for (const [name, problems] of runs) {
     for (const p of problems) console.log(`  ${name}: ${p}`);
     if (problems.length) failed = true;
   }
