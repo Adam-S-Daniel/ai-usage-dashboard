@@ -1,8 +1,8 @@
 # The status file port
 
 A status file is a JSON document that a program on the same machine writes, and that AI Usage's collector reads on
-every run and hands to its page. It replaces running a command on every run: the collector reads a file that someone
-else keeps fresh, so its own run does not wait on that program. This page is the whole contract: a writer can be
+every run and hands to its page. The collector reads a file that someone else keeps fresh,
+so its own run does not wait on that program. This page is the whole contract: a writer can be
 written from it without having seen AI Usage, and so can a reader. It defines version 1.
 
 The collector decides whether the file is usable (this page). The page decides what it can draw from the document and
@@ -19,8 +19,7 @@ Files that go with this page:
 ## Setting
 
 In the collector's `config.json`: `loopStatus: {"file": "<absolute path>", "maxAgeMinutes": 20}`. `maxAgeMinutes` is
-optional; a missing, zero, negative or non-numeric value means 20. A `loopStatus` that also names a `command` uses the
-file and never runs the command. A `file` that is empty or not an absolute path is an error.
+optional; a missing, zero, negative or non-numeric value means 20. A `file` that is empty or not an absolute path is an error.
 
 ## The document
 
@@ -49,6 +48,6 @@ The reader answers one of five things for a file, at its own clock `now`:
 
 A file the reader could not open or read is also an error (`unreadable`), told apart from `missing` only for the log.
 Any answer but `ok` is an error with a fixed phrase and no content of the file. The collector's page then keeps the last
-good document it had and says the status could not be refreshed, exactly as it does when the command fails.
+good document it had and says the status could not be refreshed.
 
 `cases.json` holds a `now`, and for each document the answer a reader must give; a reader of this port answers the same.
