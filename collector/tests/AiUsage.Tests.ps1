@@ -425,7 +425,7 @@ Describe 'New-PublishPayload' {
     }
     It 'keeps a real loop status forecast with every basis window intact, however deep' {
         # tests/fixtures/loop-forecast-by-window.json is skills-evals scripts/loop_status.py output (forecast_section),
-        # parsed as Get-LoopSource parses the command's stdout.
+        # parsed as Read-LoopStatusFile parses the status file.
         $forecast = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../../tests/fixtures/loop-forecast-by-window.json')
         $status = "{`"schema`":1,`"forecast`":$forecast}" | ConvertFrom-Json
         $sources = [ordered]@{ loop = [ordered]@{ ok = $true; fetched_at = '2026-10-04T12:00:00Z'; status = $status } }
@@ -811,67 +811,12 @@ Describe 'Meter history' {
 }
 
 Describe 'Loop status source' {
-    BeforeAll {
-        $script:LoopSettings = '{"command":["status-tool","collect"],"timeoutSeconds":30}' | ConvertFrom-Json
-        $script:LoopClaude = [ordered]@{
-            ok = $true; fetched_at = '2026-11-20T18:44:35Z'
-            windows = @(
-                [ordered]@{ id = 'five_hour'; used_pct = 5.0; resets_at = '2026-11-20T22:00:00Z' }
-                [ordered]@{ id = 'seven_day'; used_pct = 76.5; resets_at = '2026-11-23T17:00:00Z' })
-        }
-        $script:LoopDoc = '{"schema":1,"computed_at":"2026-11-20T18:50:00Z","guard":{"ok":true,"verdict":"open"}}'
-        $script:LoopSeen = $null
-        $script:LoopRun = { param($Command, $TimeoutSeconds) $script:LoopSeen = @{ Command = $Command; Timeout = $TimeoutSeconds }; @{ ExitCode = 0; Output = $script:LoopDoc } }
-    }
-    It 'appends the Claude weekly reading as arguments' {
-        $s = Get-LoopSource -Now $script:Now -Settings $script:LoopSettings -ClaudeSource $script:LoopClaude -Invoke $script:LoopRun
-        ($script:LoopSeen.Command -join ' ') | Should -Be 'status-tool collect --week-used 76.5 --week-at 2026-11-20T18:44:35Z --week-resets 2026-11-23T17:00:00Z'
-        $script:LoopSeen.Timeout | Should -Be 30
-        $s.ok | Should -Be $true
-        $s.fetched_at | Should -Be '2026-10-02T12:00:00Z'
-        $s.status.guard.verdict | Should -Be 'open'
-    }
-    It 'adds no arguments when the Claude source failed or has no weekly window' {
-        $failed = [ordered]@{ ok = $false; error = 'claude: HTTP 401'; windows = $script:LoopClaude.windows }
-        $none = [ordered]@{ ok = $true; fetched_at = '2026-11-20T18:44:35Z'; windows = @($script:LoopClaude.windows[0]) }
-        foreach ($c in $failed, $none, $null) {
-            $null = Get-LoopSource -Now $script:Now -Settings $script:LoopSettings -ClaudeSource $c -Invoke $script:LoopRun
-            ($script:LoopSeen.Command -join ' ') | Should -Be 'status-tool collect'
-        }
-    }
-    It 'defaults the timeout to 120 seconds' {
-        $null = Get-LoopSource -Now $script:Now -Settings ('{"command":["x"]}' | ConvertFrom-Json) -ClaudeSource $null -Invoke $script:LoopRun
-        $script:LoopSeen.Timeout | Should -Be 120
-    }
-    It 'throws a fixed message on a non-zero exit, without the output' {
-        $run = { param($Command, $TimeoutSeconds) @{ ExitCode = 3; Output = 'secret detail' } }
-        $msg = try { Get-LoopSource -Now $script:Now -Settings $script:LoopSettings -ClaudeSource $null -Invoke $run; 'no error' } catch { $_.Exception.Message }
-        $msg | Should -Be 'loop: status command failed (exit 3)'
-        (Get-ErrorText ([Exception]::new($msg)) 'loop') | Should -Be 'loop: status command failed (exit 3)'
-    }
-    It 'rejects oversize output, a wrong schema and text that is not JSON' {
-        $cases = @(
-            @{ Out = ('{"schema":1,"pad":"' + ('x' * 262144) + '"}'); Want = 'loop: status output is too large' }
-            @{ Out = '{"schema":2}'; Want = 'loop: status output is not a schema 1 document' }
-            @{ Out = '{"computed_at":"x"}'; Want = 'loop: status output is not a schema 1 document' }
-            @{ Out = 'not json'; Want = 'loop: status output is not a schema 1 document' })
-        foreach ($c in $cases) {
-            $out = $c.Out
-            $run = { param($Command, $TimeoutSeconds) @{ ExitCode = 0; Output = $out } }.GetNewClosure()
-            $msg = try { Get-LoopSource -Now $script:Now -Settings $script:LoopSettings -ClaudeSource $null -Invoke $run; 'no error' } catch { $_.Exception.Message }
-            $msg | Should -Be $c.Want
-        }
-    }
-    It 'rejects a missing command' {
-        $msg = try { Get-LoopSource -Now $script:Now -Settings ('{"timeoutSeconds":5}' | ConvertFrom-Json) -ClaudeSource $null -Invoke $script:LoopRun; 'no error' } catch { $_.Exception.Message }
-        (Get-ErrorText ([Exception]::new($msg)) 'loop') | Should -Be 'loop: loopStatus.command in config.json is invalid; see the README'
-    }
     It 'keeps the previous status with the error through Merge-Source' {
         $prev = [ordered]@{ ok = $true; fetched_at = '2026-10-02T11:00:00Z'; status = [ordered]@{ schema = 1 } }
-        $m = Merge-Source -Previous $prev -Result @{ ok = $false; error = 'loop: status command failed (exit 1)' }
+        $m = Merge-Source -Previous $prev -Result @{ ok = $false; error = 'loop: status file is missing' }
         $m.ok | Should -Be $false
         $m.status.schema | Should -Be 1
-        $m.error | Should -Be 'loop: status command failed (exit 1)'
+        $m.error | Should -Be 'loop: status file is missing'
     }
     It 'publishes a loop source only when loopStatus is configured' {
         # A child pwsh with an empty HOME: no logins or keys, so every other source fails before any network call.
@@ -888,9 +833,17 @@ Describe 'Loop status source' {
             }
             $without = & $run ''
             $without.sources.PSObject.Properties.Name -contains 'loop' | Should -Be $false
-            $with = & $run ',"loopStatus":{"command":["loop-status-tool-that-does-not-exist"]}'
+            $absent = (Join-Path $home2 'no-such-status.json') -replace '\\', '\\'
+            $with = & $run (',"loopStatus":{"file":"' + $absent + '"}')
             $with.sources.loop.ok | Should -Be $false
-            $with.sources.loop.error | Should -Be 'loop: request failed'
+            $with.sources.loop.error | Should -Be 'loop: status file is missing'
+            # A command is no longer a setting: without a file it is the invalid-file error, and nothing is started.
+            $marker = Join-Path $home2 'ran'
+            $command = ConvertTo-Json -Compress -InputObject @('pwsh', '-NoProfile', '-Command', "Set-Content -LiteralPath '$marker' -Value x")
+            $old = & $run (',"loopStatus":{"command":' + $command + '}')
+            $old.sources.loop.ok | Should -Be $false
+            $old.sources.loop.error | Should -Be 'loop: loopStatus.file in config.json is invalid; see the README'
+            Test-Path -LiteralPath $marker | Should -Be $false
         }
         finally { Remove-Item -LiteralPath $home2 -Recurse -Force -ErrorAction SilentlyContinue }
     }
@@ -904,10 +857,8 @@ Describe 'Loop status file' {
         $script:FileNow = [datetimeoffset]$script:FileCases.now
         $script:FileTmp = Join-Path ([IO.Path]::GetTempPath()) ("loop-file-" + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $script:FileTmp | Out-Null
-        $script:FileRan = 0
-        $script:FileCommand = { param($Command, $TimeoutSeconds) $script:FileRan++; @{ ExitCode = 0; Output = '{"schema":1,"computed_at":"2026-12-09T11:59:00Z","guard":{"verdict":"from-command"}}' } }
         $script:FileSettings = { param($Path, $MaxAge) $o = [ordered]@{ file = $Path }; if ($null -ne $MaxAge) { $o.maxAgeMinutes = $MaxAge }; $o | ConvertTo-Json | ConvertFrom-Json }
-        $script:FileError = { param($Settings) try { $null = Get-LoopSource -Now $script:FileNow -Settings $Settings -ClaudeSource $null -Invoke $script:FileCommand; 'no error' } catch { $_.Exception.Message } }
+        $script:FileError = { param($Settings) try { $null = Get-LoopSource -Now $script:FileNow -Settings $Settings; 'no error' } catch { $_.Exception.Message } }
     }
     AfterAll { Remove-Item -LiteralPath $script:FileTmp -Recurse -Force -ErrorAction SilentlyContinue }
     It 'answers every case of the port as its fixtures say' {
@@ -924,31 +875,14 @@ Describe 'Loop status file' {
             "$($c.file) $max -> $got" | Should -Be "$($c.file) $max -> $want"
         }
     }
-    It 'returns the document whole, with the collector time, and runs no command' {
-        $script:FileRan = 0
+    It 'returns the document whole, with the collector time' {
         $settings = & $script:FileSettings (Join-Path $script:StatusDir 'valid-more-keys.status.json') $null
-        $s = Get-LoopSource -Now $script:FileNow -Settings $settings -ClaudeSource $script:LoopClaude -Invoke $script:FileCommand
+        $s = Get-LoopSource -Now $script:FileNow -Settings $settings
         $s.ok | Should -Be $true
         $s.fetched_at | Should -Be '2026-12-09T12:00:00Z'
         $s.status.schema | Should -Be 1
         $s.status.guard.verdict | Should -Be 'open'
         $s.status.note | Should -Be 'keys the transport does not read'
-        $script:FileRan | Should -Be 0
-    }
-    It 'prefers the file when the command is set too, and falls back to the command without a file' {
-        $script:FileRan = 0
-        $both = '{"command":["status-tool","collect"],"file":"' + ((Join-Path $script:StatusDir 'valid-minimal.status.json') -replace '\\', '\\') + '"}' | ConvertFrom-Json
-        $s = Get-LoopSource -Now $script:FileNow -Settings $both -ClaudeSource $null -Invoke $script:FileCommand
-        (ConvertTo-IsoUtc $s.status.computed_at) | Should -Be '2026-12-09T11:55:00Z'
-        $script:FileRan | Should -Be 0
-        # A stale file is an error even though the command would have worked: the file wins in failure too.
-        $staleBoth = '{"command":["status-tool"],"file":"' + ((Join-Path $script:StatusDir 'limit-stale.status.json') -replace '\\', '\\') + '"}' | ConvertFrom-Json
-        (& $script:FileError $staleBoth) | Should -Be 'loop: status file is older than 20 minutes'
-        $script:FileRan | Should -Be 0
-        $nullFile = '{"command":["status-tool"],"file":null}' | ConvertFrom-Json
-        $s = Get-LoopSource -Now $script:FileNow -Settings $nullFile -ClaudeSource $null -Invoke $script:FileCommand
-        $s.status.guard.verdict | Should -Be 'from-command'
-        $script:FileRan | Should -Be 1
     }
     It 'accepts a document of exactly 256 KB and refuses one byte more, without parsing it' {
         $head = '{"schema":1,"computed_at":"2026-12-09T11:59:00Z","pad":"'
@@ -975,6 +909,9 @@ Describe 'Loop status file' {
         [IO.File]::WriteAllText($empty, '')
         (& $script:FileError (& $script:FileSettings $empty $null)) | Should -Be 'loop: status file is not a schema 1 document'
         (& $script:FileError (& $script:FileSettings $script:FileTmp $null)) | Should -Be 'loop: status file could not be read'
+        foreach ($none in '{}', '{"file":null}', '{"maxAgeMinutes":20}') {
+            (& $script:FileError ($none | ConvertFrom-Json)) | Should -Be 'loop: loopStatus.file in config.json is invalid; see the README'
+        }
         foreach ($bad in '', 'status.json', './status.json') {
             (& $script:FileError (& $script:FileSettings $bad $null)) | Should -Be 'loop: loopStatus.file in config.json is invalid; see the README'
         }
@@ -1052,15 +989,6 @@ Describe 'Meter export' {
         $null -eq $d.windows[2].resets_at | Should -Be $true
         (Test-Json -Json $text -SchemaFile $script:MeterSchema -ErrorAction SilentlyContinue) | Should -Be $true
         (Test-Path (Join-Path $cdir 'error.log')) | Should -Be $false
-    }
-    It 'passes the weekly values the loop command gets today' {
-        $cdir = & $script:NewCdir
-        & $script:MeterRun (& $script:MeterCfg (Join-Path $cdir 'out')) $script:MeterClaude $cdir
-        $d = Get-Content -Raw (Join-Path $cdir 'out/meter-latest.json') | ConvertFrom-Json
-        $week = @($d.windows) | Where-Object id -eq 'seven_day'
-        $run = { param($Command, $TimeoutSeconds) $script:MeterSeen = $Command -join ' '; @{ ExitCode = 0; Output = '{"schema":1}' } }
-        $null = Get-LoopSource -Now $script:Now -Settings ('{"command":["t"]}' | ConvertFrom-Json) -ClaudeSource $script:MeterClaude -Invoke $run
-        $script:MeterSeen | Should -Be "t --week-used $($week.used_pct) --week-at $(ConvertTo-IsoUtc $d.fetched_at) --week-resets $(ConvertTo-IsoUtc $week.resets_at)"
     }
     It 'replaces the file by rename and leaves no temp file or part of one' {
         $cdir = & $script:NewCdir

@@ -652,34 +652,11 @@ function Get-PlatformSource([datetimeoffset]$Now, $Headers, [int]$Days) {
     ConvertTo-PlatformSource -UsagePages $usage -CostPages $cost -Now $Now
 }
 
-# config.json "loopStatus": {"command": ["<exe>", "<arg>", ...], "timeoutSeconds": 120} or
-# {"file": "<absolute path>", "maxAgeMinutes": 20}; with both, the file wins and the command is not run. The command
-# prints one schema-1 JSON document on stdout (skills-evals scripts/loop_status.py collect); the file holds the same
-# document (docs/ports/loop-status-file.md). When the fresh Claude source has an ok seven_day window, its reading is
-# appended to the command as --week-used/--week-at/--week-resets. Only stdout is read; stderr is discarded because it
-# can carry anything, and every error here is a fixed phrase.
+# config.json "loopStatus": {"file": "<absolute path>", "maxAgeMinutes": 20}. Something else keeps the file fresh with one
+# schema-1 JSON document (docs/ports/loop-status-file.md); the collector only reads it, and every error here is a fixed
+# phrase.
 $script:MaxLoopBytes = 262144
 $script:LoopFileFutureMinutes = 10
-
-function Invoke-LoopProcess {
-    param([string[]]$Command, [int]$TimeoutSeconds)
-    $psi = [Diagnostics.ProcessStartInfo]::new($Command[0])
-    # Not $Command[1..($Command.Count - 1)]: on a one-element command that range is 1,0 and re-adds the program.
-    foreach ($a in @($Command | Select-Object -Skip 1)) { if ($null -ne $a) { $psi.ArgumentList.Add($a) } }
-    $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false
-    $proc = [Diagnostics.Process]::Start($psi)
-    try {
-        $out = $proc.StandardOutput.ReadToEndAsync()
-        $null = $proc.StandardError.ReadToEndAsync()   # drained and dropped so a full pipe cannot stall the command
-        if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) {
-            try { $proc.Kill($true) } catch { $null = $_ }
-            throw 'loop: status command timed out'
-        }
-        $proc.WaitForExit()
-        @{ ExitCode = $proc.ExitCode; Output = $out.GetAwaiter().GetResult() }
-    }
-    finally { $proc.Dispose() }
-}
 
 # At most $MaxLoopBytes of the file, or $null when there are more. Shares the file with its writer in every way, so the
 # writer's rename is never blocked by a read.
@@ -726,31 +703,10 @@ function Read-LoopStatusFile {
 }
 
 function Get-LoopSource {
-    param([datetimeoffset]$Now, $Settings, $ClaudeSource, [scriptblock]$Invoke = { param($Command, $TimeoutSeconds) Invoke-LoopProcess -Command $Command -TimeoutSeconds $TimeoutSeconds })
+    param([datetimeoffset]$Now, $Settings)
     $file = Get-Prop $Settings 'file'
-    if ($null -ne $file) {
-        # The file wins, and the command is not run.
-        $status = Read-LoopStatusFile -Path ([string]$file) -MaxAgeMinutes (Get-Prop $Settings 'maxAgeMinutes') -Now $Now
-        return [ordered]@{ ok = $true; fetched_at = ConvertTo-IsoUtc $Now; status = $status }
-    }
-    $command = @(Get-Prop $Settings 'command' | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ })
-    if (-not $command.Count -or -not $command[0]) { throw 'loop: loopStatus.command in config.json is invalid; see the README' }
-    $timeout = 0
-    if (-not [int]::TryParse([string](Get-Prop $Settings 'timeoutSeconds'), [ref]$timeout) -or $timeout -le 0) { $timeout = 120 }
-    if (Get-Prop $ClaudeSource 'ok') {
-        $week = @(Get-Prop $ClaudeSource 'windows') | Where-Object { (Get-Prop $_ 'id') -eq 'seven_day' } | Select-Object -First 1
-        $at = Get-Prop $ClaudeSource 'fetched_at'; $resets = Get-Prop $week 'resets_at'
-        if ($week -and $at -and $resets -and $null -ne (Get-Prop $week 'used_pct')) {
-            $command += @('--week-used', ([double](Get-Prop $week 'used_pct')).ToString('R', [Globalization.CultureInfo]::InvariantCulture),
-                '--week-at', [string]$at, '--week-resets', [string]$resets)
-        }
-    }
-    $r = & $Invoke $command $timeout
-    if ($r.ExitCode -ne 0) { throw "loop: status command failed (exit $($r.ExitCode))" }
-    $text = [string]$r.Output
-    if ([Text.Encoding]::UTF8.GetByteCount($text) -gt $script:MaxLoopBytes) { throw 'loop: status output is too large' }
-    $status = try { $text | ConvertFrom-Json } catch { $null }
-    if ($null -eq $status -or (Get-Prop $status 'schema') -ne 1) { throw 'loop: status output is not a schema 1 document' }
+    if ($null -eq $file) { throw 'loop: loopStatus.file in config.json is invalid; see the README' }
+    $status = Read-LoopStatusFile -Path ([string]$file) -MaxAgeMinutes (Get-Prop $Settings 'maxAgeMinutes') -Now $Now
     [ordered]@{ ok = $true; fetched_at = ConvertTo-IsoUtc $Now; status = $status }
 }
 
@@ -1007,10 +963,10 @@ function Invoke-AiUsageCollect {
     }
     # Optional (config.json "export"): a local file of the fresh Claude reading, written even with -NoPublish.
     Invoke-MeterExport -ConfigDir $ConfigDir -Config $config -ClaudeSource $sources['claude'] -Now $now
-    # Optional, and after the others because it takes Claude's fresh weekly reading.
+    # Optional: a status document another job keeps in a file.
     $loopSettings = Get-Prop $config 'loopStatus'
     if ($null -ne $loopSettings) {
-        $result = try { Get-LoopSource -Now $now -Settings $loopSettings -ClaudeSource $sources['claude'] } catch { @{ ok = $false; error = Get-ErrorText $_.Exception 'loop' } }
+        $result = try { Get-LoopSource -Now $now -Settings $loopSettings } catch { @{ ok = $false; error = Get-ErrorText $_.Exception 'loop' } }
         $sources['loop'] = Merge-Source -Previous (Get-Prop $prev 'loop') -Result $result
     }
     $duet = Get-DuetSource $ConfigDir $config $now
