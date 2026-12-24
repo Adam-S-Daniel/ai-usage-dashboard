@@ -1793,6 +1793,7 @@ Describe 'Fleet guidance' {
         $reply = { param($text) ConvertTo-Line @{ type = 'assistant'; sessionId = 'session-aaaa'; timestamp = '2026-10-04T10:00:30Z'; message = @{ content = @(@{ type = 'text'; text = $text }) } } }
         Get-FactsOf (& $reply 'fleet-guidance check: 0000beef') | Should -Be 'loaded|aaaa1111|1790000000'
         Get-FactsOf (& $reply 'fleet-guidance check: none') | Should -Be 'missing||'
+        Get-FactsOf (New-Hook 'fleet-guidance: installed (vaaaa1111, 100 bytes)'), (& $reply 'fleet-guidance check: none') | Should -Be 'missing||'
         Get-FactsOf (& $reply 'The line reads fleet-guidance check: 0000beef') | Should -Be '||'
         # A value on no record proves nothing, and neither does another hook that prints the words further down.
         Get-FactsOf (New-Loaded $null 'guidance-marker: fleet-stub'), (& $reply 'fleet-guidance check: 12345678') | Should -Be 'stub||'
@@ -1884,6 +1885,9 @@ Describe 'Fleet guidance' {
         # A table from before: the shorter file's check value was looked for, and not found, an hour ago.
         @{ tried = $script:Now.AddHours(-2).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ'); versions = @{ $full[0] = @{ check = $full[1]; at = 1 } }; unfound = @{ $short[1] = $script:Now.AddHours(-1).ToUnixTimeSeconds() } } |
             ConvertTo-Json -Depth 5 | Set-Content (Join-Path $dir 'guidance-versions.json')
+        # Within the hour nothing is read, and the id no longer counts as looked for.
+        $null = Update-GuidanceVersions -Dir $dir -Repo $repo -Wanted @($short[1]) -Now $script:Now.AddMinutes(-90)
+        (Get-Content -Raw (Join-Path $dir 'guidance-versions.json') | ConvertFrom-Json -AsHashtable).unfound.Count | Should -Be 0
         $v = Update-GuidanceVersions -Dir $dir -Repo $repo -Wanted @($short[1]) -Now $script:Now
         $v[$short[0]].check | Should -Be $short[1]
         $v[$short[0]].trimmed | Should -Be $true

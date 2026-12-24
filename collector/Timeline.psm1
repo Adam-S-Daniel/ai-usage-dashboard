@@ -2282,8 +2282,9 @@ function Get-GuidanceFacts($Session, $Versions) {
     elseif ($kind -eq 'partial') { 'partial' }
     elseif ($kind -eq 'stub') { 'stub' }
     elseif ($kind -eq 'none') { 'missing' }
-    elseif ($word) { 'unconfirmed' }
+    # The session's own answer that it saw no check value outweighs the hook's word.
     elseif ($echo -eq 'none') { 'missing' }
+    elseif ($word) { 'unconfirmed' }
     else { $null }
     $v = $null; $published = $null
     if ($state -in 'installed', 'current', 'loaded', 'trimmed') {
@@ -2350,7 +2351,11 @@ function Update-GuidanceVersions {
     # The full guidance, where it lived before, and the guidance test's shorter file.
     $short = 'experiments/trimmed-guidance/base-trimmed.md'
     $files = 'agents-md/base.md', '.claude/hooks/fleet-guidance.md', $short
-    if ((@(Get-Key $table 'files') -join ' ') -cne ($files -join ' ')) { $table['unfound'] = @{} }
+    if ((@(Get-Key $table 'files') -join ' ') -cne ($files -join ' ') -and $table.unfound.Count) {
+        # Saved at once: the sealed weeks' fill reads the saved list to tell whether every id has been looked for.
+        $table['unfound'] = @{}
+        Write-JsonFile $table $path
+    }
     $unfound = $table.unfound
     $checks = @($versions.Values | ForEach-Object { $_.check })
     $at = $Now.ToUnixTimeSeconds()
