@@ -3277,6 +3277,15 @@ test("looks: a swatch moves only with Shimmer on, and inferred or neutral groups
   assert.equal(p.run(`motionOf({ color: "var(--c1)", hatch: true })`), null);
 });
 
+test("wakes: the filed count, plus each return after a long quiet spell that has none filed", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const wakes = (rows) => plain(p.run("wakesOf(input)", rows.map(([t, w]) => ({ t, wakes: w }))));
+  assert.deepEqual(wakes([[0, 0], [300, 0]]), { n: 0, atLeast: false });
+  assert.deepEqual(wakes([[0, 0], [300, 2], [9000, 1]]), { n: 3, atLeast: false });
+  assert.deepEqual(wakes([[0, 0], [9000, 0], [9000, 1]]), { n: 1, atLeast: false }, "two rows of one bucket are one time");
+  assert.deepEqual(wakes([[9000, 0], [0, 0], [10800, 0]]), { n: 1, atLeast: true }, "30 quiet minutes is not yet a return");
+});
+
 // Sessions another session started, their parent, context past 150k, the auto-compact point and long-lived sessions.
 test("a fan-out of sessions is its own surface and one group under Started from, with its context flagged", async () => {
   const D = 86400;
@@ -3304,7 +3313,7 @@ test("a fan-out of sessions is its own surface and one group under Started from,
   const big = plain(p.run("bigPrompts(meterParts(state.model))"));
   assert.equal((big.big / big.all).toFixed(3), "0.500");
   assert.match(p.app(), /Prompts 150k\+ <b>≈[\d.]+%<\/b> <b class="of">50% of logged<\/b>/);
-  // Child one woke over three days and still carries 670k: the one long-lived session.
+  // Child one was last active three days after it started and still carries 670k: the one long-lived session.
   assert.deepEqual(plain(p.run("[...state.long.values()].map((l) => [l.s.id, l.ctx])")), [["child001", 670000]]);
   assert.match(p.app(), /<h2>Long-lived sessions <span class="sub">1 still at 150k\+<\/span><\/h2>/);
   assert.match(p.app(), /Child one<\/span><span class="num">670k<\/span>/);
@@ -3318,7 +3327,21 @@ test("a fan-out of sessions is its own surface and one group under Started from,
   assert.doesNotMatch(p.app(), /· started by background task/);
   assert.match(p.app(), /started by another session: “Fan-out root”/);
   assert.match(p.app(), /latest prompt 67% of 1M, compacts at 78%/);
-  assert.match(p.app(), /long-lived: woke over 2\.\d days and last carried 670k of context/);
+  assert.match(p.app(), /long-lived: last active 2\.\d days after it started, woke at least once, last carried 670k of context/);
+  // With the collector's own count on the row (place 21), the wakes are said as they are.
+  const counted = structuredClone(d);
+  counted.rows[1].push(null, null, 3);
+  const q = await boot({ file: seal(counted) });
+  assert.match(q.app(), /last active 2\.\d days after it started, on [^·]+ · woke 3 times · /);
+  assert.doesNotMatch(q.app(), /woke over|kept waking/);
+  // What Duet's credit paid for still counts as a wake, and a session older than the rows loaded says so.
+  counted.duet_credit = { start: T - 30 * D, reset: T - 30 * D, until: T - D, hide_after: T + D, weekly_usd: 500 };
+  counted.rows.splice(1, 0, r(T - 2 * D, 1, 1, 300000, 300000).concat([5, null, 2]));
+  assert.match((await boot({ file: seal(counted) })).app(), /last active 2\.\d days after it started, on [^·]+ · woke 5 times · /);
+  counted.sessions[1].began = T - 9 * D;
+  assert.match((await boot({ file: seal(counted) })).app(), /last active 8\.\d days after it started, on [^·]+ · woke at least 5 times · /);
+  counted.rows[1][21] = -1;
+  assert.match((await boot({ file: seal(counted) })).app(), /malformed: rows\[1\]/);
   // A parent field that is not well formed is refused with the rest of the document.
   const bad = structuredClone(d);
   bad.sessions[1].from = { key: 5 };
