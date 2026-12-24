@@ -493,6 +493,10 @@ Describe 'Prompt marks' {
         & $row '09:00:00' '' 0; & $row '11:00:00' '' 0; & $row '11:00:00' '' 1; & $row '11:00:00' 'sub' 0; & $row '12:00:00' '' 0
         $doc = ConvertTo-TimelineDocument -State $st -Weights (Get-TimelineWeights) -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now $script:Now
         (@($doc.rows | ForEach-Object { if ($_.Count -gt 21) { $_[21] } else { '-' } }) -join ' ') | Should -Be '- 2 - - 1'
+        $doc.sessions[0].Contains('began') | Should -Be $false
+        # A document that opens after the session began says when that was.
+        $late = ConvertTo-TimelineDocument -State $st -Weights (Get-TimelineWeights) -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now $script:Now -From (& $at '10:00:00')
+        $late.sessions[0].began | Should -Be (& $at '09:00:00')
         # A session at work before its first mark had started already, so that mark is a wake.
         $s['marks'] = @{ "$(& $at '11:01:00')" = @('', 'task_notification') }
         $wakes = & (Get-Module Timeline) { Get-SessionWakes $args[0] $args[1] } $st @($st.rows.Keys | Sort-Object)

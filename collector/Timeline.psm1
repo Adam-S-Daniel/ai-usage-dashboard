@@ -3812,6 +3812,7 @@ function ConvertTo-TimelineDocument {
                 })
             # Only a run in a temporary folder says so; every other session, like every older document, leaves `temp` out.
             if (Get-Key $s 'temp') { $sessions[$sessions.Count - 1]['temp'] = $true }
+            if ($began.Contains($sid)) { $sessions[$sessions.Count - 1]['began'] = $began[$sid] }
             # Left out where there is nothing to say, like every older document.
             $g = Get-GuidanceFacts $s $GuidanceVersions
             $last = $sessions[$sessions.Count - 1]
@@ -3842,6 +3843,13 @@ function ConvertTo-TimelineDocument {
     # call fell in (a compaction can drop it to a lower band). Sessions, models and efforts keep their first-seen order.
     $rowOrder = @($State.rows.Keys | Sort-Object @{ e = { ($_.Split('|')[0..4]) -join '|' } }, @{ e = { [long](Get-Key $State.rows[$_] 'ct') } }, @{ e = { $_ } })
     $wakes = Get-SessionWakes $State $rowOrder
+    # When each session that was at work before this document's rows first was: its first bucket on record.
+    $began = @{}
+    foreach ($key in $rowOrder) {
+        $p = $key.Split('|')
+        if ([long]$p[0] -ge $from) { break }
+        if (-not $p[2] -and -not $began.Contains($p[1])) { $began[$p[1]] = [long]$p[0] }
+    }
     foreach ($key in $rowOrder) {
         $p = $key.Split('|')
         $t = [long]$p[0]

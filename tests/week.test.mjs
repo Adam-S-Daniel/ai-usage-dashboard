@@ -3334,6 +3334,12 @@ test("a fan-out of sessions is its own surface and one group under Started from,
   const q = await boot({ file: seal(counted) });
   assert.match(q.app(), /last active 2\.\d days after it started, on [^·]+ · woke 3 times · /);
   assert.doesNotMatch(q.app(), /woke over|kept waking/);
+  // What Duet's credit paid for still counts as a wake, and a session older than the rows loaded says so.
+  counted.duet_credit = { start: T - 30 * D, reset: T - 30 * D, until: T - D, hide_after: T + D, weekly_usd: 500 };
+  counted.rows.splice(1, 0, r(T - 2 * D, 1, 1, 300000, 300000).concat([5, null, 2]));
+  assert.match((await boot({ file: seal(counted) })).app(), /last active 2\.\d days after it started, on [^·]+ · woke 5 times · /);
+  counted.sessions[1].began = T - 9 * D;
+  assert.match((await boot({ file: seal(counted) })).app(), /last active 8\.\d days after it started, on [^·]+ · woke at least 5 times · /);
   counted.rows[1][21] = -1;
   assert.match((await boot({ file: seal(counted) })).app(), /malformed: rows\[1\]/);
   // A parent field that is not well formed is refused with the rest of the document.

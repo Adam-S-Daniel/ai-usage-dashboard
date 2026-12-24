@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-UV7zAijSE5JIy5qtwbMdZvy00GJOJ7TIKKU6oZUSLxk=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-1WnV3MRTVKtp7hw6NMVt2qmhaigH5pvIy3P7S0ovo1I=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -1311,7 +1311,7 @@ function validate(doc) {
   list(doc.meter, "meter", MAX_LIST, (m) => Array.isArray(m) && num(m[0]) && num(m[1]) && onum(m[2]) && onum(m[3]));
   list(doc.models, "models", 200, str);
   list(doc.efforts, "efforts", 50, str);
-  list(doc.sessions, "sessions", MAX_LIST, (s) => obj(s) && ostr(s.project) && ostr(s.entry) && ostr(s.origin) && (s.scheduled == null || typeof s.scheduled === "boolean") && ostr(s.routine) && ostr(s.guide) && ostr(s.guide_v) && onum(s.guide_at) && ostr(s.key) && str(s.id) && ostr(s.title) && str(s.surface) && ostr(s.repo) && ostr(s.branch) && ostr(s.kind) && ostr(s.root) && ostr(s.link) && ostr(s.channel) && onum(s.compact_at) && onum(s.ctx_window) && (s.from == null || (obj(s.from) && str(s.from.key) && str(s.from.id) && ostr(s.from.title))) && (s.temp == null || typeof s.temp === "boolean") && Array.isArray(s.prs) && s.prs.length <= 20 && s.prs.every(str));
+  list(doc.sessions, "sessions", MAX_LIST, (s) => obj(s) && ostr(s.project) && ostr(s.entry) && ostr(s.origin) && (s.scheduled == null || typeof s.scheduled === "boolean") && ostr(s.routine) && ostr(s.guide) && ostr(s.guide_v) && onum(s.guide_at) && onum(s.began) && ostr(s.key) && str(s.id) && ostr(s.title) && str(s.surface) && ostr(s.repo) && ostr(s.branch) && ostr(s.kind) && ostr(s.root) && ostr(s.link) && ostr(s.channel) && onum(s.compact_at) && onum(s.ctx_window) && (s.from == null || (obj(s.from) && str(s.from.key) && str(s.from.id) && ostr(s.from.title))) && (s.temp == null || typeof s.temp === "boolean") && Array.isArray(s.prs) && s.prs.length <= 20 && s.prs.every(str));
   list(doc.agents, "agents", MAX_LIST, (a) => obj(a) && ostr(a.key) && str(a.id) && ostr(a.type) && ostr(a.desc) && (a.harness == null || typeof a.harness === "boolean") && ostr(a.subject) && ostr(a.target) && ostr(a.arm));
   const idx = (i, n) => Number.isInteger(i) && i >= 0 && i < n;
   list(doc.rows, "rows", MAX_ROWS, (r) => Array.isArray(r) && r.length >= 14 && num(r[0]) && idx(r[1], doc.sessions.length) && (r[2] === -1 || idx(r[2], doc.agents.length)) &&
@@ -1354,7 +1354,7 @@ function entries(doc) {
     const usd = a && a.harness && r[11] > 0 && r[20] > 0 ? r[20] : null;
     return { t: r[0], surface: a ? (a.harness ? "evals" : "subagent") : parent, parent, session: s, agent: a, lane: `${r[1]}/${r[2]}`,
       model: doc.models[r[3]], effort: doc.efforts[r[4]], calls: r[5], input: r[6], write: r[7] + r[8], read: r[9], output: r[10], usd,
-      points: r[11] ?? 0, weighted: r[11] != null, confidence: usd != null ? "medium" : rowConfidence(r[11], r[12] ?? 1), assumed: r[11] == null || usd != null ? null : r[12] ?? 1, tools: r[13], skills: r[14] || [], client: r[15] || "", trigger: r[16] || "", ctx: r[17] || 0, ctxLast: r[18] || 0, wakes: r[21] || 0,
+      points: r[11] ?? 0, weighted: r[11] != null, confidence: usd != null ? "medium" : rowConfidence(r[11], r[12] ?? 1), assumed: r[11] == null || usd != null ? null : r[12] ?? 1, tools: r[13], skills: r[14] || [], client: r[15] || "", trigger: r[16] || "", ctx: r[17] || 0, ctxLast: r[18] || 0,
       cost: r[11] != null && r[5] > 0 ? (r[11] / r[5]) * doc.usd_per_point : null };
   });
   doc.routines.forEach(([start, end, name, model, usd], i) => {
@@ -1430,7 +1430,7 @@ function bigPrompts(parts) {
   for (const e of parts) { if (e.inferred || e.traced) continue; all += e.points; if (e.ctx >= HANDOFF) big += e.points; }
   return { big, all };
 }
-// How often a session woke (started another turn after its first) by its own rows: the wakes the collector filed on them,
+// How often a session woke (started another turn after its first) by its own rows, as { t, wakes }: the wakes the collector filed on them,
 // plus each return after WAKE_QUIET seconds or more without a call that has none filed. Such a return is a wake whose
 // start the log did not label (Duet's logs label none, and weeks sealed before 2026-12-24 hold no count), and more may
 // have gone unseen, so `atLeast` is set.
@@ -1448,20 +1448,29 @@ function wakesOf(rows) {
 }
 // Sessions last active days after they started and still carrying a large context: logged activity (subagents left out)
 // spanning LONG_DAYS or more by the end of this week, with use in this week, whose latest prompt was HANDOFF or more.
+// When it started, was last active and woke come from the document's rows, since entries() leaves out what Duet's credit
+// paid for. A session that began before the rows loaded here says when (`began`); its earlier wakes are not in them.
 const LONG_DAYS = 2;
-function longLived(all, week) {
+function longLived(doc, all, week) {
   const by = new Map();
   for (const e of all) {
     if (e.inferred || e.traced || e.agent || !e.session || e.t >= week.end) continue;
     let l = by.get(e.session);
     if (!l) by.set(e.session, (l = { s: e.session, e, first: e.t, last: e.t, ctx: 0, ctxAt: 0, points: 0, rows: [] }));
-    l.rows.push(e);
-    l.first = Math.min(l.first, e.t); l.last = Math.max(l.last, e.t);
     if (e.ctxLast > 0 && e.t >= l.ctxAt) { l.ctx = e.ctxLast; l.ctxAt = e.t; l.e = e; }
     if (e.t >= week.start) l.points += e.points;
   }
+  for (const r of doc.rows) {
+    const l = r[2] < 0 && r[0] < week.end ? by.get(doc.sessions[r[1]]) : null;
+    if (!l) continue;
+    l.rows.push({ t: r[0], wakes: r[21] || 0 });
+    l.first = Math.min(l.first, r[0]); l.last = Math.max(l.last, r[0]);
+  }
+  for (const l of by.values()) {
+    l.wakes = wakesOf(l.rows);
+    if (l.s.began != null && l.s.began < l.first) { l.first = l.s.began; l.wakes.atLeast = true; }
+  }
   return [...by.values()].filter((l) => l.points > 0 && l.last - l.first >= LONG_DAYS * 86400 && l.ctx >= HANDOFF)
-    .map(({ rows, ...l }) => ({ ...l, wakes: wakesOf(rows) }))
     .sort((a, b) => b.ctx - a.ctx || b.last - a.last);
 }
 const longOf = (s) => (state.long && state.long.get(s)) || null;
@@ -2754,7 +2763,7 @@ function draw() {
   const behind = unread ? `<p class="warn behind" role="status">▲ Still processing: ${unread} session log${unread === 1 ? "" : "s"} not read yet (${where}). Numbers such as “Cloud, inferred” may shift until they are.</p>`
     : doc.complete === false && !missing.length ? '<p class="warn behind" role="status">▲ Still processing: some session logs are not read yet. Numbers such as “Cloud, inferred” may shift until they are.</p>' : "";
   const parts = meterParts(m), share = (test) => pts(parts.filter(test).reduce((t, e) => t + e.points, 0)), big = bigPrompts(parts);
-  state.long = new Map(longLived(state.all, m.week).map((l) => [l.s, l]));
+  state.long = new Map(longLived(state.doc, state.all, m.week).map((l) => [l.s, l]));
   const chips = legendGroups(m);
   // A category at level 2 or deeper wears its number on the strip.
   const chip = ([k, n]) => { const at = state.order.indexOf(k); return at > 0 ? `<button data-dim="${esc(k)}" aria-pressed="false" class="in" aria-label="${esc(n)}, level ${at + 1} of the order"><span class="ord" aria-hidden="true">${at + 1}</span>${esc(n)}</button>` : `<button data-dim="${esc(k)}" aria-pressed="${at === 0}">${esc(n)}</button>`; };
