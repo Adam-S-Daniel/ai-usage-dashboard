@@ -3841,6 +3841,7 @@ function ConvertTo-TimelineDocument {
     # call came (`ct`) rather than their band: the page's last such row then holds the latest prompt, whatever band that
     # call fell in (a compaction can drop it to a lower band). Sessions, models and efforts keep their first-seen order.
     $rowOrder = @($State.rows.Keys | Sort-Object @{ e = { ($_.Split('|')[0..4]) -join '|' } }, @{ e = { [long](Get-Key $State.rows[$_] 'ct') } }, @{ e = { $_ } })
+    $wakes = Get-SessionWakes $State $rowOrder
     foreach ($key in $rowOrder) {
         $p = $key.Split('|')
         $t = [long]$p[0]
@@ -3910,6 +3911,8 @@ function ConvertTo-TimelineDocument {
             [long](Get-Key $r 'cx'), [long](Get-Key $r 'cl'))
         # Place 19 is what Claude Duet's credit paid (Set-DuetCovered), left empty here.
         if ($null -ne $priced) { $row += @($null, $priced) }
+        # Place 21 is how often the session woke by this bucket since its bucket before, on the bucket's first row only.
+        if (-not $aid -and $wakes.Contains("$t|$sid")) { $row += @($null, $null, $wakes["$t|$sid"]); $wakes.Remove("$t|$sid") }
         $rows.Add($row)
     }
     # Use the service counted for one session beyond its log (see Update-ServiceGaps): [from, to, session, points,
@@ -3977,6 +3980,33 @@ function ConvertTo-TimelineDocument {
         $doc['duet_credit'] = $c
     }
     $doc
+}
+
+# How often each session woke, by the row it woke on ("time|session" to a count). A wake is a turn after the session's
+# first: every prompt mark (see Add-PromptMark) is one turn's start. It is filed on the first bucket of the session's own
+# calls that ends after it, so a bucket's count never changes once later ones exist. A mark with no call within an hour
+# started nothing that used the plan, and is left out. $RowOrder is the row keys, oldest first.
+function Get-SessionWakes($State, [string[]]$RowOrder) {
+    $wakes = @{}; $starts = @{}; $next = @{}; $done = @{}
+    foreach ($key in $RowOrder) {
+        $p = $key.Split('|')
+        $sid = $p[1]
+        if ($p[2] -or $done.Contains("$($p[0])|$sid")) { continue }
+        $done["$($p[0])|$sid"] = $true
+        if (-not $starts.Contains($sid)) {
+            $m = Get-Key $State.sessions[$sid] 'marks'
+            $starts[$sid] = [long[]]@(if ($m) { $m.Keys | ForEach-Object { [long]$_ } | Sort-Object })
+            # The first turn is the start, not a wake, unless the session was at work before its first mark.
+            $next[$sid] = if ($starts[$sid].Count -and $starts[$sid][0] -lt [long]$p[0] + $script:BucketSeconds) { 1 } else { 0 }
+        }
+        $t = [long]$p[0]; $list = $starts[$sid]; $n = 0
+        while ($next[$sid] -lt $list.Count -and $list[$next[$sid]] -lt $t + $script:BucketSeconds) {
+            if ($list[$next[$sid]] -ge $t - 3600) { $n++ }
+            $next[$sid]++
+        }
+        if ($n) { $wakes["$t|$sid"] = $n }
+    }
+    $wakes
 }
 
 # gzip, then AES-256-GCM with the dashboard's key. Same envelope as usage.json plus "zip". The gist keeps every

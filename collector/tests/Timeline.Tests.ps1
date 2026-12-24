@@ -482,6 +482,22 @@ Describe 'Prompt marks' {
         (@($doc.rows | ForEach-Object { "$($_[15])/$($_[16])" }) -join ' ') | Should -Be 'ios/human ios/scheduled terminal/human'
         ($st | ConvertTo-Json -Depth 10).Contains('SECRET') | Should -Be $false
     }
+    It 'files each turn after the first as a wake on one row of the session''s own' {
+        $at = { param($Time) ([datetimeoffset]"2026-10-04T$($Time)Z").ToUnixTimeSeconds() }
+        $st = New-TimelineState
+        $s = & (Get-Module Timeline) { Get-SessionRecord $args[0] 'sess' } $st
+        # The start, a turn with no call within the hour, two turns in one bucket, and one whose call came in the next bucket.
+        $s['marks'] = @{}
+        foreach ($m in '09:01:00', '09:40:00', '11:01:00', '11:02:00', '11:59:00') { $s.marks["$(& $at $m)"] = @('', 'task_notification') }
+        $row = { param($Time, $Agent, $Band) $st.rows["$(& $at $Time)|sess|$Agent|claude-opus-5-5|high|$Band"] = @{ n = 1; k = @(1, 0, 0, 0, 1); tools = @{}; skills = @() } }
+        & $row '09:00:00' '' 0; & $row '11:00:00' '' 0; & $row '11:00:00' '' 1; & $row '11:00:00' 'sub' 0; & $row '12:00:00' '' 0
+        $doc = ConvertTo-TimelineDocument -State $st -Weights (Get-TimelineWeights) -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now $script:Now
+        (@($doc.rows | ForEach-Object { if ($_.Count -gt 21) { $_[21] } else { '-' } }) -join ' ') | Should -Be '- 2 - - 1'
+        # A session at work before its first mark had started already, so that mark is a wake.
+        $s['marks'] = @{ "$(& $at '11:01:00')" = @('', 'task_notification') }
+        $wakes = & (Get-Module Timeline) { Get-SessionWakes $args[0] $args[1] } $st @($st.rows.Keys | Sort-Object)
+        @($wakes.Values) | Should -Be 1
+    }
 }
 
 Describe 'Update-TimelineCloud' {
