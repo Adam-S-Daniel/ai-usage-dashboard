@@ -2404,11 +2404,14 @@ test("the week can be sliced by whether the guidance loaded, its version and whe
     rows: [0, 1, 2, 3].map((i) => { const r = row(T - 2 * H + 300 * (i + 1), 1); r[1] = i; return r; }) });
   const p = await boot({ file: seal(d) });
   const of = (dim) => plain(p.run(`state.all.filter((e) => !e.inferred).map((e) => keyOf(e, ${JSON.stringify(dim)}))`));
-  assert.deepEqual(of("guide"), ["Current", "Installed at start", "Missing", "Not recorded"]);
+  assert.deepEqual(of("guide"), ["Full", "Full", "Missing", "Not recorded"]);
   assert.deepEqual(of("gver"), ["bbbb2222", "aaaa1111", "No version loaded", "Not recorded"]);
   assert.deepEqual(of("gpub"), ["pub:" + (T - 3 * 86400), "pub:" + (T - 9 * 86400), "No version loaded", "Not recorded"]);
   const labels = (dim) => plain(p.run(`groups(${JSON.stringify(dim)}, state.all).filter((g) => !g.hatch).map((g) => g.label)`));
-  assert.deepEqual(labels("guide"), ["Current", "Installed at start", "Missing", "Not recorded"]);
+  assert.deepEqual(labels("guide"), ["Full", "Missing", "Not recorded"]);
+  // The guidance test's shorter file is a version of its own; an install nobody saw load names no version.
+  assert.deepEqual(plain(p.run(`["loaded", "trimmed", "unconfirmed", "partial", "stub"].map((guide) => [guideName({ guide }), guideVersion({ guide })])`)),
+    [["Full", "Not recorded"], ["Trimmed test file", "Not recorded"], ["Installed, load not seen", "Not recorded"], ["Partial", "No version loaded"], ["Repo stub only", "No version loaded"]]);
   assert.deepEqual(labels("gver"), ["aaaa1111", "bbbb2222", "No version loaded", "Not recorded"]);
   assert.match(labels("gpub")[0], /^Sep 25, 2026, 8:00\sAM$/);
   // Two groups that name nothing are told apart by color, not one gray; a lone one stays gray.

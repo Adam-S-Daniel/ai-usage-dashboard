@@ -2255,9 +2255,11 @@ function Add-GuidanceEntry($Session, $Entry) {
     }
 }
 
-# What a session's marks come to: @{ state; v; at }. state is installed, current, loaded (no verdict), partial, stub,
-# missing, skipped or nothing; v the version id loaded and at the time it was published, each only where known.
-# $Versions maps a version id to @{ check; at }.
+# What a session's marks come to: @{ state; v; at }. state is installed, current or loaded (all of it loaded: the hook
+# wrote it at this start, found it in place, or said nothing), trimmed (all of the guidance test's shorter file),
+# unconfirmed (the hook or the setup script says it is in place, and nothing shows the session loading it), partial,
+# stub, missing, skipped or nothing; v the version id loaded and at the time it was published, each only where known.
+# $Versions maps a version id to @{ check; at; trimmed }.
 function Get-GuidanceFacts($Session, $Versions) {
     $g = Get-Key $Session 'guide'
     if (-not $g) { return @{ state = $null; v = $null; at = $null } }
@@ -2269,18 +2271,22 @@ function Get-GuidanceFacts($Session, $Versions) {
     # A value the model quotes counts only where it is a check value on record: the one it loaded, or a version's.
     $quoted = if ($echo -match '^[0-9a-f]{8}$' -and ($echo -eq [string](Get-Key $load 'check') -or ($Versions -and @($Versions.Values | Where-Object { $_.check -eq $echo }).Count))) { $echo } else { '' }
     $told = if ($word -in 'installed', 'current') { $word } else { 'loaded' }
+    # The test's shorter file lacks the heading the full one is known by, so its check value names it.
+    $seen = [string](Get-Key $load 'check'); if (-not $seen) { $seen = $quoted }
+    $trimmed = $seen -and $Versions -and @($Versions.Values | Where-Object { $_.check -eq $seen -and (Get-Key $_ 'trimmed') }).Count
     $state = if ($word -eq 'DEGRADED') { 'partial' }
+    elseif ($trimmed) { 'trimmed' }
     elseif ($kind -eq 'full') { $told }
     elseif ($word -eq 'skipped') { 'skipped' }
     elseif ($quoted) { $told }
     elseif ($kind -eq 'partial') { 'partial' }
     elseif ($kind -eq 'stub') { 'stub' }
     elseif ($kind -eq 'none') { 'missing' }
-    elseif ($word) { $told }
+    elseif ($word) { 'unconfirmed' }
     elseif ($echo -eq 'none') { 'missing' }
     else { $null }
     $v = $null; $published = $null
-    if ($state -in 'installed', 'current', 'loaded') {
+    if ($state -in 'installed', 'current', 'loaded', 'trimmed') {
         $check = [string](Get-Key $load 'check'); if (-not $check) { $check = $quoted }
         # The version of what the session saw; where its check value is not on record, the one the hook named.
         if ($check -and $Versions) { $v = @($Versions.Keys | Where-Object { $Versions[$_].check -eq $check }) | Select-Object -First 1 }
@@ -2328,7 +2334,8 @@ function Invoke-GuidanceGit {
 # `at` is when main first held that text (its first-parent commit), null for one only a branch held. Read from a bare
 # clone kept beside the table, which is fetched only when a session names an id the table lacks: at most hourly, and for
 # an id no read has found (an uncommitted edit, say) at most daily. A free read of a public repository; no model is
-# asked. All of its git commands together get $TimeoutSeconds. A failure leaves the table as it was.
+# asked. All of its git commands together get $TimeoutSeconds. A failure leaves the table as it was. `files` in the
+# table is the list of files it was read from: when that list changes, the ids no read had found are asked for again.
 function Update-GuidanceVersions {
     param([string]$Dir, [string]$Repo = $script:GuidanceRepoUrl, [string[]]$Wanted = @(), [datetimeoffset]$Now, [int]$TimeoutSeconds = 25)
     $path = Join-Path $Dir 'guidance-versions.json'
@@ -2340,6 +2347,10 @@ function Update-GuidanceVersions {
     if ($table -isnot [Collections.IDictionary] -or (Get-Key $table 'versions') -isnot [Collections.IDictionary]) { $table = @{ tried = $null; versions = @{}; unfound = @{} } }
     $versions = $table.versions
     if ((Get-Key $table 'unfound') -isnot [Collections.IDictionary]) { $table['unfound'] = @{} }
+    # The full guidance, where it lived before, and the guidance test's shorter file.
+    $short = 'experiments/trimmed-guidance/base-trimmed.md'
+    $files = 'agents-md/base.md', '.claude/hooks/fleet-guidance.md', $short
+    if ((@(Get-Key $table 'files') -join ' ') -cne ($files -join ' ')) { $table['unfound'] = @{} }
     $unfound = $table.unfound
     $checks = @($versions.Values | ForEach-Object { $_.check })
     $at = $Now.ToUnixTimeSeconds()
@@ -2359,8 +2370,8 @@ function Update-GuidanceVersions {
             if (Test-Path -LiteralPath $clone) { Remove-Item -LiteralPath $clone -Recurse -Force }
             $null = & $text @('clone', '--quiet', '--bare', '--', $Repo, $clone)
         }
-        $files = 'agents-md/base.md', '.claude/hooks/fleet-guidance.md'
         $main = @{}
+        $shorts = [Collections.Generic.HashSet[string]]::new()
         $when = $null
         # Oldest first, so the first commit to hold a text names it.
         foreach ($line in & $text (@('-C', $clone, 'log', '--first-parent', '--diff-merges=first-parent', '--reverse', '--raw', '--no-abbrev', '--format=C %ct', 'HEAD', '--') + $files)) {
@@ -2369,7 +2380,10 @@ function Update-GuidanceVersions {
         }
         $blobs = [Collections.Generic.HashSet[string]]::new()
         foreach ($line in & $text (@('-C', $clone, 'log', '--all', '--raw', '--no-abbrev', '--format=format:C', '--') + $files)) {
-            if ($line -match '^:\S+ \S+ \S+ ([0-9a-f]{40}) ' -and $Matches[1] -notmatch '^0+$') { $null = $blobs.Add($Matches[1]) }
+            if ($line -match '^:\S+ \S+ \S+ ([0-9a-f]{40}) ' -and $Matches[1] -notmatch '^0+$') {
+                $null = $blobs.Add($Matches[1])
+                if ($line.EndsWith("`t$short", [StringComparison]::Ordinal)) { $null = $shorts.Add($Matches[1]) }
+            }
         }
         foreach ($blob in $main.Keys) { $null = $blobs.Add($blob) }
         # All of them from one process: "<id> blob <size>", the bytes, a newline.
@@ -2391,10 +2405,14 @@ function Update-GuidanceVersions {
                 $id = $hex.Substring(0, 8)
                 $first = Get-Key $main $head[0]
                 $was = Get-Key $found $id
-                if (-not $was -or ($null -ne $first -and ($null -eq $was.at -or $first -lt $was.at))) { $found[$id] = @{ check = $hex.Substring(56); at = $first } }
+                if (-not $was -or ($null -ne $first -and ($null -eq $was.at -or $first -lt $was.at))) {
+                    $found[$id] = @{ check = $hex.Substring(56); at = $first }
+                    if ($shorts.Contains($head[0])) { $found[$id]['trimmed'] = $true }
+                }
             }
         }
         foreach ($id in $found.Keys) { $versions[$id] = $found[$id] }
+        $table['files'] = $files
         $checks = @($versions.Values | ForEach-Object { $_.check })
         foreach ($id in $unknown) { if (-not $versions.Contains($id) -and $checks -notcontains $id) { $unfound[$id] = $at } else { $unfound.Remove($id) } }
     }

@@ -1755,7 +1755,7 @@ Describe 'Fleet guidance' {
             $st = New-TimelineState
             Update-FromTranscript -State $st -Path $file -Root 'windows'
             ($st | ConvertTo-Json -Depth 10).Contains('SECRET') | Should -Be $false
-            $f = Get-GuidanceFacts $st.sessions['session-aaaa'] @{ 'aaaa1111' = @{ check = '0000beef'; at = 1790000000 } }
+            $f = Get-GuidanceFacts $st.sessions['session-aaaa'] @{ 'aaaa1111' = @{ check = '0000beef'; at = 1790000000 }; 'cccc3333' = @{ check = '0000f00d'; at = 1791000000; trimmed = $true } }
             "$($f.state)|$($f.v)|$($f.at)"
         }
     }
@@ -1764,9 +1764,22 @@ Describe 'Fleet guidance' {
         Get-FactsOf (New-Hook 'fleet-guidance: installed (vaaaa1111, 100 bytes) -> ~/.claude/CLAUDE.md'), (New-Loaded $script:Full) | Should -Be 'installed|aaaa1111|1790000000'
         Get-FactsOf (New-Loaded $script:Full) | Should -Be 'loaded|aaaa1111|1790000000'
         # The first start counts, not a later resume.
-        Get-FactsOf (New-Hook 'fleet-guidance: installed (vaaaa1111, 100 bytes)'), (New-Hook 'fleet-guidance: current (vaaaa1111, 100 bytes)' '2026-10-04T11:00:00Z') | Should -Be 'installed|aaaa1111|1790000000'
+        Get-FactsOf (New-Hook 'fleet-guidance: installed (vaaaa1111, 100 bytes)'), (New-Hook 'fleet-guidance: current (vaaaa1111, 100 bytes)' '2026-10-04T11:00:00Z'), (New-Loaded $script:Full) | Should -Be 'installed|aaaa1111|1790000000'
         # A newer block another checkout delivered is the one in memory.
-        Get-FactsOf (New-Hook 'fleet-guidance: current (vbbbb2222, 100 bytes); kept newer vaaaa1111 at ~/.claude/CLAUDE.md') | Should -Be 'current|aaaa1111|1790000000'
+        Get-FactsOf (New-Hook 'fleet-guidance: current (vbbbb2222, 100 bytes); kept newer vaaaa1111 at ~/.claude/CLAUDE.md'), (New-Loaded $script:Full) | Should -Be 'current|aaaa1111|1790000000'
+    }
+    It 'takes the hook''s word alone as unconfirmed, and what the session loaded over the hook''s word' {
+        Get-FactsOf (New-Hook 'fleet-guidance: installed (vaaaa1111, 100 bytes)') | Should -Be 'unconfirmed||'
+        Get-FactsOf (New-Hook 'fleet-guidance: current (vaaaa1111, 100 bytes)') | Should -Be 'unconfirmed||'
+        Get-FactsOf (New-Hook 'fleet-guidance: installed (vaaaa1111, 100 bytes)'), (New-Loaded $null 'guidance-marker: fleet-stub') | Should -Be 'stub||'
+    }
+    It 'names the guidance test''s shorter file by its check value, whole and not partial' {
+        $short = "guidance-marker: fleet-full`n## Security`nfleet-guidance check value: 0000f00d`n"
+        Get-FactsOf (New-Loaded $short) | Should -Be 'trimmed|cccc3333|1791000000'
+        # The setup script put the full file in; the session loaded the shorter one.
+        Get-FactsOf (New-Hook 'fleet-guidance: installed (vaaaa1111, 100 bytes)'), (New-Loaded $short) | Should -Be 'trimmed|cccc3333|1791000000'
+        # A value on no record is still a file without the full one's heading.
+        Get-FactsOf (New-Loaded $short.Replace('0000f00d', '0000abcd')) | Should -Be 'partial||'
     }
     It 'tells partial, stub only, missing and skipped apart, and records nothing where the log says nothing' {
         Get-FactsOf (New-Hook 'fleet-guidance: DEGRADED — sample'), (New-Loaded $script:Full) | Should -Be 'partial||'
@@ -1815,8 +1828,8 @@ Describe 'Fleet guidance' {
         $st['cloud'] = @{ cse_a = @{ at = 2 }; cse_b = @{ at = 1 } }
         $st.sessions['cse_a'] = @{}; $st.sessions['cse_b'] = @{}
         Update-CloudGuidance -State $st -Fetch $fetch -Watch ([Diagnostics.Stopwatch]::StartNew()) -BudgetSeconds 60 -Batch 1
-        (Get-GuidanceFacts $st.sessions['cse_a'] @{}).state | Should -Be 'current'
-        (Get-GuidanceFacts $st.sessions['cse_b'] @{}).state | Should -Be 'installed'
+        (Get-GuidanceFacts $st.sessions['cse_a'] @{}).state | Should -Be 'unconfirmed'
+        (Get-GuidanceFacts $st.sessions['cse_b'] @{}).state | Should -Be 'unconfirmed'
         $st.cloud_unguided | Should -Be 0
         $before = $asked.Count
         Update-CloudGuidance -State $st -Fetch $fetch -Watch ([Diagnostics.Stopwatch]::StartNew()) -BudgetSeconds 60
@@ -1857,6 +1870,25 @@ Describe 'Fleet guidance' {
         $t = Get-Content -Raw (Join-Path $dir 'guidance-versions.json') | ConvertFrom-Json -AsHashtable
         $t.unfound.ffffffff | Should -Be $script:Now.AddHours(2).ToUnixTimeSeconds()
     }
+    It 'finds the guidance test''s shorter file, at once in a table read before it was looked for' {
+        $repo = New-Dir; $dir = New-Dir
+        $git = { git -C $repo -c user.name=sample -c user.email=sample@example.com -c core.autocrlf=false -c commit.gpgsign=false @args 2>&1 | Out-Null }
+        & $git init --quiet --initial-branch=main
+        foreach ($d in 'agents-md', 'experiments/trimmed-guidance') { $null = New-Item -ItemType Directory -Path (Join-Path $repo $d) }
+        [IO.File]::WriteAllText((Join-Path $repo 'agents-md/base.md'), "one`ntwo`n")
+        [IO.File]::WriteAllText((Join-Path $repo 'experiments/trimmed-guidance/base-trimmed.md'), "one`n")
+        & $git add -A
+        & $git commit --quiet -m first
+        $id = { param($text) $h = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($text))).ToLowerInvariant(); @($h.Substring(0, 8), $h.Substring(56)) }
+        $full = & $id "one`ntwo`n"; $short = & $id "one`n"
+        # A table from before: the shorter file's check value was looked for, and not found, an hour ago.
+        @{ tried = $script:Now.AddHours(-2).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ'); versions = @{ $full[0] = @{ check = $full[1]; at = 1 } }; unfound = @{ $short[1] = $script:Now.AddHours(-1).ToUnixTimeSeconds() } } |
+            ConvertTo-Json -Depth 5 | Set-Content (Join-Path $dir 'guidance-versions.json')
+        $v = Update-GuidanceVersions -Dir $dir -Repo $repo -Wanted @($short[1]) -Now $script:Now
+        $v[$short[0]].check | Should -Be $short[1]
+        $v[$short[0]].trimmed | Should -Be $true
+        [bool]$v[$full[0]]['trimmed'] | Should -Be $false
+    }
 }
 
 Describe 'Guidance in sealed weeks' {
@@ -1881,6 +1913,7 @@ Describe 'Guidance in sealed weeks' {
             $logs = New-Dir
             Write-Lines (Join-Path $logs 'session-local.jsonl') @(
                 (ConvertTo-Line @{ type = 'attachment'; sessionId = 'session-local'; timestamp = '2026-01-19T10:00:00Z'; attachment = @{ type = 'hook_success'; hookEvent = 'SessionStart'; stdout = 'fleet-guidance: current (vaaaa1111, 100 bytes)'; content = 'SECRET-HOOK' } }),
+                (ConvertTo-Line @{ type = 'attachment'; sessionId = 'session-local'; timestamp = '2026-01-19T10:00:05Z'; attachment = @{ type = 'instructions'; files = @(@{ type = 'User'; content = "guidance-marker: fleet-full`n## Working in these repos`nSECRET`nfleet-guidance check value: 0000beef`n" }) } }),
                 (ConvertTo-Line @{ type = 'attachment'; isSidechain = $true; sessionId = 'session-silent'; timestamp = '2026-01-19T10:00:00Z'; attachment = @{ type = 'hook_success'; hookEvent = 'SessionStart'; stdout = 'fleet-guidance: current (vaaaa1111, 100 bytes)' } }),
                 (ConvertTo-Line @{ type = 'user'; sessionId = 'session-silent'; timestamp = '2026-01-19T10:00:00Z'; message = @{ content = 'fleet-guidance: current (vaaaa1111, 100 bytes)' } }))
             @{ dir = $dir; archive = $archive; block = $block; roots = @(@{ name = 'windows'; path = $logs; ok = $true }) }
@@ -1888,7 +1921,8 @@ Describe 'Guidance in sealed weeks' {
         $script:Answer = {
             param($path)
             if ($path -notlike '*cse_example/teleport-events*') { return @{ status = 404; body = $null } }
-            @{ status = 200; body = @{ data = @(@{ created_at = '2026-01-19T10:00:00Z'; payload = @{ type = 'attachment'; attachment = @{ type = 'hook_success'; hookEvent = 'SessionStart'; stdout = 'fleet-guidance: installed (vaaaa1111, 100 bytes)' } } }) } }
+            @{ status = 200; body = @{ data = @(@{ created_at = '2026-01-19T10:00:00Z'; payload = @{ type = 'attachment'; attachment = @{ type = 'hook_success'; hookEvent = 'SessionStart'; stdout = 'fleet-guidance: installed (vaaaa1111, 100 bytes)' } } },
+                        @{ created_at = '2026-01-19T10:00:05Z'; payload = @{ type = 'attachment'; attachment = @{ type = 'instructions'; files = @(@{ type = 'User'; content = "guidance-marker: fleet-full`n## Working in these repos`nSECRET`nfleet-guidance check value: 0000beef`n" }) } } }) } }
         }
         function Invoke-Fill($A, $Fetch = $script:Answer) {
             Update-SealedGuidance -ArchiveDir $A.archive -Roots $A.roots -Now $script:Now -Fetch $Fetch
