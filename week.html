@@ -1271,6 +1271,14 @@ function makeGroups(dim, all) {
 // Some of one dimension's keys, put in the order of its groups.
 const sortKeys = (dim, keys, all = state.all) => inOrder(keys, { known: groups(dim, all).filter((g) => !g.hatch).map((g) => g.key), last: [SEVERAL, GUESS, NONE] });
 
+// When the plan's limits count use at a share of the usual rate, as [from, until, share] in UTC. The logged estimates
+// are at the usual rate and the meter is not, so a row's points take the share of its time: without it, twice the use
+// waits to explain each rise and hides use no log holds. The one row is Anthropic's holiday offer, Dec 21 2026 to Jan 3
+// 2027 (https://support.claude.com/en/articles/19096155-holiday-2026-usage-promotion). skills-evals holds the same
+// period in evals/account-week.yml (`rate_periods`). Keep past rows, or those weeks' figures change.
+const RATE_PERIODS = [["2026-12-21T19:00:00Z", "2027-01-04T00:00:00Z", 0.5]].map(([a, b, share]) => [Date.parse(a) / 1000, Date.parse(b) / 1000, share]);
+const rateShare = (t) => { const p = RATE_PERIODS.find(([a, b]) => t >= a && t < b); return p ? p[2] : 1; };
+
 // A queued estimate that the meter has not shown within this long is dropped (the meter moves in whole points).
 const CREDIT_SECONDS = 3 * HOUR;
 // How close a trace of a cloud session must be for unexplained use to be put down to the cloud.
@@ -1354,7 +1362,7 @@ function entries(doc) {
     const usd = a && a.harness && r[11] > 0 && r[20] > 0 ? r[20] : null;
     return { t: r[0], surface: a ? (a.harness ? "evals" : "subagent") : parent, parent, session: s, agent: a, lane: `${r[1]}/${r[2]}`,
       model: doc.models[r[3]], effort: doc.efforts[r[4]], calls: r[5], input: r[6], write: r[7] + r[8], read: r[9], output: r[10], usd,
-      points: r[11] ?? 0, weighted: r[11] != null, confidence: usd != null ? "medium" : rowConfidence(r[11], r[12] ?? 1), assumed: r[11] == null || usd != null ? null : r[12] ?? 1, tools: r[13], skills: r[14] || [], client: r[15] || "", trigger: r[16] || "", ctx: r[17] || 0, ctxLast: r[18] || 0,
+      points: (r[11] ?? 0) * rateShare(r[0]), weighted: r[11] != null, confidence: usd != null ? "medium" : rowConfidence(r[11], r[12] ?? 1), assumed: r[11] == null || usd != null ? null : r[12] ?? 1, tools: r[13], skills: r[14] || [], client: r[15] || "", trigger: r[16] || "", ctx: r[17] || 0, ctxLast: r[18] || 0,
       cost: r[11] != null && r[5] > 0 ? (r[11] / r[5]) * doc.usd_per_point : null };
   });
   doc.routines.forEach(([start, end, name, model, usd], i) => {
@@ -1362,7 +1370,7 @@ function entries(doc) {
     const points = usd == null ? 0 : usd / doc.usd_per_point;
     for (let k = 0; k < n; k++) {
       out.push({ t: first + k * BUCKET, surface: "routine", parent: "routine", routine: { name: name || UNNAMED, usd, start, end }, lane: "routine/" + i, model: model || "", effort: "",
-        calls: null, points: points / n, weighted: usd != null, confidence: usd == null ? "low" : "medium", tools: [], skills: [] });
+        calls: null, points: (points / n) * rateShare(first + k * BUCKET), weighted: usd != null, confidence: usd == null ? "low" : "medium", tools: [], skills: [] });
     }
   });
   return out.sort((a, b) => a.t - b.t);
@@ -1573,7 +1581,7 @@ function infer(doc, list) {
 // only so that the same tokens are never counted twice. With none, the rise stays as it was. The amount is the
 // meter's own, so the week's total does not change, and nothing logged is rescaled.
 function trace(doc, kept) {
-  const gaps = (doc.gaps || []).filter((g) => !doc.duet_credit || g[8] == null).map(([from, to, at, points]) => ({ from, to, at, left: points }));
+  const gaps = (doc.gaps || []).filter((g) => !doc.duet_credit || g[8] == null).map(([from, to, at, points]) => ({ from, to, at, left: points * rateShare(to) }));
   const still = [], traced = [];
   for (const e of kept) {
     // A difference spent in full on one session's own rise can no longer be where a rise came from. One that went to
@@ -2776,11 +2784,11 @@ function draw() {
     duetBlock(duetWeek(doc, m.week, Date.now() / 1000), state.duetAll) +
     weekCharts(m) + totals(meterParts(m), "w", "week, % of meter") + crossTab(m) + longBlock(m) + skillUseBlock(m) + zoom(m) +
     `<details${state.about ? " open" : ""}><summary data-about="1">About these numbers</summary>
-      <p class="sub">The red line is the account meter. Tokens, models, effort and titles come from session logs. Percent of week is estimated with weights measured on one account (${esc(doc.weights || "?")}), then scaled to fit the meter: ×${m.scale.toFixed(2)} this week, applied to every logged figure.</p>
+      <p class="sub">The red line is the account meter. Tokens, models, effort and titles come from session logs. Percent of week is estimated with weights measured on one account (${esc(doc.weights || "?")}), then scaled to fit the meter: ×${m.scale.toFixed(2)} this week, applied to every logged figure.${RATE_PERIODS.some(([a, b, share]) => share === 0.5 && a < m.week.end && b > m.week.start) ? " The plan’s limits count use at half from Dec 21, 2026, 2 PM to Jan 3, 2027, 7 PM US Eastern (Anthropic’s holiday offer), so logged use in those hours is counted at half." : ""}</p>
       <p class="sub">Project: where a session’s log names none, it is filed by what else is known about it (Duet’s work, its routine, or its repository) when that is clear; what is left stands under its routine’s or repository’s name. Use inferred to be the cloud’s (“Cloud, inferred” or “Cloud, one of several sessions”) is placed by timing when every cloud trace around it points at one project, and stays in its inferred group otherwise. Use with no trace stays “Chats or other apps, inferred”. A card says how its project was found.</p>
       <p class="sub">An eval harness’s calls on the plan keep no session log. They are counted from the summary each run saves, at the time each call ended, with the session that ran them. Under Surface they are “Eval runs”, and a card names the role the summary gives the call. “Eval” files each by what its run tested, a skill or a section of the guidance, and by arm, in the summary’s own words; a call whose summary names nothing tested is “Eval run, target not recorded”, and everything that is no eval call is “Not an eval run”. Where the weights have none for a model, or a run kept a call’s cost and no token counts, the call is priced from the dollars the summary recorded, at $${doc.usd_per_point.toFixed(2)} for 1% of the week, and its card says so.</p>
       <p class="sub">Confidence is about the percent of week, not the token counts. <span class="conf high">high</span> under 25% of the estimate rests on assumed weights · <span class="conf medium">medium</span> 25% to under 75%, or priced from a routine’s or an eval run’s dollar cost · <span class="conf low">low</span> 75% or more, no weight, or inferred from the meter</p>
-      <p class="sub">Cost per call is the estimate before that scaling, in dollars at $${doc.usd_per_point.toFixed(2)} for 1% of the week, averaged over the calls one piece of work made on one model, at one effort and prompt size, in five minutes.</p>
+      <p class="sub">Cost per call is the estimate before that scaling, at the usual rate, in dollars at $${doc.usd_per_point.toFixed(2)} for 1% of the week, averaged over the calls one piece of work made on one model, at one effort and prompt size, in five minutes.</p>
       <p class="sub">“Inferred” is meter rise that no log within six hours, or since the meter’s previous rise, can cover. “Traced” is such a rise put down to one cloud session: the service counted more tokens for that session than its log shows, and it was the only session with such a difference within fifteen minutes; its model and effort are not known. With two or more candidates the rise goes to all of them together as “Cloud, one of several sessions”, never split among them. “Cloud, inferred” is the rest that a cloud session was active within fifteen minutes of, not counting sessions whose log was known to hold everything the service counted for them by then. “Chats or other apps, inferred” is the rest: claude.ai and desktop chats, another device, or error in the weights. A session that is none of the named surfaces is shown by the entrypoint label its log carries, such as sdk-cli, or as “No entrypoint label”. Dashed line: even pace. Dotted line: Fable. “Driven from” is the client a person’s prompt came from; turns nothing human started read “No person”. “Skill” is the one the log puts on a call, counted for the five minutes of that session, agent, model, effort and prompt size it falls in, not the whole session; two or more together are a group of their own. “Routine” is the named schedule that started a session: a cloud run’s name is the one its session is titled with, a scheduled task on this machine names itself, and scheduled work with no name on record reads “Unnamed routine”. “Guidance” is whether the session loaded the fleet guidance, read from its log: Current (already installed) or Installed at start (the session-start hook wrote it), Loaded with no hook verdict, Partial (a degraded or cut-short load), Repo stub only (the repository’s pointer, not the guidance), Missing, or Skipped on purpose. A subagent counts with its session. “Guidance version” is the id of the text loaded, and “Guidance published” when the guidance repository’s main branch first held it, in US Eastern. Work sealed before these were collected is “Not recorded”. Codex and claude.ai chats leave no log, so they are not shown.</p>
       <p class="sub">“Skill use” counts pieces of work, not meter: a session (with its subagents) used a skill when its log puts one on any call. Its rates leave out, unless “Count everything” is on, Desktop scheduled tasks, routines and other scheduled work, and harness runs (a registered experiment, or a session run in a temporary folder; sessions read before the collector marked those are not marked), and they count a session whose only skills start or pace other work (launch-top-level-claude-session, schedule, loop) as using none. The surfaces are the ones skills-evals counts by, so the rates can be compared week by week.</p></details>` + sheet(m);
 }

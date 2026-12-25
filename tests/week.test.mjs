@@ -144,6 +144,18 @@ test("the meter's rise splits into what the logs cover and what is inferred, and
   assert.deepEqual(over.extra, []);
 });
 
+test("logged use counts at half while the plan's limits do, and its cost per call does not change", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const from = Date.parse("2026-12-21T19:00:00Z") / 1000, until = Date.parse("2027-01-04T00:00:00Z") / 1000;
+  const list = plain(p.run("entries(input)", doc({ rows: [from - 300, from, until - 300, until].map((t) => row(t, 2)) })));
+  assert.deepEqual(list.map((e) => [e.points, e.cost]), [[2, 20], [1, 20], [1, 20], [2, 20]]);
+  // Use no log holds stays visible: 4 logged points at the usual rate cover 2 of a rise of 3.
+  const reset = from + 6 * 86400, t = from + 86400;
+  const s = split(p, doc({ rows: [row(t + 300, 4)], meter: [[t, 10, 1, reset], [t + H, 13, 1, reset]] }));
+  assert.equal(total(s.covered).toFixed(9), "2.000000000");
+  assert.equal(total(s.extra).toFixed(9), "1.000000000");
+});
+
 test("unexplained use is called cloud only within 15 minutes of a trace, not across a session's idle days", async () => {
   const p = await boot({ file: seal(doc()) });
   // One session with a trace two days before the rise and one inside it: only the buckets near the latter count.
