@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-1WnV3MRTVKtp7hw6NMVt2qmhaigH5pvIy3P7S0ovo1I=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Ne62fp4yp5cLTQ+j1u2kMTT3S9j/mqyN9veOpzRfZTw=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -1621,6 +1621,30 @@ function weeks(doc, archive) {
   return ends.map((end) => ({ start: end - WEEK, end }));
 }
 
+// A finished week's figures as percent of a normal week, so weeks compare: use the limits counted at a share of the
+// usual rate (RATE_PERIODS) is divided by that share, and the week can come to more than 100. The week still running
+// stays in percent of its limit, which is what stops work. One whole meter reading's rise is divided by the share at
+// its end, the time its parts are credited to.
+const grow = (e) => (rateShare(e.t) === 1 ? e : { ...e, points: e.points / rateShare(e.t) });
+function atUsualRate(m) {
+  const level = [null, null], before = [null, null];
+  const meter = m.meter.map((r) => {
+    const out = [...r];
+    for (const i of [0, 1]) {
+      const v = r[i + 1];
+      if (v == null) continue;
+      const fell = before[i] == null || v < before[i];
+      level[i] = (fell ? 0 : level[i]) + (v - (fell ? 0 : before[i])) / rateShare(r[0] - 1);
+      before[i] = v;
+      out[i + 1] = Math.round(level[i] * 100) / 100;
+    }
+    return out;
+  });
+  return { ...m, normal: true, meter, list: m.list.map(grow), climb: m.climb.map(grow), used: meter.length ? meter[meter.length - 1][1] : null };
+}
+const inRatePeriod = (week) => RATE_PERIODS.some(([a, b]) => a < week.end && b > week.start);
+const ofWeek = (m) => (m && m.normal ? "% of a normal week" : "% of week");
+
 function weekModel(doc, all, week, split) {
   const inWeek = (e) => e.t >= week.start && e.t < week.end;
   const list = all.filter(inWeek);
@@ -1638,8 +1662,9 @@ function weekModel(doc, all, week, split) {
   const pace = last ? Math.min(100, ((last[0] - week.start) / WEEK) * 100) : null;
   // Only the oldest week on record can start above zero.
   const before = meter.length && meter[0] === doc.meter[0] ? meter[0][1] : 0;
-  return { week, list: scaled, scale, meter, before, estimated, covered: sum(covered), inferred: sum(extra.filter((e) => e.inferred)), traced: sum(extra.filter((e) => e.traced)), climb: (meter.length ? covered.concat(extra) : list.slice()).sort((a, b) => a.t - b.t), unmetered: !meter.length && list.length > 0,
+  const model = { week, list: scaled, scale, meter, before, estimated, covered: sum(covered), inferred: sum(extra.filter((e) => e.inferred)), traced: sum(extra.filter((e) => e.traced)), climb: (meter.length ? covered.concat(extra) : list.slice()).sort((a, b) => a.t - b.t), unmetered: !meter.length && list.length > 0,
     resets: split.resets.filter((t) => t >= week.start && t < week.end), used: last ? last[1] : null, pace, at: last ? last[0] : null };
+  return inRatePeriod(week) && Date.now() / 1000 >= week.end ? atUsualRate(model) : model;
 }
 
 // What Claude Duet's credit paid for in one week, by session, or null when there is nothing to show. A week that is
@@ -2078,14 +2103,21 @@ const short = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s)
 // A narrow chart has room for the numbers only: what each stands for is listed under it.
 function riseList() {
   if (!state.rises.length) return "";
-  return `<ul class="bars risers">${state.rises.map((p, i) => `<li><button data-rise="${i}"><span class="mark">${i + 1}</span><span class="what">${esc(p.what)}</span><span class="when">${esc(fShort(p.from))}</span><span class="num">+${p.up}%</span></button></li>`).join("")}</ul>`;
+  return `<ul class="bars risers">${state.rises.map((p, i) => `<li><button data-rise="${i}"><span class="mark">${i + 1}</span><span class="what">${esc(p.what)}</span><span class="when">${esc(fShort(p.from))}</span><span class="num">+${Math.round(p.up)}%</span></button></li>`).join("")}</ul>`;
+}
+
+// Which percent this is, said above the chart in a week the limits counted differently.
+function normalNote(m) {
+  if (m.normal) return '<p class="sub">Percent of a normal week. The plan’s limits counted part of this week’s use at less than the usual rate, so it can pass 100.</p>';
+  if (!inRatePeriod(m.week) || m.used == null) return "";
+  return `<p class="sub">Percent of this week’s limit, which counts some use at less than the usual rate. So far that is ${Math.round(atUsualRate(m).used)}% of a normal week.</p>`;
 }
 
 // What every line and mark of the usage chart means, listing only what this chart draws.
 function climbKey(m, ahead, resets, has) {
   const line = (extra, y = 7) => `<svg viewBox="0 0 30 14" aria-hidden="true"><line x1="1" x2="29" y1="${y}" y2="${y}" ${extra}/></svg>`;
   const items = [];
-  if (m.meter.length) items.push([line(`stroke="var(--mark)" stroke-width="2.6"`), "Account meter, as the service reports it"]);
+  if (m.meter.length) items.push([line(`stroke="var(--mark)" stroke-width="2.6"`), m.normal ? "Account meter, at a normal week’s rate" : "Account meter, as the service reports it"]);
   items.push([line(`stroke="var(--ink2)" stroke-width="1" stroke-dasharray="5 5"`), resets.length ? "Even pace: a week spent evenly, started again at each reset" : "Even pace: a week spent evenly"]);
   if (has.fable) items.push([line(`stroke="var(--ink2)" stroke-width="1.4" stroke-dasharray="1.5 3"`), "Fable’s own weekly meter"]);
   if (has.gaps) items.push([line(`stroke="var(--mark)" stroke-width="1.2" stroke-dasharray="2 4" opacity=".7"`), "No readings in between: the meter there is not known"]);
@@ -2146,7 +2178,7 @@ function weekCharts(m) {
   const CH = W < 640 ? 280 : 340, ahead = projection(m, Date.now() / 1000);
   const top = Math.max(100, ...m.meter.map((v) => v[1])), cy = (v) => CH - (v / top) * (CH - 8);
   let c = defs() + dayAxis(week, x, CH, W);
-  for (const v of [0, 25, 50, 75, 100]) c += `<line x1="${L}" x2="${W - R}" y1="${cy(v)}" y2="${cy(v)}" stroke="var(--rule2)"/><text x="${L - 4}" y="${cy(v) + 4}" text-anchor="end">${v}</text>`;
+  for (const v of [0, 25, 50, 75, 100, ...[150, 200].filter((n) => n <= top)]) c += `<line x1="${L}" x2="${W - R}" y1="${cy(v)}" y2="${cy(v)}" stroke="var(--rule2)"/><text x="${L - 4}" y="${cy(v) + 4}" text-anchor="end">${v}</text>`;
   c += climbAreas(m, x, cy);
   // Even pace: from Monday, and again from each manual reset, which zeroes the meter while the week still ends on schedule.
   const resets = manualResets(m), edges = [week.start, ...resets, week.end];
@@ -2178,7 +2210,7 @@ function weekCharts(m) {
     const endT = ahead.full ?? week.end, endV = Math.min(100, ahead.atReset);
     c += `<line x1="${x(m.at)}" y1="${cy(m.used)}" x2="${x(endT)}" y2="${cy(endV)}" stroke="var(--mark)" stroke-width="1.6" stroke-dasharray="7 4"/><circle cx="${x(endT)}" cy="${cy(endV)}" r="3.5" fill="var(--sheet)" stroke="var(--mark)" stroke-width="1.6"/><text x="${Math.min(W - R, x(endT) + 4)}" y="${cy(endV) - 9}" text-anchor="end">${ahead.full ? "full " + esc(fShort(ahead.full)) : "→ " + ahead.atReset.toFixed(0) + "%"}</text>`;
   }
-  if (m.at != null) c += `<circle cx="${x(m.at)}" cy="${cy(m.used)}" r="5" fill="var(--mark)" stroke="var(--sheet)" stroke-width="2"/><text x="${x(m.at) - 8}" y="${cy(m.used) - 10}" text-anchor="end" style="font-size:14px;fill:var(--ink)">${m.used}%</text>`;
+  if (m.at != null) c += `<circle cx="${x(m.at)}" cy="${cy(m.used)}" r="5" fill="var(--mark)" stroke="var(--sheet)" stroke-width="2"/><text x="${x(m.at) - 8}" y="${cy(m.used) - 10}" text-anchor="end" style="font-size:14px;fill:var(--ink)">${Math.round(m.used)}%</text>`;
   // Labels sit above and left of their rise, where a rising line leaves the chart empty.
   state.rises = rises(m);
   let above = null;
@@ -2192,7 +2224,7 @@ function weekCharts(m) {
     above = ty;
     const tx = right ? px - 22 : px + 22;
     c += `<g class="rise" data-rise="${i}" tabindex="0" role="button"><path d="M${px} ${py}L${tx} ${ty + 4}" stroke="var(--ink)" stroke-width="1" fill="none"/><circle cx="${px}" cy="${py}" r="3" fill="var(--ink)"/>
-      <text class="head" x="${tx}" y="${ty}" text-anchor="${right ? "end" : "start"}">+${p.up}% · ${esc(fStamp(p.from).replace(/, \w{3} \d+/, ""))}</text><text class="what" x="${tx}" y="${ty + 15}" text-anchor="${right ? "end" : "start"}">${esc(short(p.what, 44))}</text></g>`;
+      <text class="head" x="${tx}" y="${ty}" text-anchor="${right ? "end" : "start"}">+${Math.round(p.up)}% · ${esc(fStamp(p.from).replace(/, \w{3} \d+/, ""))}</text><text class="what" x="${tx}" y="${ty + 15}" text-anchor="${right ? "end" : "start"}">${esc(short(p.what, 44))}</text></g>`;
   });
   c += cross(CH);
   state.hours = { slots, days: perDay, week, x0: L, w: W - L - R, W };
@@ -2200,7 +2232,7 @@ function weekCharts(m) {
   const unit = state.rateBy === "both" ? "% per hour, day" : "% per " + state.rateBy;
   return `<div class="ratehead"><h2>Rate <span class="sub">${unit}</span></h2><div role="group" aria-label="Rate by">${toggles}</div></div>
     <div class="plot"><svg class="pick" data-by="${state.rateBy}" tabindex="0" viewBox="0 -16 ${W} ${RH + 38}" height="${RH + 38}" role="img" aria-label="Usage rate, ${unit}">${r}</svg><div class="readout" aria-live="polite"></div></div>
-    <h2>Usage <span class="sub">% of week</span></h2>
+    <h2>Usage <span class="sub">${ofWeek(m)}</span></h2>${normalNote(m)}
     <div class="plot"><svg class="pick" tabindex="0" viewBox="0 -12 ${W} ${CH + 34}" height="${CH + 34}" role="img" aria-label="Usage through the week against an even pace">${c}</svg><div class="readout" aria-live="polite"></div></div>${climbKey(m, ahead, resets, { gaps: !!all.gaps, fable: !!fable.d })}${W < 640 ? riseList() : ""}`;
 }
 
@@ -2700,7 +2732,7 @@ function card(r) {
   return `<div class="card"><h3>${sw(g)}${esc(title(r))}</h3><span class="meta">${esc(facts.join(" · "))}</span>${meta.filter(Boolean).map((v) => `<span class="meta">${esc(v)}</span>`).join("")}
     ${logged ? `<span class="meta">${tok(r.input)} in · ${tok(r.write)} write · ${tok(r.read)} read · ${tok(r.output)} out</span>` : ""}${tools ? `<span class="meta">${tools}</span>` : ""}${prs ? `<span class="meta">${prs}</span>` : ""}
     <span class="meta">${esc(why(r))}</span>
-    <div class="nums"><span>${r.weighted ? "≈" + pts(r.points) + "% of week" : "no weight"}</span><span class="conf ${r.confidence}" title="Confidence in the percent of week. ${esc(why(r))}.">${r.confidence} confidence</span></div></div>`;
+    <div class="nums"><span>${r.weighted ? "≈" + pts(r.points) + ofWeek(state.model) : "no weight"}</span><span class="conf ${r.confidence}" title="Confidence in the percent of week. ${esc(why(r))}.">${r.confidence} confidence</span></div></div>`;
 }
 
 // Redrawing replaces the elements, so the one that had the keyboard's focus is found again by its data, and strips
@@ -2771,7 +2803,7 @@ function draw() {
   const behind = unread ? `<p class="warn behind" role="status">▲ Still processing: ${unread} session log${unread === 1 ? "" : "s"} not read yet (${where}). Numbers such as “Cloud, inferred” may shift until they are.</p>`
     : doc.complete === false && !missing.length ? '<p class="warn behind" role="status">▲ Still processing: some session logs are not read yet. Numbers such as “Cloud, inferred” may shift until they are.</p>' : "";
   const parts = meterParts(m), share = (test) => pts(parts.filter(test).reduce((t, e) => t + e.points, 0)), big = bigPrompts(parts);
-  state.long = new Map(longLived(state.doc, state.all, m.week).map((l) => [l.s, l]));
+  state.long = new Map(longLived(state.doc, m.normal ? state.all.map(grow) : state.all, m.week).map((l) => [l.s, l]));
   const chips = legendGroups(m);
   // A category at level 2 or deeper wears its number on the strip.
   const chip = ([k, n]) => { const at = state.order.indexOf(k); return at > 0 ? `<button data-dim="${esc(k)}" aria-pressed="false" class="in" aria-label="${esc(n)}, level ${at + 1} of the order"><span class="ord" aria-hidden="true">${at + 1}</span>${esc(n)}</button>` : `<button data-dim="${esc(k)}" aria-pressed="${at === 0}">${esc(n)}</button>`; };
@@ -2784,7 +2816,7 @@ function draw() {
     duetBlock(duetWeek(doc, m.week, Date.now() / 1000), state.duetAll) +
     weekCharts(m) + totals(meterParts(m), "w", "week, % of meter") + crossTab(m) + longBlock(m) + skillUseBlock(m) + zoom(m) +
     `<details${state.about ? " open" : ""}><summary data-about="1">About these numbers</summary>
-      <p class="sub">The red line is the account meter. Tokens, models, effort and titles come from session logs. Percent of week is estimated with weights measured on one account (${esc(doc.weights || "?")}), then scaled to fit the meter: ×${m.scale.toFixed(2)} this week, applied to every logged figure.${RATE_PERIODS.some(([a, b, share]) => share === 0.5 && a < m.week.end && b > m.week.start) ? " The plan’s limits count use at half from Dec 21, 2026, 2 PM to Jan 3, 2027, 7 PM US Eastern (Anthropic’s holiday offer), so logged use in those hours is counted at half." : ""}</p>
+      <p class="sub">The red line is the account meter. Tokens, models, effort and titles come from session logs. Percent of week is estimated with weights measured on one account (${esc(doc.weights || "?")}), then scaled to fit the meter: ×${m.scale.toFixed(2)} this week, applied to every logged figure.${RATE_PERIODS.some(([a, b, share]) => share === 0.5 && a < m.week.end && b > m.week.start) ? " The plan’s limits count use at half from Dec 21, 2026, 2 PM to Jan 3, 2027, 7 PM US Eastern (Anthropic’s holiday offer), so logged use in those hours is counted at half in the week still running. A finished week is shown in percent of a normal week, with that use at its full size." : ""}</p>
       <p class="sub">Project: where a session’s log names none, it is filed by what else is known about it (Duet’s work, its routine, or its repository) when that is clear; what is left stands under its routine’s or repository’s name. Use inferred to be the cloud’s (“Cloud, inferred” or “Cloud, one of several sessions”) is placed by timing when every cloud trace around it points at one project, and stays in its inferred group otherwise. Use with no trace stays “Chats or other apps, inferred”. A card says how its project was found.</p>
       <p class="sub">An eval harness’s calls on the plan keep no session log. They are counted from the summary each run saves, at the time each call ended, with the session that ran them. Under Surface they are “Eval runs”, and a card names the role the summary gives the call. “Eval” files each by what its run tested, a skill or a section of the guidance, and by arm, in the summary’s own words; a call whose summary names nothing tested is “Eval run, target not recorded”, and everything that is no eval call is “Not an eval run”. Where the weights have none for a model, or a run kept a call’s cost and no token counts, the call is priced from the dollars the summary recorded, at $${doc.usd_per_point.toFixed(2)} for 1% of the week, and its card says so.</p>
       <p class="sub">Confidence is about the percent of week, not the token counts. <span class="conf high">high</span> under 25% of the estimate rests on assumed weights · <span class="conf medium">medium</span> 25% to under 75%, or priced from a routine’s or an eval run’s dollar cost · <span class="conf low">low</span> 75% or more, no weight, or inferred from the meter</p>
@@ -3244,7 +3276,7 @@ function readout(svg, s) {
   const reading = [...state.model.meter].reverse().find((r) => r[0] <= (s.end ?? s.t + HOUR));
   const when = s.end == null ? fShort(s.t) : fDay(s.t) + (s.end - s.t < 23 * HOUR ? " (part day)" : "");
   const day = svg.dataset.by === "both" && state.hours.days.find((d) => s.t < d.end);
-  out.textContent = `${when}  ${day ? `(day ${pts(day.total)}%)  ` : ""}${slotText(s)}${reading ? `  (meter ${reading[1]}%)` : ""}`;
+  out.textContent = `${when}  ${day ? `(day ${pts(day.total)}%)  ` : ""}${slotText(s)}${reading ? `  (meter ${Math.round(reading[1])}%)` : ""}`;
 }
 
 // A zoom window ends no later than the hour the data runs to, so it never covers time that has not happened.
