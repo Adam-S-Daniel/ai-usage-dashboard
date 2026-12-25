@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Ne62fp4yp5cLTQ+j1u2kMTT3S9j/mqyN9veOpzRfZTw=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-hfmg8gF+6BibBP5ay6ECwpx+E/swQ/FUb0Ov/llx58c=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -1640,7 +1640,8 @@ function atUsualRate(m) {
     }
     return out;
   });
-  return { ...m, normal: true, meter, list: m.list.map(grow), climb: m.climb.map(grow), used: meter.length ? meter[meter.length - 1][1] : null };
+  // Use from before the first reading on record stands at that reading's converted height.
+  return { ...m, normal: true, before: m.before > 0 ? meter[0][1] : 0, meter, list: m.list.map(grow), climb: m.climb.map(grow), used: meter.length ? meter[meter.length - 1][1] : null };
 }
 const inRatePeriod = (week) => RATE_PERIODS.some(([a, b]) => a < week.end && b > week.start);
 const ofWeek = (m) => (m && m.normal ? "% of a normal week" : "% of week");
@@ -2176,7 +2177,7 @@ function weekCharts(m) {
 
   // The climb: the account meter, filled with what drove it.
   const CH = W < 640 ? 280 : 340, ahead = projection(m, Date.now() / 1000);
-  const top = Math.max(100, ...m.meter.map((v) => v[1])), cy = (v) => CH - (v / top) * (CH - 8);
+  const top = Math.max(100, ...m.meter.flatMap((v) => [v[1], v[2]])), cy = (v) => CH - (v / top) * (CH - 8);
   let c = defs() + dayAxis(week, x, CH, W);
   for (const v of [0, 25, 50, 75, 100, ...[150, 200].filter((n) => n <= top)]) c += `<line x1="${L}" x2="${W - R}" y1="${cy(v)}" y2="${cy(v)}" stroke="var(--rule2)"/><text x="${L - 4}" y="${cy(v) + 4}" text-anchor="end">${v}</text>`;
   c += climbAreas(m, x, cy);

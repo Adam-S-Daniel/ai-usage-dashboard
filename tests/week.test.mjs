@@ -173,6 +173,8 @@ test("a finished week the limits counted at half reads in percent of a normal we
   assert.equal(total(past.list).toFixed(6), "65.000000");
   assert.equal(total(live.list).toFixed(6), "35.000000");
   assert.match(p.run(`normalNote({ normal: true })`), /Percent of a normal week/);
+  // Use from before the first reading on record is converted with it.
+  assert.equal(p.run(`atUsualRate(input).before`, { meter: [[start + H, 20, 0, end]], before: 20, list: [], climb: [] }), 40);
 });
 
 test("unexplained use is called cloud only within 15 minutes of a trace, not across a session's idle days", async () => {
