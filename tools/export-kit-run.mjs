@@ -137,7 +137,7 @@ calls.sort((a, b) => (a.ended < b.ended ? -1 : a.ended > b.ended ? 1 : 0));
 // own runs. Haiku is held at the table, too little of it to fit. Fable is fitted on its own meter too.
 const total = {};
 for (const c of calls) { total[c.model] ??= Object.fromEntries(KINDS.map((x) => [x, 0])); KINDS.forEach((x) => { total[c.model][x] += c.tokens[x]; }); }
-const short = { "claude-opus-5-5": "opus", "claude-sonnet-5-5": "sonnet", "claude-fable-5-2": "fable" };
+const short = { "claude-opus-5-6": "opus-5-6", "claude-sonnet-5-6": "sonnet-5-6", "claude-opus-5-5": "opus", "claude-sonnet-5-5": "sonnet", "claude-fable-5-2": "fable" };
 const free = [], fixed = [];
 for (const [model, t] of Object.entries(total)) {
   if (!short[model]) { fixed.push({ model, types: KINDS, meters: ["all_models"], factor: 1.0 }); continue; }
