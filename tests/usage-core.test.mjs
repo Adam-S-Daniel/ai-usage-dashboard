@@ -45,9 +45,9 @@ test("the lock check fails on a changed weight, an extra file and a missing file
   try {
     fs.cpSync(core, dir, { recursive: true });
     assert.deepEqual(lockProblems(dir), []);
-    const table = path.join(dir, "usage_weights/data/weights/2026-11-20.json");
+    const table = path.join(dir, "usage_weights/data/weights/2026-12-27.json");
     fs.writeFileSync(table, fs.readFileSync(table, "utf8").replace('"point": 1.7645546443165139', '"point": 1.7645546443165138'));
-    assert.match(lockProblems(dir).join("\n"), /2026-11-20\.json does not match its sha256/);
+    assert.match(lockProblems(dir).join("\n"), /2026-12-27\.json does not match its sha256/);
     fs.writeFileSync(path.join(dir, "stray.json"), "{}");
     assert.match(lockProblems(dir).join("\n"), /files differ/);
     fs.rmSync(path.join(dir, "stray.json"));
@@ -74,7 +74,7 @@ test("collector/timeline-weights.json equals a fresh build from the pinned table
 });
 
 test("every weight in the collector file is the pinned table's all-models point, and its prices are the input file's", () => {
-  const table = JSON.parse(fs.readFileSync(path.join(core, "usage_weights/data/weights/2026-11-20.json"), "utf8"));
+  const table = JSON.parse(fs.readFileSync(path.join(core, "usage_weights/data/weights/2026-12-27.json"), "utf8"));
   const input = JSON.parse(fs.readFileSync(new URL("../tools/weights-input.json", import.meta.url), "utf8"));
   const made = build();
   assert.equal(made.id, table.id);

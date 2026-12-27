@@ -2396,6 +2396,13 @@ test("the kit exporter writes clean stretches of everyday use as segments the me
     assert.equal(spec.charge, "bounds");
     assert.equal(spec.prior, weights.id);
     assert.deepEqual(spec.free.map((e) => e.name), ["opus.output", "opus.cache_read", "opus.cache_write_5m"]);
+    // Use on Claude 5.6 is fitted too, under names of its own, not held at the table.
+    fs.writeFileSync(plainDoc, JSON.stringify({ ...doc({ meter, rows, cloud }), models: ["claude-opus-5-6", ...doc({}).models.slice(1)] }));
+    const newer = spawnSync(process.execPath, [tool, "--doc", plainDoc, "--out", `${dir}/newer`], { encoding: "utf8" });
+    assert.equal(newer.status, 0, newer.stderr);
+    const spec56 = JSON.parse(fs.readFileSync(`${dir}/newer/fit-spec.json`, "utf8"));
+    assert.deepEqual(spec56.free.map((e) => `${e.name} ${e.model}`), ["output", "cache_read", "cache_write_5m"].map((k) => `opus-5-6.${k} claude-opus-5-6`));
+    assert.deepEqual(spec56.fixed, []);
     // Nothing in the run names a session, a title or a repository.
     const all = fs.readdirSync(out).map((f) => fs.readFileSync(`${out}/${f}`, "utf8")).join("");
     assert.ok(!/Sample work|sample-repo|abc/.test(all));

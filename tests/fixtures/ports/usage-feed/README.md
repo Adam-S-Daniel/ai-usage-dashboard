@@ -59,7 +59,7 @@ python3 tools/feed-fixture-rows.py --estimator <claude-plan-usage-estimator clon
 ```
 
 The files here were made with the estimator at commit `9b6d7e8594787566a76d284e0e251343a8c0ba6b` (package version
-0.1.0, weight table `2026-11-20`, which `collector/timeline-weights.json` repeats). The publisher's `token_points` in the
+0.1.0, weight table `2026-11-20`; `collector/timeline-weights.json` holds the same weights for its models, and more models). The publisher's `token_points` in the
 fixtures that carry one were computed the same way, from the entries the table prices. The script needs only the
 Python standard library and that clone; it changes neither the clone nor this repository's other files. The test
 (`tests/usage-feed-port.test.mjs`) checks each expected file against its summary (tokens and calls conserved, hourly

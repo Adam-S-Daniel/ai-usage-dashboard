@@ -204,7 +204,7 @@ Describe 'the estimator vectors through the collector' {
     }
     It 'reads the all-models points of the pinned table as its weights' {
         $w = Get-TimelineWeights
-        $table = Get-Content -Raw -LiteralPath (Join-Path $script:CoreDir 'usage_weights/data/weights/2026-11-20.json') | ConvertFrom-Json -AsHashtable -Depth 30
+        $table = Get-Content -Raw -LiteralPath (Join-Path $script:CoreDir 'usage_weights/data/weights/2026-12-27.json') | ConvertFrom-Json -AsHashtable -Depth 30
         foreach ($m in $table.meters.all_models.models.Keys) {
             foreach ($kind in $table.meters.all_models.models[$m].Keys) {
                 $w.models[$m][$kind].point | Should -Be $table.meters.all_models.models[$m][$kind].point

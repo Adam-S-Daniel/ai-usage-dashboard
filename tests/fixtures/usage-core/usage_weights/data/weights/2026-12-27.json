@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "id": "2026-11-20",
+  "id": "2026-12-27",
   "plan": "max_20x",
   "unit": "points_per_million_tokens",
   "unmeasured_factor": [
@@ -10,7 +10,8 @@
   "sources": {
     "2026-11-19-night1": "79 Opus and 106 Sonnet runs of real agent workloads (742 calls, all 5-minute cache writes), analyzed by meter ticks with kit/intervals.py",
     "2026-11-20-night2": "Synthetic blocks, one dominant token type each (755 calls), fitted by linear program with kit/fit.py",
-    "atlas-2026-10-29": "Atlas ADE, Plan usage burn data, model a5v3: https://atlas-ade.dev/docs/plan-usage-burn-data/"
+    "atlas-2026-10-29": "Atlas ADE, Plan usage burn data, model a5v3: https://atlas-ade.dev/docs/plan-usage-burn-data/",
+    "2026-12-24-evals": "Eval runs on Opus 5.6 and Sonnet 5.6 (cache writes 99% 1-hour) during a half-rate promotion, 48 one-point meter intervals, fitted with kit/tick_factors.py"
   },
   "notes": [
     "One account, on Max 20x (renamed Ultra).",
@@ -19,12 +20,98 @@
     "Usage reaches the meter when a call ends.",
     "A joint range is never narrower than 3% either side of its point: two intervals of the same Opus mix gave factors 2.3% either side of their mean, and the Sonnet factor rests on one interval.",
     "The directly measured weights landed between 0.53 and 1.79 times the Atlas prior, which is where the unmeasured_factor [0.5, 2.0] comes from.",
-    "basis: measured = its own weight was fitted; joint = measured only together with other types in one workload mix (low and high are the range of the shared factor); assumed = a stand-in, low and high are point x unmeasured_factor; published = copied from an outside table."
+    "basis: measured = its own weight was fitted; joint = measured only together with other types in one workload mix (low and high are the range of the shared factor); assumed = a stand-in, low and high are point x unmeasured_factor; published = copied from an outside table.",
+    "Rows for claude-opus-5-6 and claude-sonnet-5-6 are new in this table; every other row is table 2026-11-20's, unchanged.",
+    "The new rows were measured while the plan counted use at half the usual rate, as the vendor announced; the meter's movement was divided by 0.5. If the real share differed, they are off in proportion."
   ],
   "meters": {
     "all_models": {
       "cli_key": "seven_day",
       "models": {
+        "claude-opus-5-6": {
+          "input": {
+            "point": 0.30379999999999996,
+            "low": 0.15189999999999998,
+            "high": 0.6075999999999999,
+            "basis": "assumed",
+            "source": "assumption",
+            "note": "Too little of the measured mix to separate. Stand-in is claude-opus-5-5's weight times the mix factor."
+          },
+          "output": {
+            "point": 1.6082151028300706,
+            "low": 1.4455231646240883,
+            "high": 1.9277759489157915,
+            "basis": "joint",
+            "source": "2026-12-24-evals",
+            "note": "Output and 1-hour cache writes were measured together, as one factor on claude-opus-5-5."
+          },
+          "cache_read": {
+            "point": 0.009619356347692974,
+            "low": 0.004809678173846487,
+            "high": 0.01923871269538595,
+            "basis": "assumed",
+            "source": "assumption",
+            "note": "Too little of the measured mix to separate. Stand-in is claude-opus-5-5's weight times the mix factor."
+          },
+          "cache_write_5m": {
+            "point": 0.2307439060582276,
+            "low": 0.1153719530291138,
+            "high": 0.4614878121164552,
+            "basis": "assumed",
+            "source": "assumption",
+            "note": "Too little of the measured mix to separate. Stand-in is claude-opus-5-5's weight times the mix factor."
+          },
+          "cache_write_1h": {
+            "point": 0.2307439060582276,
+            "low": 0.20740114970693446,
+            "high": 0.2765939404966136,
+            "basis": "joint",
+            "source": "2026-12-24-evals",
+            "note": "Output and 1-hour cache writes were measured together, as one factor on claude-opus-5-5."
+          }
+        },
+        "claude-sonnet-5-6": {
+          "input": {
+            "point": 0.19192,
+            "low": 0.09596,
+            "high": 0.38384,
+            "basis": "assumed",
+            "source": "assumption",
+            "note": "Too little of the measured mix to separate. Stand-in is claude-sonnet-5-5's weight times the mix factor."
+          },
+          "output": {
+            "point": 1.284381890034877,
+            "low": 1.0484121868115037,
+            "high": 1.4326827585382786,
+            "basis": "joint",
+            "source": "2026-12-24-evals",
+            "note": "Output and 1-hour cache writes were measured together, as one factor on claude-sonnet-5-5."
+          },
+          "cache_read": {
+            "point": 0.004871793375994361,
+            "low": 0.0024358966879971804,
+            "high": 0.009743586751988722,
+            "basis": "assumed",
+            "source": "assumption",
+            "note": "Too little of the measured mix to separate. Stand-in is claude-sonnet-5-5's weight times the mix factor."
+          },
+          "cache_write_5m": {
+            "point": 0.18348312714783954,
+            "low": 0.09174156357391977,
+            "high": 0.3669662542956791,
+            "basis": "assumed",
+            "source": "assumption",
+            "note": "Too little of the measured mix to separate. Stand-in is claude-sonnet-5-5's weight times the mix factor."
+          },
+          "cache_write_1h": {
+            "point": 0.18348312714783954,
+            "low": 0.14977316954450054,
+            "high": 0.20466896550546837,
+            "basis": "joint",
+            "source": "2026-12-24-evals",
+            "note": "Output and 1-hour cache writes were measured together, as one factor on claude-sonnet-5-5."
+          }
+        },
         "claude-fable-5-2": {
           "input": {
             "point": 1.4285714285714286,
