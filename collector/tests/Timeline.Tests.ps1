@@ -325,9 +325,21 @@ Describe 'Get-CallPoints' {
         (Get-CallPoints -Weights @{ models = @{ 'claude-x-1' = $w.models['claude-x'] } } -Model 'claude-x-9' -Tokens ([long[]]@(0, 0, 0, 0, 1000000))).assumed | Should -Be 1
         (Get-CallPoints -Weights $w -Model 'other' -Tokens ([long[]]@(1, 0, 0, 0, 0))).points | Should -Be $null
     }
+    It 'prices what a transcript logged on Claude 5.6 like 5.5, all of it assumed, until the guidance test ends' {
+        $w = Get-TimelineWeights
+        $held = Get-TranscriptWeights $w
+        $tokens = [long[]]@(10, 20, 30, 40, 50)
+        foreach ($family in 'opus', 'sonnet') {
+            $got = Get-CallPoints -Weights $held -Model "claude-$family-5-6" -Tokens $tokens
+            $got.points | Should -Be (Get-CallPoints -Weights $w -Model "claude-$family-5-5" -Tokens $tokens).points
+            $got.assumed | Should -Be 1
+            $w.models.Contains("claude-$family-5-6") | Should -Be $true
+        }
+        $held.usd_per_point | Should -Be $w.usd_per_point
+    }
     It 'ships weights for the current models' {
         $w = Get-TimelineWeights
-        foreach ($m in 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2') { $w.models.Contains($m) | Should -Be $true }
+        foreach ($m in 'claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2') { $w.models.Contains($m) | Should -Be $true }
         $w.usd_per_point | Should -Be 12.35
     }
 }
@@ -3593,6 +3605,18 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
             $entry = $doc.agents[$at]
             "$($entry.type):$($entry.harness):$($entry.target)" | Should -Be 'judge:True:sample-skill'
         }
+        It 'prices an eval call on Claude 5.6 from its tokens, not from its dollars' {
+            $dir = New-Dir; Write-Summary $dir $script:Rel (New-Summary -Agent @{ 'claude-opus-5-6' = @(10, 20, 1000, 100) })
+            $st = New-TimelineState
+            $null = Read-Runs $st (New-FolderRoot $dir)
+            $doc = Get-Document $st
+            $w = Get-TimelineWeights
+            $want = (Get-CallPoints -Weights $w -Model 'claude-opus-5-6' -Tokens ([long[]]@(10, 0, 20, 1000, 100))).points
+            Get-RowsOf $doc 'claude-opus-5-6' | Should -Be '19|4|10,0,20,1000,100|'
+            $p = Get-PointsOf $doc 'claude-opus-5-6'
+            [Math]::Round($p[0], 9) | Should -Be ([Math]::Round($want, 9))
+            $p[1] | Should -BeLessThan 1
+        }
         It 'leaves out a role with neither tokens nor a cost, and one whose cost is no cost' {
             $count = { param($Cost, $Made = 1) @((ConvertFrom-EvalSummary (New-CostOnly $Cost $Made)).rows | Where-Object { $_.role -eq 'judge' }).Count }
             & $count 0.5 | Should -Be 1
@@ -4046,7 +4070,15 @@ Describe 'Eval runs: the usage feed block, read beside the legacy parser (shadow
     BeforeAll {
         $script:FeedDir = Join-Path $PSScriptRoot '../../tests/fixtures/ports/usage-feed'
         $script:Sid = 'cse_SAMPLE0000000001'
-        $script:Weights = Get-TimelineWeights
+        # The port's fixtures, which skills-evals pins too, were written at table 2026-11-20. The shipped table prices
+        # their models the same (UsageCore.Tests.ps1 holds it to the pinned table), so only its id is held here.
+        $script:PortWeights = Get-TimelineWeights
+        $script:PortWeights['id'] = '2026-11-20'
+        Mock Get-TimelineWeights { $script:PortWeights }
+        $held = $script:PortWeights
+        Mock Get-TimelineWeights -ModuleName Timeline { $held }.GetNewClosure()
+        & (Get-Module Timeline) { $script:FeedWeights = $null }
+        $script:Weights = $script:PortWeights
         $script:Close = { param($A, $B) [Math]::Abs([double]$A - [double]$B) -le 1e-9 * [Math]::Max(1.0, [Math]::Max([Math]::Abs([double]$A), [Math]::Abs([double]$B))) }
         # What the port's fixtures expect, row by row, and the hour's points: the list of what differs, empty when it
         # is all the same. A row's counts are input, 5-minute write, 1-hour write, cache read, output.
@@ -4146,6 +4178,8 @@ Describe 'Eval runs: the usage feed block, read beside the legacy parser (shadow
         function Get-Counts($State) { $s = $State.feed_shadow; "compared $($s.compared) differing $($s.differing) matched $($s.matched) mismatched $($s.mismatched) not_compared $($s.not_compared) no_block $($s.no_block) invalid $($s.invalid_block)" }
         function Get-Sum($State) { (@(0..4 | ForEach-Object { $i = $_; [long](@($State.rows.Values | ForEach-Object { $_.k[$i] }) | Measure-Object -Sum).Sum }) -join ',') }
     }
+
+    AfterAll { & (Get-Module Timeline) { $script:FeedWeights = $null } }
 
     Context 'The port''s fixtures' {
         It 'reads every valid fixture into the rows, calls, prices, hourly points and publisher check it expects' {

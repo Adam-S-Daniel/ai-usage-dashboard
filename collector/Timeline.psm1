@@ -3512,6 +3512,17 @@ function Get-TimelineWeights([string]$Path = (Join-Path $PSScriptRoot 'timeline-
     Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json -AsHashtable -Depth 10
 }
 
+# The weights for what a transcript logged, which stays priced as it was until the guidance test ends (skills-evals#1265,
+# rule 5): a Claude 5.6 row like its family's 5.5, all of it assumed. An eval harness's row uses the table's own 5.6
+# weights now. From Dec 29, 2026 this function goes, and its two callers use $Weights.
+function Get-TranscriptWeights($Weights) {
+    $out = @{}
+    foreach ($k in $Weights.Keys) { $out[$k] = $Weights[$k] }
+    $out['models'] = @{}
+    foreach ($m in $Weights.models.Keys) { if ($m -cnotin 'claude-opus-5-6', 'claude-sonnet-5-6') { $out['models'][$m] = $Weights.models[$m] } }
+    $out
+}
+
 # Points (% of the weekly allowance) for one row's tokens, and the share of them that rests on assumed weights.
 # $null points when the model has no weights. `table` says the weights are the model's own, not its family's.
 function Get-CallPoints {
@@ -3850,6 +3861,7 @@ function ConvertTo-TimelineDocument {
         if ([long]$p[0] -ge $from) { break }
         if (-not $p[2] -and -not $began.Contains($p[1])) { $began[$p[1]] = [long]$p[0] }
     }
+    $transcriptWeights = Get-TranscriptWeights $Weights
     foreach ($key in $rowOrder) {
         $p = $key.Split('|')
         $t = [long]$p[0]
@@ -3883,11 +3895,12 @@ function ConvertTo-TimelineDocument {
             }
             $ai = $agentIndex[$aid]
         }
-        if ($ai -lt 0 -or -not (Get-Key $agents[$ai] 'harness')) { $null = $logged.Add($sid) }
+        $harness = $ai -ge 0 -and (Get-Key $agents[$ai] 'harness')
+        if (-not $harness) { $null = $logged.Add($sid) }
         if (-not $models.Contains($p[3])) { $models.Add($p[3]) }
         if (-not $efforts.Contains($p[4])) { $efforts.Add($p[4]) }
         $tokens = [long[]]@($r.k)
-        $points = Get-CallPoints -Weights $Weights -Model $p[3] -Tokens $tokens
+        $points = Get-CallPoints -Weights $(if ($harness) { $Weights } else { $transcriptWeights }) -Model $p[3] -Tokens $tokens
         # An eval role's calls that the table cannot price from tokens (no token counts were kept, or the table has
         # no weights for the model) are priced from the dollars their summary records, at the table's dollars a
         # point: skills-evals' own rule (harness/allowance_points.py, `legacy_usd_per_point`), on the owner's word
@@ -3938,7 +3951,7 @@ function ConvertTo-TimelineDocument {
                 if ($DuetCredit -and (Get-SessionSurface $State.sessions[$sid]) -eq 'duet') { $duet.Add(@{ t = [long]$seg[0]; usd = (Get-ListCost -Weights $Weights -Model ([string](Get-Key $g 'model')) -Tokens ([long[]]@([long]$seg[2], [long]$seg[3], 0, [long]$seg[4], [long]$seg[5]))); list = $null; i = $duet.Count }) }
                 continue
             }
-            $points = (Get-CallPoints -Weights $Weights -Model ([string](Get-Key $g 'model')) -Tokens ([long[]]@([long]$seg[2], [long]$seg[3], 0, [long]$seg[4], [long]$seg[5]))).points
+            $points = (Get-CallPoints -Weights $transcriptWeights -Model ([string](Get-Key $g 'model')) -Tokens ([long[]]@([long]$seg[2], [long]$seg[3], 0, [long]$seg[4], [long]$seg[5]))).points
             if ($null -eq $points -or $points -le 0) { continue }
             $at = & $place $sid
             $null = $logged.Add($sid)
@@ -4518,5 +4531,5 @@ function Invoke-AiUsageTimeline {
 }
 
 Export-ModuleMember -Function Invoke-AiUsageTimeline, Update-FromStream, Get-ExperimentRoots, Update-EvalRuns, Get-EvalRunRoots, ConvertFrom-EvalSummary, ConvertFrom-UsageFeed, Test-FeedReadings, New-TimelineState, Read-TimelineState, Save-TimelineState, Update-FromTranscript,
-    Update-TimelineTranscripts, Remove-OldTimelineData, Update-ServiceGaps, Get-ServiceUsage, Send-Timeline, Update-TimelineMeter, Get-CloudActivity, Get-CloudAliases, Get-CallPoints, Get-TimelineWeights,
+    Update-TimelineTranscripts, Remove-OldTimelineData, Update-ServiceGaps, Get-ServiceUsage, Send-Timeline, Update-TimelineMeter, Get-CloudActivity, Get-CloudAliases, Get-CallPoints, Get-TimelineWeights, Get-TranscriptWeights,
     ConvertTo-TimelineDocument, Get-RoutinePromptRules, Get-RoutineAliases, Update-RoutinePrompts, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Format-TaskLine, Update-TaskLines, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows, Save-TimelineBlocks, Get-WeekStart, Get-PublishFrom, Send-TimelineArchive, Start-ContextRebuild, Get-TimelineView, Get-DuetCredit, Get-ListCost, Get-DuetCreditSummary, Get-DuetReadings, Save-DuetReading, Get-GuidanceFacts, Add-GuidanceEntry, Update-GuidanceVersions, Update-CloudGuidance, Update-SealedGuidance, Update-SealedEvals, Get-TimelineDays, Get-UsageHourly, Export-UsageHourly, Get-SealedFillCount
