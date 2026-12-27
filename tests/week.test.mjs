@@ -251,6 +251,28 @@ test("unexplained rise lands between its two readings, and after a reset in the 
   assert.deepEqual(r.extra.map((e) => [e.t, e.points]), [[RESET + 300, 2]]);
 });
 
+test("a partial reset starts from what it left: no new use, and the pace and areas start there", async () => {
+  const p = await boot({ file: seal(doc()) });
+  const at = T - 10 * H, meter = [[at - H, 97, 40, RESET], [at - 600, 99, 41, RESET], [at, 78, 41, RESET], [at + 8 * H, 82, 41, RESET]];
+  const s = split(p, doc({ rows: [], meter }));
+  assert.equal(total(s.extra).toFixed(9), "6.000000000");   // 2 before the reset and 4 after it, never the 78
+  assert.deepEqual([s.resets, s.partial], [[at], [at]]);
+  // Near zero, a new week, or a gap long enough to climb back: a whole reset, as before.
+  assert.deepEqual(split(p, doc({ rows: [], meter: [[at - 600, 99, 0, RESET], [at, 3, 0, RESET]] })).partial, []);
+  assert.deepEqual(split(p, doc({ rows: [], meter: [[at - 600, 99, 0, RESET], [at, 30, 0, RESET + 7 * 86400]] })).partial, []);
+  assert.deepEqual(split(p, doc({ rows: [], meter: [[at - 9 * H, 99, 0, RESET], [at, 30, 0, RESET]] })).partial, []);
+  // Four points in the eight hours since, not 82.
+  const model = { used: 82, at: at + 8 * H, meter, resets: [at], partial: [at], week: { start: RESET - 7 * 86400, end: at + 16 * H } };
+  assert.deepEqual(plain(p.run("projection(input, input.at)", model)), { atReset: 86, full: null });
+  // At half rate, 99 is 198 of a normal week and the 78 left is 156 of it; the 4 since are 8.
+  const start = Date.parse("2026-12-21T19:00:00Z") / 1000, half = [[start + H, 99, 40, start + 1], [start + 2 * H, 78, 41, start + 1], [start + 3 * H, 82, 41, start + 1]];
+  const n = plain(p.run("atUsualRate(input)", { meter: half, partial: [start + 2 * H], resets: [start + 2 * H], before: 0, list: [], climb: [] }));
+  assert.deepEqual(n.meter.map((r) => r[1]), [198, 156, 164]);
+  const page = await boot({ file: seal(doc({ rows: [], meter })) });
+  assert.match(page.app(), /Reset to 78% ·/);
+  assert.match(page.app(), /Plain gray after a partial reset/);
+});
+
 test("the week's steepest rises are labelled with the work behind them", async () => {
   const meter = [[T - 20 * H, 1, 0, RESET], [T - 19 * H, 9, 0, RESET], [T - 5 * H, 9, 0, RESET], [T - 4 * H, 14, 0, RESET]];
   const p = await boot({ file: seal(doc({ meter, rows: [row(T - 20 * H + 300, 7)] })) });

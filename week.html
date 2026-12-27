@@ -2,7 +2,7 @@
 <html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-hfmg8gF+6BibBP5ay6ECwpx+E/swQ/FUb0Ov/llx58c=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-x3ceZ8o41H/wz4lMrmCUeMhb1kuJm52gYTPvbJs99aU=' 'self'; connect-src https://api.github.com https://gist.githubusercontent.com; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>The Week · AI Usage</title>
@@ -1494,12 +1494,16 @@ function cloudNear(doc, from, to) {
   return out.sort((a, b) => a.away - b.away);
 }
 
+// A reset can be partial: the meter falls in the middle of a week but stays well above zero. What it still shows was
+// used, and counted, before the fall. Nothing climbs past PARTIAL_ABOVE points within PARTIAL_GAP of a full reset.
+const PARTIAL_ABOVE = 10, PARTIAL_GAP = 2 * HOUR;
+
 // Splits every rise of the account meter. The meter counts whole points and moves when a call ends, so logged
 // estimates wait in a queue and each rise is paid out of it first ("covered": the part of the meter the logs account
 // for, by surface). The rest is unexplained: put down to the cloud when a cloud session left a trace nearby, else to
 // nothing known. Covered plus unexplained always equals the meter's own rise.
 function infer(doc, list) {
-  const extra = [], covered = [], resets = [], queue = [], seen = new Set();
+  const extra = [], covered = [], resets = [], partial = [], queue = [], seen = new Set();
   // A trace from before the time up to which the service's count for its session matched the session's log (c[5]) is
   // left out: every token that session used by then is logged, so it cannot be where unexplained rise came from.
   for (const [, times, , , , matched] of doc.cloud) for (const t of times) {
@@ -1515,7 +1519,9 @@ function infer(doc, list) {
     while (queue.length && queue[0].t < t - CREDIT_SECONDS) queue.shift();
     if (prev) {
       const isReset = used < prev.used || (window != null && prev.window != null && window !== prev.window);
-      let rise = isReset ? used : used - prev.used;
+      const left = isReset && window != null && window === prev.window && used > PARTIAL_ABOVE && t - prev.t <= PARTIAL_GAP;
+      if (left) partial.push(t);
+      let rise = left ? 0 : isReset ? used : used - prev.used;
       if (isReset) { queue.length = 0; resets.push(t); era++; }
       const since = isReset ? null : rose;
       if (isReset || rise > 0) rose = t;
@@ -1568,7 +1574,7 @@ function infer(doc, list) {
   }
   covered.sort((a, b) => a.t - b.t);
   const { still, traced } = trace(doc, kept.filter((e) => e.points > 1e-9));
-  return { extra: still, traced, covered, resets };
+  return { extra: still, traced, covered, resets, partial };
 }
 
 // Tracing what is still unexplained back to a session. For a cloud session the service keeps its own count of tokens,
@@ -1634,7 +1640,9 @@ function atUsualRate(m) {
       const v = r[i + 1];
       if (v == null) continue;
       const fell = before[i] == null || v < before[i];
-      level[i] = (fell ? 0 : level[i]) + (v - (fell ? 0 : before[i])) / rateShare(r[0] - 1);
+      // A partial reset keeps the same part of the converted height as of the meter's own.
+      if (fell && v > PARTIAL_ABOVE && before[i] != null && (m.partial || []).includes(r[0])) level[i] *= v / before[i];
+      else level[i] = (fell ? 0 : level[i]) + (v - (fell ? 0 : before[i])) / rateShare(r[0] - 1);
       before[i] = v;
       out[i + 1] = Math.round(level[i] * 100) / 100;
     }
@@ -1664,7 +1672,7 @@ function weekModel(doc, all, week, split) {
   // Only the oldest week on record can start above zero.
   const before = meter.length && meter[0] === doc.meter[0] ? meter[0][1] : 0;
   const model = { week, list: scaled, scale, meter, before, estimated, covered: sum(covered), inferred: sum(extra.filter((e) => e.inferred)), traced: sum(extra.filter((e) => e.traced)), climb: (meter.length ? covered.concat(extra) : list.slice()).sort((a, b) => a.t - b.t), unmetered: !meter.length && list.length > 0,
-    resets: split.resets.filter((t) => t >= week.start && t < week.end), used: last ? last[1] : null, pace, at: last ? last[0] : null };
+    resets: split.resets.filter((t) => t >= week.start && t < week.end), partial: split.partial.filter((t) => t >= week.start && t < week.end), used: last ? last[1] : null, pace, at: last ? last[0] : null };
   return inRatePeriod(week) && Date.now() / 1000 >= week.end ? atUsualRate(model) : model;
 }
 
@@ -1720,13 +1728,15 @@ function duetBlock(d, open = false) {
 
 // The meter's own weekly roll-over shows up as a "reset" at the first reading of a week; a manual reset is one later.
 const manualResets = (m) => (m.resets || []).filter((t) => t - m.week.start > HOUR);
+// The height the meter starts again from at a reset: zero, or what a partial one left.
+const leftAt = (m, t) => ((m.partial || []).includes(t) ? m.meter.find((r) => r[0] === t)[1] : 0);
 
 // Where the week is heading if the rest of it goes like the part so far.
-// After a manual reset the meter starts over at zero, so the rate is measured from the reset, never from Monday.
+// After a manual reset the meter starts over at zero (or at what a partial one left), so the rate is measured from the reset, never from Monday.
 function projection(m, now) {
   const from = manualResets(m).pop() ?? m.week.start;
   if (m.used == null || now >= m.week.end || m.at - from < 6 * HOUR || now - m.at > 6 * HOUR) return null;
-  const rate = m.used / (m.at - from);
+  const rate = (m.used - leftAt(m, from)) / (m.at - from);
   const atReset = m.used + rate * (m.week.end - m.at);
   return { atReset, full: atReset > 100 ? m.at + (100 - m.used) / rate : null };
 }
@@ -2033,10 +2043,11 @@ function climbAreas(m, x, y) {
     times.push(mt[0]); rows.push({ ...total });
   }
   if (!times.length) return "";
-  // Use from before the first reading on record is a plain band: nothing is known about it.
-  const before = filtered() ? 0 : m.before;
-  let g = "", below = rows.map((_, n) => (m.resets.some((t) => t <= times[n]) ? 0 : before));
-  if (before > 0) {
+  // A plain band stands under the colored areas: use from before the first reading on record, of which nothing is known,
+  // and after a partial reset what it left of the use already drawn before it.
+  const floor = (t) => { const at = m.resets.filter((r) => r <= t).pop(); return filtered() ? 0 : at == null ? m.before : leftAt(m, at); };
+  let g = "", below = times.map(floor);
+  if (below.some((v) => v > 0)) {
     let d = `M${x(times[0]).toFixed(1)} ${y(below[0]).toFixed(1)}`;
     for (let n = 1; n < times.length; n++) d += `H${x(times[n]).toFixed(1)}V${y(below[n]).toFixed(1)}`;
     g += `<path d="${d}V${y(0).toFixed(1)}H${x(times[0]).toFixed(1)}Z" fill="var(--rule)"/>`;
@@ -2122,13 +2133,14 @@ function climbKey(m, ahead, resets, has) {
   items.push([line(`stroke="var(--ink2)" stroke-width="1" stroke-dasharray="5 5"`), resets.length ? "Even pace: a week spent evenly, started again at each reset" : "Even pace: a week spent evenly"]);
   if (has.fable) items.push([line(`stroke="var(--ink2)" stroke-width="1.4" stroke-dasharray="1.5 3"`), "Fable’s own weekly meter"]);
   if (has.gaps) items.push([line(`stroke="var(--mark)" stroke-width="1.2" stroke-dasharray="2 4" opacity=".7"`), "No readings in between: the meter there is not known"]);
-  if (resets.length) items.push([line(`stroke="var(--mark)" stroke-width="1" stroke-dasharray="2 3" transform="rotate(90 15 7)"`), "Meter reset: the meter and the colored areas start again from 0"]);
+  if (resets.length) items.push([line(`stroke="var(--mark)" stroke-width="1" stroke-dasharray="2 3" transform="rotate(90 15 7)"`), resets.every((t) => leftAt(m, t) > 0) ? "Partial meter reset: the meter falls, and the colored areas start again from what is left" : "Meter reset: the meter and the colored areas start again from 0"]);
   if (ahead) items.push([`<svg viewBox="0 0 30 14" aria-hidden="true"><line x1="1" x2="23" y1="7" y2="7" stroke="var(--mark)" stroke-width="1.6" stroke-dasharray="7 4"/><circle cx="25" cy="7" r="3.5" fill="var(--sheet)" stroke="var(--mark)" stroke-width="1.6"/></svg>`, ahead.full ? "Projection: where the week goes if the rest is like the part since the last reset; it fills up" : "Projection: where the week ends if the rest is like the part since the last reset"]);
   if (m.at != null) items.push([`<svg viewBox="0 0 30 14" aria-hidden="true"><circle cx="15" cy="7" r="5" fill="var(--mark)" stroke="var(--sheet)" stroke-width="2"/></svg>`, "Latest reading"]);
   if (state.rises?.length) items.push([`<svg viewBox="0 0 30 14" aria-hidden="true"><circle cx="15" cy="7" r="7" fill="var(--ink)"/></svg>`, "Steepest climbs, numbered: tap one to see what was in it"]);
   items.push([`<span class="sw" style="background:linear-gradient(90deg,var(--c0) 33%,var(--c1) 33% 66%,var(--c2) 66%)"></span>`, "Colored areas: what the meter’s rise was made of, colored as in the legend of the slice"]);
   if (m.inferred > 0 || m.traced > 0) items.push([`<span class="sw hatch" style="background-color:var(--other)"></span>`, "Hatched: meter rise no log explains (inferred)"]);
   if (m.before > 0 && !filtered()) items.push([`<span class="sw" style="background:var(--rule)"></span>`, "Plain gray: use from before the first reading on record"]);
+  if (resets.some((t) => leftAt(m, t) > 0) && !filtered()) items.push([`<span class="sw" style="background:var(--rule)"></span>`, "Plain gray after a partial reset: earlier use it left on the meter"]);
   return `<ul class="key" aria-label="What the lines and marks mean">${items.map(([i, t]) => `<li>${i}${esc(t)}</li>`).join("")}</ul>`;
 }
 
@@ -2181,10 +2193,13 @@ function weekCharts(m) {
   let c = defs() + dayAxis(week, x, CH, W);
   for (const v of [0, 25, 50, 75, 100, ...[150, 200].filter((n) => n <= top)]) c += `<line x1="${L}" x2="${W - R}" y1="${cy(v)}" y2="${cy(v)}" stroke="var(--rule2)"/><text x="${L - 4}" y="${cy(v) + 4}" text-anchor="end">${v}</text>`;
   c += climbAreas(m, x, cy);
-  // Even pace: from Monday, and again from each manual reset, which zeroes the meter while the week still ends on schedule.
+  // Even pace: from Monday, and again from each manual reset, which sets the meter back while the week still ends on schedule.
   const resets = manualResets(m), edges = [week.start, ...resets, week.end];
   let pace = "";
-  for (let i = 0; i < edges.length - 1; i++) pace += `M${x(edges[i]).toFixed(1)} ${cy(0).toFixed(1)}L${x(edges[i + 1]).toFixed(1)} ${cy(i + 2 < edges.length ? (100 * (edges[i + 1] - edges[i])) / (week.end - edges[i]) : 100).toFixed(1)}`;
+  for (let i = 0; i < edges.length - 1; i++) {
+    const low = i ? leftAt(m, edges[i]) : 0;
+    pace += `M${x(edges[i]).toFixed(1)} ${cy(low).toFixed(1)}L${x(edges[i + 1]).toFixed(1)} ${cy(i + 2 < edges.length ? low + ((100 - low) * (edges[i + 1] - edges[i])) / (week.end - edges[i]) : 100).toFixed(1)}`;
+  }
   c += `<path d="${pace}" fill="none" stroke="var(--ink2)" stroke-width="1" stroke-dasharray="5 5"/>`;
   const path = (col) => {
     let d = "", gaps = "", last = null;
@@ -2205,7 +2220,7 @@ function weekCharts(m) {
   c += `<path d="${all.d}" fill="none" stroke="var(--mark)" stroke-width="2.6" stroke-linejoin="round"/>`;
   for (const t of resets) {
     const rx = x(t), right = rx > (L + W - R) / 2;
-    c += `<line x1="${rx.toFixed(1)}" x2="${rx.toFixed(1)}" y1="${cy(100)}" y2="${cy(0)}" stroke="var(--mark)" stroke-width="1" stroke-dasharray="2 3"/><text x="${(right ? rx - 5 : rx + 5).toFixed(1)}" y="${cy(100) - 2}" text-anchor="${right ? "end" : "start"}" style="paint-order:stroke;stroke:var(--sheet);stroke-width:4px">Reset · ${esc(fStamp(t).replace(/, \w{3} \d+/, ""))}</text>`;
+    c += `<line x1="${rx.toFixed(1)}" x2="${rx.toFixed(1)}" y1="${cy(100)}" y2="${cy(0)}" stroke="var(--mark)" stroke-width="1" stroke-dasharray="2 3"/><text x="${(right ? rx - 5 : rx + 5).toFixed(1)}" y="${cy(100) - 2}" text-anchor="${right ? "end" : "start"}" style="paint-order:stroke;stroke:var(--sheet);stroke-width:4px">Reset${leftAt(m, t) > 0 ? ` to ${Math.round(leftAt(m, t))}%` : ""} · ${esc(fStamp(t).replace(/, \w{3} \d+/, ""))}</text>`;
   }
   if (ahead) {
     const endT = ahead.full ?? week.end, endV = Math.min(100, ahead.atReset);
