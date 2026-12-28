@@ -40,7 +40,7 @@ file you read; only in replies to the user.
 
 ### Charts and workflows have skills
 
-Chart, axis, legend, gridline, color or any other visualization work on either page loads the `dataviz` skill before the first line of chart code. Adding a workflow, changing a workflow's steps or triggers, or moving a file a workflow depends on: run `/adam-coding-anywhere:workflow-path-audit` first and keep the salient-path table under "CI salient paths" current.
+Chart, axis, legend, gridline, color or any other visualization work on either page loads the `dataviz` skill before the first line of chart code. Adding a workflow, changing a workflow's steps or triggers, or moving a file a workflow depends on: keep the salient-path table under "CI salient paths" current.
 
 ### PowerShell is required by the tests
 
