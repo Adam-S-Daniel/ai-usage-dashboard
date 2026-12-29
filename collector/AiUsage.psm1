@@ -839,12 +839,17 @@ function Get-DuetSource([string]$ConfigDir, $Config, [datetimeoffset]$Now) {
 
 # RUN TIMES: one JSON line {ts, seconds, timeline_seconds} per run in run-times.jsonl in the config folder, so a later
 # change can be measured against how long a run took. Capped at the last $MaxLines lines. A failure to write it never
-# fails the run. A run that tried the self-update (below) adds `self_update`, one fixed phrase saying what came of it.
+# fails the run. `stages` is what each stage of the timeline took, in seconds and in order, so a run that got slow says
+# where (`sources` is everything before it). A run that tried the self-update (below) adds `self_update`, one fixed phrase saying what came of it.
 function Add-RunTiming {
-    param([string]$ConfigDir, [datetimeoffset]$Now, [double]$Seconds, [double]$TimelineSeconds, [int]$MaxLines = 20000, [string]$SelfUpdate)
+    param([string]$ConfigDir, [datetimeoffset]$Now, [double]$Seconds, [double]$TimelineSeconds, [int]$MaxLines = 20000, [string]$SelfUpdate, [Collections.IDictionary]$Stages)
     try {
         $path = Join-Path $ConfigDir 'run-times.jsonl'
         $entry = [ordered]@{ ts = ConvertTo-IsoUtc $Now; seconds = [math]::Round($Seconds, 1); timeline_seconds = [math]::Round($TimelineSeconds, 1) }
+        if ($Stages -and $Stages.Count) {
+            $entry.stages = [ordered]@{}
+            foreach ($name in $Stages.Keys) { $entry.stages[$name] = [math]::Round([double]$Stages[$name], 1) }
+        }
         if ($SelfUpdate) { $entry.self_update = $SelfUpdate }
         $line = $entry | ConvertTo-Json -Compress
         Add-Content -LiteralPath $path -Value $line -Encoding utf8
@@ -943,6 +948,7 @@ function Invoke-AiUsageCollect {
     param([string]$ConfigDir = (Join-Path $HOME '.config/ai-usage'), [switch]$NoPublish, [string]$RepoDir = (Split-Path $PSScriptRoot -Parent))
     $runTimer = [Diagnostics.Stopwatch]::StartNew()
     $timelineSeconds = 0.0
+    $stages = [ordered]@{}
     $config = Get-Content -Raw (Join-Path $ConfigDir 'config.json') | ConvertFrom-Json
     $statePath = Join-Path $ConfigDir 'usage.json'
     $prev = if (Test-Path $statePath) { try { (Get-Content -Raw $statePath | ConvertFrom-Json).sources } catch { $null } }
@@ -984,6 +990,7 @@ function Invoke-AiUsageCollect {
     # See Timeline.psm1. A failure is logged and never stops the collector.
     if ($null -ne (Get-Prop $config 'timeline')) {
         $timelineTimer = [Diagnostics.Stopwatch]::StartNew()
+        $stages['sources'] = $runTimer.Elapsed.TotalSeconds
         try {
             Import-Module (Join-Path $PSScriptRoot 'Timeline.psm1')
             # The task is killed at 3 minutes; what the sources above took comes out of the timeline's time.
@@ -991,7 +998,7 @@ function Invoke-AiUsageCollect {
             $headers = Get-ClaudeSessionHeaders $now
             $fetch = Get-ClaudeSessionFetch $now $headers
             $fetchMany = Get-ClaudeSessionFetchMany $now $headers
-            Invoke-AiUsageTimeline -ConfigDir $ConfigDir -Config $config -ClaudeSource $sources['claude'] -Now $now -NoPublish:$NoPublish -MaxSeconds $left -CloudFetch $fetch -CloudFetchMany $fetchMany -WarningVariable notes
+            Invoke-AiUsageTimeline -ConfigDir $ConfigDir -Config $config -ClaudeSource $sources['claude'] -Now $now -NoPublish:$NoPublish -MaxSeconds $left -CloudFetch $fetch -CloudFetchMany $fetchMany -Timing $stages -WarningVariable notes
             foreach ($note in $notes) { if ("$note" -like 'timeline: *') { "$(ConvertTo-IsoUtc $now) $note" | Add-Content (Join-Path $ConfigDir 'error.log') } }
         }
         catch {
@@ -1004,7 +1011,7 @@ function Invoke-AiUsageCollect {
     # Last, and timed apart, so run-times.jsonl keeps measuring the collector's own work.
     $runSeconds = $runTimer.Elapsed.TotalSeconds
     $selfUpdate = Invoke-CollectorSelfUpdate -ConfigDir $ConfigDir -Config $config -Now $now -RepoDir $RepoDir
-    Add-RunTiming -ConfigDir $ConfigDir -Now $now -Seconds $runSeconds -TimelineSeconds $timelineSeconds -SelfUpdate $selfUpdate
+    Add-RunTiming -ConfigDir $ConfigDir -Now $now -Seconds $runSeconds -TimelineSeconds $timelineSeconds -SelfUpdate $selfUpdate -Stages $stages
     $payload.json
 }
 

@@ -1278,6 +1278,16 @@ Describe 'Add-RunTiming' {
         [double]$second.timeline_seconds | Should -Be 0
         Remove-Item -Recurse -Force $dir
     }
+    It 'names what each stage took, in the order they ran, and leaves the field out when there are none' {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        Add-RunTiming -ConfigDir $dir -Now ([datetimeoffset]'2026-12-08T12:00:00Z') -Seconds 9 -TimelineSeconds 8 -Stages ([ordered]@{ sources = 1.04; state_read = 6.46; document = 0 })
+        Add-RunTiming -ConfigDir $dir -Now ([datetimeoffset]'2026-12-08T12:05:00Z') -Seconds 9 -TimelineSeconds 8 -Stages ([ordered]@{})
+        $lines = @([IO.File]::ReadAllLines((Join-Path $dir 'run-times.jsonl')))
+        $lines[0].EndsWith('"stages":{"sources":1.0,"state_read":6.5,"document":0.0}}') | Should -Be $true
+        $lines[1].Contains('stages') | Should -Be $false
+        Remove-Item -Recurse -Force $dir
+    }
     It 'keeps only the last MaxLines lines' {
         $dir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
         New-Item -ItemType Directory -Path $dir | Out-Null
