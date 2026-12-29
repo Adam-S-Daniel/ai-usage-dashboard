@@ -1,0 +1,23 @@
+# The Week page: orders, labels, slices and filling
+
+Moved word for word from [`AGENTS.md`](../../AGENTS.md) (decision 7 on Adam-S-Daniel/_agent-guidance#761), which keeps each rule and a pointer here. Relative links are adjusted to this folder.
+
+## Skill use on the Week page
+
+"Skill use" (`skillUseBlock()` in `week.html`) counts sessions, not meter: a session with its subagents used a skill when its log puts one on any call. Its surfaces and exclusions are skills-evals' `harness/session_surface.py` rules, kept in step by hand: scheduled work and harness runs (a registered experiment, or `temp` from `Test-TempCwd` in `collector/Timeline.psm1`) are left out of the rates by default, and a session whose only skills are `ORCHESTRATION` (launch-top-level-claude-session, schedule, loop) counts as using none. A `bridge-session` entry is never a Remote Control mark: Remote Control is on by default, so most terminal and Desktop sessions carry one. Sessions read before the collector marked `temp` are not marked.
+
+## One order of categories on the Week page
+
+`state.order` in `week.html` is the one list of categories the page is read by: level 1 slices everything, level 2 is the table's columns, level 3 the model's third slice, and Totals nest through all of them (`outline()`). `state.dim`, `state.cross` and `state.depth` are read from it and cannot be assigned. Change the order only with `setOrder()` and one of the `ORDER` changes, which every control (strip, order row, the table's two selects) goes through; `validOrder()` checks what `localStorage` gives back. A redraw waits while a chip of the order row is held (`hold` in `render()`), because redrawing replaces the row.
+
+## Labels come from the data, never from a catch-all
+
+A session no named surface covers is shown under its transcript's own `entrypoint` value, word for word (`Format-Entrypoint` in `collector/Timeline.psm1` keeps it to one line; `surfaceOf`, `appOf` and `routineOf` in `week.html` show it), and one with no value is "No entrypoint label". Do not bring back a lumped name such as "headless" or "other". These groups sort after the named ones (`last: [ENTRY]` in `ORDERS`), and the text is escaped where it meets HTML. Measured 2026-12-03 over 21 days: local transcripts carry `claude-desktop`, `sdk-cli`, `cli` and `local-agent`; cloud session logs carry no entrypoint at all, so cloud sessions are named by what the session list says about them.
+
+## Filling in a missing project
+
+`projectFiler()` (`week.html`) files a session whose log names no project, at load time, on the rules in its comment: never write the filing into the document and never count a filled-in session as evidence. On the owner's word (2026-12-05), `placeProjects()` goes further in the Project slice only: what stays unfiled stands under its routine's or repository's name, and inferred cloud use is placed by timing when every cloud trace around it points at one project (`guessedProject()`; one trace pointing elsewhere or nowhere leaves it in its inferred group); "Cloud, one of several sessions" is placed the same way. That guess never changes another slice, the meter or `trace()`, and "Chats or other apps, inferred" is never placed. Measured 2026-12-05 over 21 days: extending `trace()` itself to several candidate sessions of one project would have moved 0.007 points of the meter, so `trace()` stays as it is.
+
+## One piece of work as a slice
+
+Session (`session` in `DIMS`, `week.html`) slices the meter by piece of work: a session with its subagents, keyed `session:` and its `key` (else its short `id`), so two sessions with one title stay two groups (their labels add the short id); a routine run known only from the fire ledger is keyed `routine:` and its name. That is the unit of the Claude Duet credit block, and what a Duet task, a project thread or a terminal session is. The owner asked for the Duet block's per-task detail in the slices; it is a slice of its own, not a level under Project: the order already nests (Project then Session lists a project's sessions in Totals; Surface "Claude Duet" then Session lists Duet's tasks), and a slice also crosses in the table and the model and filters like any other. Subagents count with their session, as under Parent surface; Surface then Session splits them out. What Duet's credit paid for never touched the meter, so it stays out of this slice as out of every other; the Duet block lists all of it by session in dollars, the five largest and then the rest under a toggle (`state.duetAll`). A week has hundreds of sessions, so the legend of any slice shows at most `LEGEND_MAX` (24) groups: the week's largest, the one shown alone and the inferred groups (`legendGroups()`); Totals and the table reach the rest.
