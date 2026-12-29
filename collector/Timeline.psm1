@@ -67,6 +67,7 @@ function Start-ContextRebuild($State) {
     if ($State.Contains('evals')) { $State.Remove('evals') }
     # Their counters are of the files read since, and every one is read again.
     if ($State.Contains('feed_shadow')) { $State.Remove('feed_shadow') }
+    if ($State.Contains('usage_rejected')) { $State.Remove('usage_rejected') }
     if ($State.Contains('cloud')) { foreach ($c in $State.cloud.Values) { $c.cursor = $null; $c.sub_cursor = $null; $c.at = 0; $c.first = $false; $c.Remove('history'); $c.Remove('hist_cursor') } }
 }
 
@@ -409,16 +410,49 @@ function Add-RowTokens($State, [string]$RowKey, [long[]]$Tokens, [int]$Calls, [l
 # What one call sent: fresh input plus both cache writes plus cache reads, from Get-UsageTokens (output is not in it).
 function Get-PromptSize([long[]]$Tokens) { $Tokens[0] + $Tokens[1] + $Tokens[2] + $Tokens[3] }
 
-# input, 5-minute cache write, 1-hour cache write, cache read, output
-function Get-UsageTokens($Usage) {
-    $cc = Get-Key $Usage 'cache_creation'
-    $w5 = [long](Get-Key $cc 'ephemeral_5m_input_tokens')
-    $w1 = [long](Get-Key $cc 'ephemeral_1h_input_tokens')
-    if ($null -eq $cc) { $w5 = [long](Get-Key $Usage 'cache_creation_input_tokens') }
-    , [long[]]@([long](Get-Key $Usage 'input_tokens'), $w5, $w1, [long](Get-Key $Usage 'cache_read_input_tokens'), [long](Get-Key $Usage 'output_tokens'))
+# One count of a `usage` object, read as claude-plan-usage-estimator reads it (usage_weights/records.py): a field that
+# is missing or null is 0, a fraction is cut off, and a boolean, a text, a negative or anything else that is no number
+# throws.
+function Get-UsageCount($Object, [string]$Name) {
+    $v = Get-Key $Object $Name
+    if ($null -eq $v) { return [long]0 }
+    if ($v.GetType() -notin [long], [int], [double], [decimal], [single], [bigint], [uint], [ulong], [short], [ushort], [byte], [sbyte]) { throw [ArgumentException]::new("usage: $Name is not a number") }
+    if ($v -lt 0) { throw [ArgumentException]::new("usage: $Name is negative") }
+    if ($v -is [double] -or $v -is [single] -or $v -is [decimal]) { return [long][Math]::Truncate($v) }
+    [long]$v
 }
 
-function Add-AssistantEntry($State, $Entry, [string]$FileId, [string]$SessionId, [string]$AgentId, $Source) {
+# A `usage` object as counts by name, the estimator's tokens_from_usage: the cache writes split by lifetime where
+# `cache_creation` says how, and what the split does not explain (all of it, with no split) under `cache_write`, a key
+# that is there only when above zero. Throws on a count Get-UsageCount refuses.
+function Get-UsageCounts($Usage) {
+    $out = [ordered]@{
+        input = Get-UsageCount $Usage 'input_tokens'; output = Get-UsageCount $Usage 'output_tokens'
+        cache_read = Get-UsageCount $Usage 'cache_read_input_tokens'; cache_write_5m = [long]0; cache_write_1h = [long]0
+    }
+    $total = Get-UsageCount $Usage 'cache_creation_input_tokens'
+    $cc = Get-Key $Usage 'cache_creation'
+    if ($cc -is [System.Collections.IDictionary] -or $cc -is [System.Management.Automation.PSCustomObject]) {
+        $out.cache_write_5m = Get-UsageCount $cc 'ephemeral_5m_input_tokens'
+        $out.cache_write_1h = Get-UsageCount $cc 'ephemeral_1h_input_tokens'
+    }
+    $rest = $total - $out.cache_write_5m - $out.cache_write_1h
+    if ($rest -gt 0) { $out['cache_write'] = $rest }
+    $out
+}
+
+# The five counts a row keeps: input, 5-minute cache write, 1-hour cache write, cache read, output. A write of unknown
+# lifetime goes with the 5-minute ones, the weight the estimator prices it at.
+function Get-UsageTokens($Usage) {
+    $c = Get-UsageCounts $Usage
+    , [long[]]@($c.input, ($c.cache_write_5m + [long]$c['cache_write']), $c.cache_write_1h, $c.cache_read, $c.output)
+}
+
+# A call left out for a count Get-UsageCounts refuses. Only how many is kept; Update-Timeline says it once a run.
+function Add-RejectedUsage($State) { $State['usage_rejected'] = [int](Get-Key $State 'usage_rejected') + 1 }
+
+# $Advisors, when given, collects each advisor call this entry added, as @{ model; tokens; key }.
+function Add-AssistantEntry($State, $Entry, [string]$FileId, [string]$SessionId, [string]$AgentId, $Source, $Advisors = $null) {
     $msg = Get-Key $Entry 'message'
     $usage = Get-Key $msg 'usage'
     $model = [string](Get-Key $msg 'model')
@@ -427,14 +461,23 @@ function Add-AssistantEntry($State, $Entry, [string]$FileId, [string]$SessionId,
     if ($null -eq $at) { return }
     $id = [string]((Get-Key $Entry 'requestId') ?? (Get-Key $msg 'id') ?? (Get-Key $Entry 'uuid'))
     if (-not $id) { return }
-    $tokens = Get-UsageTokens $usage
     # One request is written as one line per content block, each repeating the usage (output grows while it streams),
     # and a forked or resumed session copies lines into a second file. So: counted once, by the file that had it first,
     # and only the growth in output tokens is added afterward.
     $seen = $State.seen[$id]
     # A source that repeats another's request is marked: its own rows no longer add up to all it did (see Update-ServiceGaps).
     if ($seen -and $seen.f -ne $FileId) { if ($Source) { $Source['shared'] = $true }; return }
+    # A count that cannot be read leaves out this line's tokens and nothing else. A request not yet on record is not
+    # marked as seen, so a later good line of it is counted in full.
+    $tokens = $null
+    try { $tokens = Get-UsageTokens $usage }
+    catch { Add-RejectedUsage $State }
+    if ($null -eq $tokens -and -not $seen) { return }
+    $iterations = @(Get-Key $usage 'iterations')
+    # The advisor calls to take from this line: all of them on first sight, later only those left out before.
+    $due = @()
     if (-not $seen) {
+        $due = @(if ($iterations.Count) { 0..($iterations.Count - 1) })
         $bucket = $at - ($at % $script:BucketSeconds)
         $effort = [string](Get-Key $Entry 'effort')
         # A call is filed by its prompt size in bands of 50k tokens, so the page can slice tokens by how full the context
@@ -445,17 +488,28 @@ function Add-AssistantEntry($State, $Entry, [string]$FileId, [string]$SessionId,
         Add-RowTokens $State $rowKey $tokens 1 (Get-PromptSize $tokens) $at
         $seen = @{ f = $FileId; k = $rowKey; o = $tokens[4] }
         $State.seen[$id] = $seen
-        # Advisor calls ride inside the request's usage with their own model.
-        foreach ($it in @(Get-Key $usage 'iterations')) {
-            if ($null -eq $it -or (Get-Key $it 'type') -ne 'advisor_message') { continue }
-            $am = [string](Get-Key $it 'model')
-            if ($am) { Add-RowTokens $State "$bucket|$SessionId|$AgentId|$am|advisor" (Get-UsageTokens $it) 1 }
+    }
+    else {
+        $due = @(Get-Key $seen 'a' | Where-Object { $null -ne $_ })
+        if ($null -ne $tokens -and $tokens[4] -gt $seen.o -and $State.rows.Contains($seen.k)) {
+            Add-RowTokens $State $seen.k ([long[]]@(0, 0, 0, 0, ($tokens[4] - $seen.o))) 0
+            $seen.o = $tokens[4]
         }
     }
-    elseif ($tokens[4] -gt $seen.o -and $State.rows.Contains($seen.k)) {
-        Add-RowTokens $State $seen.k ([long[]]@(0, 0, 0, 0, ($tokens[4] - $seen.o))) 0
-        $seen.o = $tokens[4]
-    }
+    # Advisor calls ride inside the request's usage with their own model. One with a bad count is noted on the request
+    # (`a`, its place in the list), so a later good line still counts it.
+    $late = @(foreach ($i in $due) {
+            $it = if ($i -lt $iterations.Count) { $iterations[$i] }
+            if ($null -eq $it -or (Get-Key $it 'type') -ne 'advisor_message') { continue }
+            $am = [string](Get-Key $it 'model')
+            if (-not $am) { continue }
+            try { $used = Get-UsageTokens $it }
+            catch { Add-RejectedUsage $State; $i; continue }
+            $advisorKey = "$(([string]$seen.k).Split('|')[0])|$SessionId|$AgentId|$am|advisor"
+            Add-RowTokens $State $advisorKey $used 1
+            if ($null -ne $Advisors) { $Advisors.Add(@{ model = $am; tokens = $used; key = $advisorKey }) }
+        })
+    if ($late.Count) { $seen['a'] = $late } elseif ($seen.Contains('a')) { $seen.Remove('a') }
     if ($State.rows.Contains($seen.k)) {
         $row = $State.rows[$seen.k]
         $skill = [string](Get-Key $Entry 'attributionSkill')
@@ -676,23 +730,23 @@ function Update-FromStream {
             $first = -not $seen
             $before = if ($seen) { [long]$seen.o } else { 0 }
             $when = (Get-Key $e 'timestamp') ?? (Get-Key $e 'written_at')
-            Add-AssistantEntry $State @{ message = $msg; timestamp = $when; requestId = $id } $f.id $key '' $null
+            $advisors = [Collections.Generic.List[object]]::new()
+            Add-AssistantEntry $State @{ message = $msg; timestamp = $when; requestId = $id } $f.id $key '' $null $advisors
             $seen = $State.seen[$id]
             if (-not $seen) { continue }
             & $keep
             $model = Get-ModelName ([string](Get-Key $msg 'model'))
             if (-not $run.used.Contains($model)) { $run.used[$model] = @(0, 0, 0, 0, 0) }
+            # A first sight that was added has counts that read; a later line adds only the growth in output.
             $add = if ($first) { Get-UsageTokens (Get-Key $msg 'usage') } else { [long[]]@(0, 0, 0, 0, ([long]$seen.o - $before)) }
             $run.used[$model] = @(0..4 | ForEach-Object { [long]$run.used[$model][$_] + $add[$_] })
             $run.rows[$model] = $seen.k
             # An advisor call has a row of its own (see Add-AssistantEntry), so the result must not add it again.
-            foreach ($it in @(if ($first) { Get-Key (Get-Key $msg 'usage') 'iterations' })) {
-                if ($null -eq $it -or (Get-Key $it 'type') -ne 'advisor_message' -or -not (Get-Key $it 'model')) { continue }
-                $am = [string](Get-Key $it 'model'); $advisor = Get-ModelName $am; $used = Get-UsageTokens $it
+            foreach ($a in $advisors) {
+                $advisor = Get-ModelName $a.model
                 if (-not $run.used.Contains($advisor)) { $run.used[$advisor] = @(0, 0, 0, 0, 0) }
-                $run.used[$advisor] = @(0..4 | ForEach-Object { [long]$run.used[$advisor][$_] + $used[$_] })
-                $at = ConvertTo-Epoch $when
-                $run.rows[$advisor] = "$($at - ($at % $script:BucketSeconds))|$key||$am|advisor"
+                $run.used[$advisor] = @(0..4 | ForEach-Object { [long]$run.used[$advisor][$_] + $a.tokens[$_] })
+                $run.rows[$advisor] = $a.key
             }
         }
         elseif ($type -eq 'result') {
@@ -1194,19 +1248,6 @@ function Get-FeedFields($Group, $Record) {
     $out
 }
 
-# The table's own key for a model, or $null: the name with its suffixes taken off, the same key without regard to case,
-# else the longest key the name starts with. A guess by family does not count (the port's R5), and this is not
-# Get-CallPoints, which makes one for a transcript's row.
-function Resolve-FeedModel($Weights, [string]$Model) {
-    $name = (Get-ModelName $Model).ToLowerInvariant(); $best = $null
-    foreach ($key in @($Weights.models.get_Keys())) {
-        $k = ([string]$key).ToLowerInvariant()
-        if ($name -ceq $k) { return [string]$key }
-        if ($name.StartsWith($k, [StringComparison]::Ordinal) -and ($null -eq $best -or $k.Length -gt $best.Length)) { $best = $k; $found = [string]$key }
-    }
-    if ($best) { $found }
-}
-
 # Points on the all-models meter for five token counts (input, 5-minute write, 1-hour write, cache read, output) at the
 # weights of a model the table holds.
 function Get-FeedPoints($Weights, [string]$Key, [long[]]$Tokens) {
@@ -1274,7 +1315,7 @@ function ConvertFrom-UsageFeed {
                 foreach ($c in $k) { $size += $c }
                 $cost = if ($u.ContainsKey('cost_usd')) { [double]$u['cost_usd'] } else { 0.0 }
                 $model = Get-ModelName $u['model']
-                $key = Resolve-FeedModel $Weights $model
+                $key = Resolve-ModelKey $Weights.models $model
                 # The publisher's own sum is over every entry, whole and unshared.
                 if ($key) { $whole += Get-FeedPoints $Weights $key $k } else { $unresolved = $true }
                 if ($size -gt 0 -or $cost -gt 0) { $parts.Add(@{ model = $model; k = $k; size = $size; cost = $cost; key = $key }) }
@@ -3512,29 +3553,48 @@ function Get-TimelineWeights([string]$Path = (Join-Path $PSScriptRoot 'timeline-
     Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json -AsHashtable -Depth 10
 }
 
-# The weights for what a transcript logged, which stays priced as it was until the guidance test ends (skills-evals#1265,
-# rule 5): a Claude 5.6 row like its family's 5.5, all of it assumed. An eval harness's row uses the table's own 5.6
-# weights now. From Dec 29, 2026 this function goes, and its two callers use $Weights.
-function Get-TranscriptWeights($Weights) {
-    $out = @{}
-    foreach ($k in $Weights.Keys) { $out[$k] = $Weights[$k] }
-    $out['models'] = @{}
-    foreach ($m in $Weights.models.Keys) { if ($m -cnotin 'claude-opus-5-6', 'claude-sonnet-5-6') { $out['models'][$m] = $Weights.models[$m] } }
-    $out
+# A table's own key for a model, or $null: the name with its suffixes taken off, then the same key without regard to
+# case, then the longest key the name starts with (the estimator's resolve_model). A guess by family does not count.
+function Resolve-ModelKey($Table, [string]$Model) {
+    $name = Get-ModelName $Model
+    $keys = @($Table.get_Keys())
+    foreach ($key in $keys) { if ([string]$key -ceq $name) { return [string]$key } }
+    $name = $name.ToLowerInvariant(); $best = $null
+    foreach ($key in $keys) {
+        $k = ([string]$key).ToLowerInvariant()
+        if ($name -ceq $k) { return [string]$key }
+        if ($name.StartsWith($k, [StringComparison]::Ordinal) -and ($null -eq $best -or $k.Length -gt $best.Length)) { $best = $k; $found = [string]$key }
+    }
+    if ($best) { $found }
+}
+
+# The key of the newest row of a model's family, by version number (5-10 is newer than 5-9), or $null. It is the guess
+# for a model Resolve-ModelKey finds nothing for, and whatever is priced from it counts as assumed.
+function Get-FamilyNewestKey($Table, [string]$Model) {
+    if ((Get-ModelName $Model) -notmatch '^claude-(?<family>[a-z]+)-') { return }
+    $prefix = "claude-$($Matches.family)-"
+    $best = $null; $top = ''
+    foreach ($key in @($Table.get_Keys() | Sort-Object)) {
+        if (-not ([string]$key).StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        # The version's numbers, each padded to one width, so that they compare in order as one string.
+        $rank = -join @([regex]::Matches((Get-ModelName $key).Substring($prefix.Length), '\d+') | ForEach-Object { $_.Value.PadLeft(12, '0') })
+        if ($null -eq $best -or [string]::CompareOrdinal($rank, $top) -gt 0) { $best = [string]$key; $top = $rank }
+    }
+    $best
 }
 
 # Points (% of the weekly allowance) for one row's tokens, and the share of them that rests on assumed weights.
 # $null points when the model has no weights. `table` says the weights are the model's own, not its family's.
 function Get-CallPoints {
     param($Weights, [string]$Model, [long[]]$Tokens)
-    $name = $Model -replace '\[.*\]$', '' -replace '-\d{8}$', ''
-    $row = $Weights.models[$name]
+    $key = Resolve-ModelKey $Weights.models $Model
     $guessed = $false
-    if (-not $row -and $name -match '^claude-(?<family>[a-z]+)-') {
+    if (-not $key) {
         # A model the table lacks is priced like its family's, and all of it counts as assumed.
-        $near = @($Weights.models.Keys | Where-Object { $_ -like "claude-$($Matches.family)-*" } | Sort-Object)
-        if ($near.Count) { $row = $Weights.models[$near[-1]]; $guessed = $true }
+        $key = Get-FamilyNewestKey $Weights.models $Model
+        $guessed = [bool]$key
     }
+    $row = if ($key) { $Weights.models[$key] }
     if (-not $row) { return @{ points = $null; assumed = $null; table = $false } }
     $kinds = 'input', 'cache_write_5m', 'cache_write_1h', 'cache_read', 'output'
     $total = 0.0; $assumed = 0.0
@@ -3608,12 +3668,8 @@ function Get-DuetCredit($Settings) {
 function Get-ListCost {
     param($Weights, [string]$Model, [long[]]$Tokens)
     $prices = $Weights.list_usd_per_million.models
-    $name = $Model -replace '\[.*\]$', '' -replace '-\d{8}$', ''
-    $row = $prices[$name]
-    if (-not $row -and $name -match '^claude-(?<family>[a-z]+)-') {
-        $near = @($prices.Keys | Where-Object { $_ -like "claude-$($Matches.family)-*" } | Sort-Object)
-        if ($near.Count) { $row = $prices[$near[-1]] }
-    }
+    $key = (Resolve-ModelKey $prices $Model) ?? (Get-FamilyNewestKey $prices $Model)
+    $row = if ($key) { $prices[$key] }
     if (-not $row) { return $null }
     $kinds = 'input', 'cache_write_5m', 'cache_write_1h', 'cache_read', 'output'
     $total = 0.0
@@ -3861,7 +3917,6 @@ function ConvertTo-TimelineDocument {
         if ([long]$p[0] -ge $from) { break }
         if (-not $p[2] -and -not $began.Contains($p[1])) { $began[$p[1]] = [long]$p[0] }
     }
-    $transcriptWeights = Get-TranscriptWeights $Weights
     foreach ($key in $rowOrder) {
         $p = $key.Split('|')
         $t = [long]$p[0]
@@ -3900,7 +3955,7 @@ function ConvertTo-TimelineDocument {
         if (-not $models.Contains($p[3])) { $models.Add($p[3]) }
         if (-not $efforts.Contains($p[4])) { $efforts.Add($p[4]) }
         $tokens = [long[]]@($r.k)
-        $points = Get-CallPoints -Weights $(if ($harness) { $Weights } else { $transcriptWeights }) -Model $p[3] -Tokens $tokens
+        $points = Get-CallPoints -Weights $Weights -Model $p[3] -Tokens $tokens
         # An eval role's calls that the table cannot price from tokens (no token counts were kept, or the table has
         # no weights for the model) are priced from the dollars their summary records, at the table's dollars a
         # point: skills-evals' own rule (harness/allowance_points.py, `legacy_usd_per_point`), on the owner's word
@@ -3951,7 +4006,7 @@ function ConvertTo-TimelineDocument {
                 if ($DuetCredit -and (Get-SessionSurface $State.sessions[$sid]) -eq 'duet') { $duet.Add(@{ t = [long]$seg[0]; usd = (Get-ListCost -Weights $Weights -Model ([string](Get-Key $g 'model')) -Tokens ([long[]]@([long]$seg[2], [long]$seg[3], 0, [long]$seg[4], [long]$seg[5]))); list = $null; i = $duet.Count }) }
                 continue
             }
-            $points = (Get-CallPoints -Weights $transcriptWeights -Model ([string](Get-Key $g 'model')) -Tokens ([long[]]@([long]$seg[2], [long]$seg[3], 0, [long]$seg[4], [long]$seg[5]))).points
+            $points = (Get-CallPoints -Weights $Weights -Model ([string](Get-Key $g 'model')) -Tokens ([long[]]@([long]$seg[2], [long]$seg[3], 0, [long]$seg[4], [long]$seg[5]))).points
             if ($null -eq $points -or $points -le 0) { continue }
             $at = & $place $sid
             $null = $logged.Add($sid)
@@ -4430,6 +4485,7 @@ function Invoke-AiUsageTimeline {
     $statePath = Join-Path $ConfigDir 'timeline-state.json'
     $state = Read-TimelineState $statePath
     Start-ContextRebuild $state
+    $rejected = [int](Get-Key $state 'usage_rejected')
     # A caller that names its own roots (a test) gets nothing else from this machine.
     $own = $PSBoundParameters.ContainsKey('Roots')
     if (-not $own) { $Roots = @(Get-TimelineRoots) + @(Get-ExperimentRoots $settings) }
@@ -4473,6 +4529,8 @@ function Invoke-AiUsageTimeline {
         if ($rel) { $csv += Join-Path $clone $rel }
         $csv += Join-Path $ConfigDir 'meter-pending.csv'
     }
+    $rejected = [int](Get-Key $state 'usage_rejected') - $rejected
+    if ($rejected -gt 0) { Write-Warning "timeline: $rejected usage records with a bad token count were left out" }
     Update-TimelineMeter -State $state -ClaudeSource $ClaudeSource -CsvPaths $csv -Now $Now
     # The CLI readings the run summaries carry, against the meter just read; a fault here never stops the run.
     try { Test-FeedReadings -State $state -Now $Now.ToUnixTimeSeconds() } catch { Write-Warning "timeline: feed readings ($(Get-ErrorKind $_))" }
@@ -4531,5 +4589,5 @@ function Invoke-AiUsageTimeline {
 }
 
 Export-ModuleMember -Function Invoke-AiUsageTimeline, Update-FromStream, Get-ExperimentRoots, Update-EvalRuns, Get-EvalRunRoots, ConvertFrom-EvalSummary, ConvertFrom-UsageFeed, Test-FeedReadings, New-TimelineState, Read-TimelineState, Save-TimelineState, Update-FromTranscript,
-    Update-TimelineTranscripts, Remove-OldTimelineData, Update-ServiceGaps, Get-ServiceUsage, Send-Timeline, Update-TimelineMeter, Get-CloudActivity, Get-CloudAliases, Get-CallPoints, Get-TimelineWeights, Get-TranscriptWeights,
+    Update-TimelineTranscripts, Remove-OldTimelineData, Update-ServiceGaps, Get-ServiceUsage, Send-Timeline, Update-TimelineMeter, Get-CloudActivity, Get-CloudAliases, Get-CallPoints, Get-TimelineWeights,
     ConvertTo-TimelineDocument, Get-RoutinePromptRules, Get-RoutineAliases, Update-RoutinePrompts, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Format-TaskLine, Update-TaskLines, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows, Save-TimelineBlocks, Get-WeekStart, Get-PublishFrom, Send-TimelineArchive, Start-ContextRebuild, Get-TimelineView, Get-DuetCredit, Get-ListCost, Get-DuetCreditSummary, Get-DuetReadings, Save-DuetReading, Get-GuidanceFacts, Add-GuidanceEntry, Update-GuidanceVersions, Update-CloudGuidance, Update-SealedGuidance, Update-SealedEvals, Get-TimelineDays, Get-UsageHourly, Export-UsageHourly, Get-SealedFillCount

@@ -10,6 +10,7 @@
 // --week -1 is the credit week still running, -2 the one before. --said and --at, Duet's own "used" figure and when it
 // was shown, add the estimate up to that time and the ratio, as the collector's calibration would take it.
 import fs from "node:fs";
+import { modelRow } from "./model-row.mjs";
 import { args as readArgs, loadDoc } from "./page.mjs";
 
 const args = readArgs();
@@ -25,15 +26,13 @@ const from = current + (Number(args.week ?? -1) + 1) * WEEK, to = from + WEEK;
 const said = args.said != null ? Number(args.said) : null, saidAt = args.at ? Date.parse(args.at) / 1000 : null;
 if (said != null && !(saidAt >= from && saidAt < to)) throw new Error("--at must be a time with an offset inside the week");
 
-// List prices as the collector takes them (Get-ListCost): a model the table lacks is priced like its family's newest.
+// List prices as the collector takes them (Get-ListCost): a model the table lacks is priced like its family's newest
+// row by version number.
 const prices = weights.list_usd_per_million.models;
 const KINDS = ["input", "cache_write_5m", "cache_write_1h", "cache_read", "output"];
 function priceOf(model) {
-  const name = String(model).replace(/\[.*\]$/, "").replace(/-\d{8}$/, "");
-  if (prices[name]) return prices[name];
-  const fam = name.match(/^claude-([a-z]+)-/);
-  const near = fam ? Object.keys(prices).filter((k) => k.startsWith(`claude-${fam[1]}-`)).sort() : [];
-  return near.length ? prices[near.at(-1)] : null;
+  const key = modelRow(prices, model);
+  return key ? prices[key] : null;
 }
 const r2 = (n) => Math.round(n * 100) / 100;
 const add = (map, key, n) => map.set(key, (map.get(key) || 0) + n);
