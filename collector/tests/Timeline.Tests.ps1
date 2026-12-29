@@ -1069,6 +1069,47 @@ Describe 'Invoke-AiUsageTimeline' {
         Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $script:Now.AddMinutes(35) -Roots $roots -NoPublish
         Test-Path -LiteralPath $made | Should -Be $true
     }
+    It 'reads a session file for its cloud id once, and again only when it was written since' {
+        $dir = New-Dir; $sessions = Join-Path $dir 'sessions'
+        $file = Join-Path $sessions '101.json'
+        Write-Lines $file '{"sessionId":"sess-a","bridgeSessionId":"session_01First"}'
+        $was = [datetime]::new(2026, 10, 4, 9, 0, 0, [DateTimeKind]::Utc)
+        [IO.File]::SetLastWriteTimeUtc($file, $was)
+        $roots = @(@{ name = 'wsl'; path = (Join-Path $dir 'projects'); ok = $true })
+        $st = New-TimelineState
+        $note = { param($Roots) & (Get-Module Timeline) { Add-LiveBridges $args[0] $args[1] } $st $Roots }
+        # The session's transcript comes later than its file: what the file said is still put on it.
+        & $note $roots
+        $st = $st | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
+        $s = & (Get-Module Timeline) { Get-SessionRecord $args[0] 'sess-a' } $st
+        # Same length and time, other words: not read again.
+        [IO.File]::WriteAllText($file, '{"sessionId":"sess-a","bridgeSessionId":"session_01Other"}' + "`n")
+        [IO.File]::SetLastWriteTimeUtc($file, $was)
+        & $note $roots
+        $s.bridge | Should -Be 'session_01First'
+        # Written since: read.
+        [IO.File]::SetLastWriteTimeUtc($file, $was.AddMinutes(1))
+        & $note $roots
+        $s.bridge | Should -Be 'session_01Other'
+        # A root that is away keeps what is known; a file that is gone is forgotten.
+        & $note @(@{ name = 'wsl'; path = $null; ok = $false })
+        $st.bridge_files.Count | Should -Be 1
+        Remove-Item -LiteralPath $file
+        & $note $roots
+        $st.bridge_files.Count | Should -Be 0
+    }
+    It 'takes old rows out of the state hourly, not in every run' {
+        $dir = New-Dir
+        $config = [pscustomobject]@{ timeline = [pscustomobject]@{}; key = 'A' * 43; gistId = 'abc' }
+        $path = Join-Path $dir 'timeline-state.json'
+        $run = { param($Minutes) Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $script:Now.AddMinutes($Minutes) -Roots @() -Publish { }
+            (Read-TimelineState $path).trimmed - $script:Now.ToUnixTimeSeconds() }
+        (& $run 0) | Should -Be 0
+        (& $run 55) | Should -Be 0
+        # Due, but this run makes the document: it waits for one that does not.
+        (& $run 90) | Should -Be 0
+        (& $run 95) | Should -Be 5700
+    }
     It 'does not list every session and publish in one run, and holds a publish back once at most' {
         $dir = New-Dir
         $config = [pscustomobject]@{ timeline = [pscustomobject]@{}; key = 'A' * 43; gistId = 'abc' }

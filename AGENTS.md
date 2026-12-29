@@ -123,7 +123,7 @@ Session (`session` in `DIMS`, `week.html`) is a slice of its own, not a level un
 
 ### Keeping up, and saying so when not
 
-One collector run must finish inside the scheduled task's 3-minute limit, and the task never overlaps itself (`MultipleInstances IgnoreNew`). Cloud logs are fetched 16 at a time (read-only GETs) within what is left of the run's time; local transcripts within `budgetSeconds`. The document carries `pending_cloud` and `pending_files`, and `week.html` shows a notice above everything while either is above zero or `complete` is false, and nothing when caught up. Any new reader of logs must count what it left unread into one of those. Nothing here may call a model or spend allowance.
+One collector run must finish inside the scheduled task's 3-minute limit, and the task never overlaps itself (`MultipleInstances IgnoreNew`). Cloud logs are fetched 16 at a time (read-only GETs) within what is left of the run's time; local transcripts within `budgetSeconds`. The document carries `pending_cloud` and `pending_files`, and `week.html` shows a notice above everything while either is above zero or `complete` is false, and nothing when caught up. Any new reader of logs must count what it left unread into one of those. Listing every cloud session and making the document are the long stages, so one run never does both once the first has: [how the runs share the work](docs/agents-notes/collector.md). Nothing here may call a model or spend allowance.
 
 ### Calibrating the Duet credit by Duet's own figure
 
