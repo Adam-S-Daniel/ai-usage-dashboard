@@ -65,8 +65,13 @@ function Start-ContextRebuild($State) {
     foreach ($f in $State.files.Values) { $f.off = 0; $f.first = $false }
     # What the run summaries added went with the rows: they are read again too.
     if ($State.Contains('evals')) { $State.Remove('evals') }
-    # Their counters are of the files read since, and every one is read again.
-    if ($State.Contains('feed_shadow')) { $State.Remove('feed_shadow') }
+    # Their counters are of the files read since, and every one is read again. The record of the shadow step's comparison,
+    # which reading again cannot remake, and the time of the switch stay.
+    if ($State.Contains('feed_shadow')) {
+        $held = $State['feed_shadow']; $kept = @{}
+        foreach ($name in 'since', 'compared', 'differing', 'differing_identity', 'differing_entry', 'differing_rows', 'last_differing', 'switched') { if ($held.Contains($name)) { $kept[$name] = $held[$name] } }
+        $State['feed_shadow'] = $kept
+    }
     if ($State.Contains('usage_rejected')) { $State.Remove('usage_rejected') }
     if ($State.Contains('cloud')) { foreach ($c in $State.cloud.Values) { $c.cursor = $null; $c.sub_cursor = $null; $c.at = 0; $c.first = $false; $c.Remove('history'); $c.Remove('hist_cursor') } }
 }
@@ -1076,15 +1081,17 @@ function ConvertFrom-EvalSummary {
     @{ run = $id; session = $sid; location = $place; subject = $subject; target = $target; arm = $arm; latest = $latest; rows = @($rows.get_Values()) }
 }
 
-# ---------- the usage feed block, read beside the legacy parser (shadow) ----------
+# ---------- the usage feed block ----------
 # A summary may carry a top-level `usage_feed` block (docs/ports/usage-feed.md): the publisher's own statement of what
-# the file stands for, in the port's neutral words. Until the reader switches to it (skills-evals#1265, section 4.3),
-# Add-EvalSummary files only what ConvertFrom-EvalSummary reads, and Add-FeedShadow also reads the block, compares the
-# two and counts the files that differ. Nothing the page shows changes, and nothing here files a row.
-#   - ConvertFrom-UsageFeed: one file's text as what the block would add, in the shape ConvertFrom-EvalSummary returns
+# the file stands for, in the port's neutral words. A file with a feed block is filed from the block and its own fields
+# are not read; a file with none (or one that is no feed block) is read by ConvertFrom-EvalSummary as before
+# (skills-evals#1265, section 4.3).
+#   - ConvertFrom-UsageFeed: one file's text as what the block adds, in the shape ConvertFrom-EvalSummary returns
 #     (plus how each row is priced, the publisher's check and the readings). $null unless the text has a feed block.
-#   - Compare-FeedWithLegacy: the two results as '' (equal) or the first kind of difference.
-#   - Add-FeedShadow: the counters, in `$State.feed_shadow`, and the readings that wait for the meter (Test-FeedReadings).
+#   - Read-EvalFile: one file read once, by its block or else by its own fields.
+#   - Add-FeedCount: the counters, in `$State.feed_shadow`, and the readings that wait for the meter (Test-FeedReadings).
+#     The name is the shadow step's, which compared the two readers; its `compared` and `differing*` counts are kept
+#     as the record of that and no longer grow.
 
 $script:FeedBlockBytes = 16384
 $script:FeedTagKey = '^[a-z][a-z0-9_]{0,23}\z'
@@ -1095,7 +1102,6 @@ $script:FeedTimeFormats = [string[]]@("yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd'T'
 # The wider the window, the more of a reading's neighbors are found, and the longer one waits for a neighbor still to come.
 $script:FeedReadingWindow = 3600
 $script:FeedMaxPending = 500
-$script:FeedMaxExamples = 5
 $script:FeedWeights = $null
 
 # The weight table is read once per process: it is a file beside this module.
@@ -1384,35 +1390,8 @@ function ConvertFrom-UsageFeed {
     $out
 }
 
-# The kind of difference between what the legacy parser read from a summary and what its block says: '' when they
-# are the same, else the first of `identity` (the run, its session or where it ran, or that only one of them counts),
-# `entry` (what was tested and in which arm) and `rows` (a row's 5-minute bucket, record, model, five token counts,
-# calls, dollars or effort).
-function Compare-FeedWithLegacy($Legacy, $Feed) {
-    if (-not $Legacy -or -not $Feed -or -not $Feed.counted) { return 'identity' }
-    $place = if ($Legacy.session -or $Legacy.location -ceq 'cloud') { 'cloud' } else { '' }
-    if ([string]$Legacy.run -cne [string]$Feed.run -or [string]$Legacy.session -cne [string]$Feed.session -or $place -cne [string]$Feed.place) { return 'identity' }
-    $mine = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
-    foreach ($r in $Legacy.rows) { $mine["$($r.bucket)|$($r.role)|$($r.model)"] = $r }
-    $theirs = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
-    foreach ($r in $Feed.rows) { $theirs["$($r.bucket)|$($r.role)|$($r.model)"] = $r }
-    foreach ($r in $Feed.rows) {
-        if ([string]$r.subject -cne [string]$Legacy.subject -or [string]$r.target -cne [string]$Legacy.target -or [string]$r.arm -cne [string]$Legacy.arm) { return 'entry' }
-    }
-    if ($mine.Count -ne $theirs.Count) { return 'rows' }
-    foreach ($key in $mine.Keys) {
-        if (-not $theirs.ContainsKey($key)) { return 'rows' }
-        $a = $mine[$key]; $b = $theirs[$key]
-        if ([string]$a.effort -cne [string]$b.effort -or [long]$a.n -ne [long]$b.n) { return 'rows' }
-        for ($i = 0; $i -lt 5; $i++) { if ([long]$a.k[$i] -ne [long]$b.k[$i]) { return 'rows' } }
-        # Dollars are shared in floating point: the same figure is not always the same sum.
-        $x = [double]$a.usd; $y = [double]$b.usd
-        if ([Math]::Abs($x - $y) -gt 1e-9 * [Math]::Max(1.0, [Math]::Max([Math]::Abs($x), [Math]::Abs($y)))) { return 'rows' }
-    }
-    ''
-}
-
-# The counters, kept in the state beside the rows they check (and gone with them when the rows are read again).
+# The counters, kept in the state beside the rows they check (and gone with them when the rows are read again, but
+# for the record of the shadow step and of the switch: Start-ContextRebuild).
 function Get-FeedShadow($State) {
     $s = Get-Key $State 'feed_shadow'
     if ($s -isnot [Collections.IDictionary]) { $s = @{}; $State['feed_shadow'] = $s }
@@ -1420,8 +1399,8 @@ function Get-FeedShadow($State) {
         if ($null -eq $s[$name]) { $s[$name] = 0 }
     }
     # Under strict mode a key that is not there cannot be asked for as a property.
-    foreach ($name in 'since', 'last_differing') { if (-not $s.Contains($name)) { $s[$name] = $null } }
-    foreach ($name in 'examples', 'pending') { if ($s[$name] -isnot [Collections.IList]) { $s[$name] = @() } }
+    foreach ($name in 'since', 'last_differing', 'switched') { if (-not $s.Contains($name)) { $s[$name] = $null } }
+    if ($s['pending'] -isnot [Collections.IList]) { $s['pending'] = @() }
     # By the source's name (an `evalRuns` entry's `name`): the counted files, and how many of them were mismatched or not compared.
     if ($s['by_name'] -isnot [Collections.IDictionary]) { $s['by_name'] = @{} }
     $s
@@ -1437,44 +1416,56 @@ function Add-FeedByName($Shadow, [string]$FeedName, $Compare) {
     if ($Compare -ceq 'mismatched') { $c.mismatched++ } elseif ($Compare -cne 'match') { $c.not_compared++ }
 }
 
-# Reads the block of one file beside what the legacy parser made of it ($Legacy, $null when it made nothing) and counts.
-# Never files a row, and never fails the read of a file: a fault is counted and nothing else is said of it.
-function Add-FeedShadow {
-    param($State, [string]$Text, $Legacy, [long]$Now, [string]$FeedName, [switch]$ByNameOnly)
+# One file, read once: by its block where it has a feed block, else by the summary's own fields. `sum` is what the file
+# adds ($null for nothing), `block` the block's result ($null when the file was not read by a block) and `invalid` says
+# it names a block that is no feed block. A block that counts nothing (billing other than subscription), or one with
+# more rows than a file may add, leaves `sum` empty: the file's own fields are not asked instead. A fault in the block
+# reader is counted as `errors` and the file is read by its own fields, so that one fault neither stops a read nor
+# loses a file.
+function Read-EvalFile {
+    param($State, [string]$Text)
+    $invalid = $false; $fault = $false
+    # A file that does not name a block anywhere is the cheap case: a summary from before the publisher wrote one.
+    if ($Text.Contains('"usage_feed"')) {
+        try {
+            $block = ConvertFrom-UsageFeed -Text $Text
+            if ($block) {
+                $sum = if ($block.counted -and @($block.rows).Count -le $script:EvalMaxRows) { $block }
+                return @{ sum = $sum; block = $block; invalid = $false; fault = $false }
+            }
+            $invalid = $true
+        }
+        catch { $fault = $true; $s = Get-FeedShadow $State; $s.errors = [int]$s.errors + 1 }
+    }
+    @{ sum = (ConvertFrom-EvalSummary $Text); block = $null; invalid = $invalid; fault = $fault }
+}
+
+# What one file read by Read-EvalFile counts. Never files a row, and never fails the read of a file: a fault is counted
+# and nothing else is said of it. -ByNameOnly: only the count by source, for a file the whole counters have read already.
+function Add-FeedCount {
+    param($State, $Read, [long]$Now, [string]$FeedName, [switch]$ByNameOnly)
     try {
         $s = Get-FeedShadow $State
-        # Only the count by source, for a file the whole counters have read already.
+        $block = $Read.block
         if ($ByNameOnly) {
-            if (-not $Text.Contains('"usage_feed"')) { return }
-            $one = ConvertFrom-UsageFeed -Text $Text
-            if ($one -and $one.counted) { Add-FeedByName $s $FeedName $one.compare }
+            if ($block -and $block.counted) { Add-FeedByName $s $FeedName $block.compare }
             return
         }
-        # A file that does not name a block anywhere is the cheap case: a summary from before the publisher wrote one.
-        if (-not $Text.Contains('"usage_feed"')) { if ($Legacy) { $s.no_block++ }; return }
-        $feed = ConvertFrom-UsageFeed -Text $Text
-        if (-not $feed) { $s.invalid_block++; if ($Legacy) { $s.no_block++ }; return }
-        # A file neither side counts is the same either way and is not a comparison.
-        if (-not $feed.counted -and -not $Legacy) { return }
+        if (-not $block) {
+            if ($Read.invalid) { $s.invalid_block++ }
+            if ($Read.sum -and -not $Read.fault) { $s.no_block++ }
+            return
+        }
+        if (-not $block.counted) { return }
         if (-not $s.since) { $s.since = $Now }
-        $s.compared++
-        $why = Compare-FeedWithLegacy $Legacy $feed
-        if ($why) {
-            $s.differing++; $s["differing_$why"]++; $s.last_differing = $Now
-            if (@($s.examples).Count -lt $script:FeedMaxExamples) { $s.examples = @($s.examples) + @(@{ run = [string]$feed.run; kind = $why; at = $Now }) }
-        }
         # No publisher figure is a file that was not compared (the port's R11), though the result says nothing then.
-        if ($feed.counted) {
-            $s[$(switch ($feed.compare) { 'match' { 'matched' } 'mismatched' { 'mismatched' } default { 'not_compared' } })]++
-            if ($FeedName) { Add-FeedByName $s $FeedName $feed.compare }
-        }
+        $s[$(switch ($block.compare) { 'match' { 'matched' } 'mismatched' { 'mismatched' } default { 'not_compared' } })]++
+        if ($FeedName) { Add-FeedByName $s $FeedName $block.compare }
         # Readings wait for the meter to be read after them (Test-FeedReadings); an old one waits for nothing.
-        if ($feed.counted) {
-            foreach ($r in $feed.readings) {
-                if ($r.reader -cne 'cli' -or $r.meter -cnotin 'seven_day', 'seven_day_fable') { continue }
-                if (@($s.pending).Count -ge $script:FeedMaxPending) { break }
-                $s.pending = @($s.pending) + @(, @([long]$r.at, $(if ($r.meter -ceq 'seven_day') { 0 } else { 1 }), [double]$r.percent))
-            }
+        foreach ($r in $block.readings) {
+            if ($r.reader -cne 'cli' -or $r.meter -cnotin 'seven_day', 'seven_day_fable') { continue }
+            if (@($s.pending).Count -ge $script:FeedMaxPending) { break }
+            $s.pending = @($s.pending) + @(, @([long]$r.at, $(if ($r.meter -ceq 'seven_day') { 0 } else { 1 }), [double]$r.percent))
         }
     }
     catch { $held = Get-Key $State 'feed_shadow'; if ($held -is [Collections.IDictionary]) { $held['errors'] = [int]$held['errors'] + 1 } }
@@ -1518,8 +1509,7 @@ function Test-FeedReadings {
 }
 
 # The counters as the document says them: the numbers, when counting began and when a difference was last seen, and
-# how many readings still wait for the meter. The examples of a difference (a run's id) stay in the state. $null while
-# no file with a block has been read.
+# how many readings still wait for the meter. $null while no file with a block has been read.
 function Get-FeedCheck($State) {
     $s = Get-Key $State 'feed_shadow'
     if ($s -isnot [Collections.IDictionary] -or -not $s['since']) { return $null }
@@ -1605,16 +1595,17 @@ function Add-EvalSummary {
     # A byte-order mark is no part of the text: a folder's reader drops it, and git's bytes keep it.
     $Text = $Text.TrimStart([char]0xFEFF)
     $was = Get-Key $evals.paths $where
-    $sum = ConvertFrom-EvalSummary $Text
+    $read = Read-EvalFile $State $Text
+    $sum = $read.sum
     if (-not $sum) {
-        # A block the legacy parser has no result for is a difference too (an aggregate that carries one, say).
-        Add-FeedShadow -State $State -Text $Text -Legacy $null -Now $Now -FeedName $FeedName
+        Add-FeedCount -State $State -Read $read -Now $Now -FeedName $FeedName
         # No plan-billed trial as it now reads. Its own run's word takes back what the file stood for (billed
         # otherwise, an aggregate); another run's file here leaves the earlier run counted, and so does a text that
         # names no run (cut off half way, not JSON): nothing says the earlier run did not happen. A file that was not
         # counted at this path has nothing to take back, even where its run was counted from a path it has since left.
         if (-not $was) { return }
-        $run = Get-EvalRunId $Text
+        # A file read by its block is named by the block's group: nothing else of it is read.
+        $run = if ($read.block) { [string]$read.block.run } else { Get-EvalRunId $Text }
         if (-not $run) { return }
         if ((Get-EvalSlot $run $RelPath) -ceq [string]$was.s) { Remove-EvalPlace $State $where $From } else { $evals.paths.Remove($where) }
         return
@@ -1635,12 +1626,13 @@ function Add-EvalSummary {
             if ($was) { if ([string]$was.s -ceq $slot) { Remove-EvalPlace $State $where $From } else { $evals.paths.Remove($where) } }
             return
         }
-        # A new summary is read by its block too, and the two are compared; only the legacy result is filed. A summary
-        # filed in an earlier form is being filed again, not read for the first time.
-        if (-not $filed) { Add-FeedShadow -State $State -Text $Text -Legacy $sum -Now $Now -FeedName $FeedName }
+        # A summary filed in an earlier form is being filed again, not read for the first time.
+        if (-not $filed) { Add-FeedCount -State $State -Read $read -Now $Now -FeedName $FeedName }
         # A summary filed before the counters kept the source's name was counted already, as a whole and not by source:
         # by source it is counted once, now that the source is known.
-        elseif ($FeedName -and [int](Get-Key $filed 'f') -lt 3) { Add-FeedShadow -State $State -Text $Text -Legacy $null -Now $Now -FeedName $FeedName -ByNameOnly }
+        elseif ($FeedName -and [int](Get-Key $filed 'f') -lt 3) { Add-FeedCount -State $State -Read $read -Now $Now -FeedName $FeedName -ByNameOnly }
+        # When rows were first filed from a block: the legacy parser may go once no open week can hold a summary without one.
+        if ($read.block) { $counts = Get-FeedShadow $State; if (-not $counts.switched) { $counts.switched = $Now } }
         $sid = $sum.session
         if ($sid) {
             # A session no log has named yet still needs a record to be named by; the session list fills it in
@@ -1656,12 +1648,14 @@ function Add-EvalSummary {
         }
         $record = @{ t = [long]$sum.latest; r = @{}; f = $script:EvalForm }
         foreach ($row in $rows) {
+            # A block says what was tested row by row (a record's tags win over the group's); a summary, once for all.
+            $of = if ($row.Contains('subject')) { $row } else { $sum }
             # One entry for a run's role on one thing tested in one arm: a run tests several, and each row can then say which.
-            $aid = (Get-ShortHash "harness|$sid|$($sum.run)|$($row.role)|$($sum.subject)|$($sum.target)|$($sum.arm)").ToLowerInvariant()
+            $aid = (Get-ShortHash "harness|$sid|$($sum.run)|$($row.role)|$($of.subject)|$($of.target)|$($of.arm)").ToLowerInvariant()
             if (-not $State.agents.Contains($aid)) {
                 $State.agents[$aid] = @{ type = $row.role; desc = "$($row.role) $($sum.run)"; harness = $true }
-                if ($sum.target) { $State.agents[$aid]['subject'] = $sum.subject; $State.agents[$aid]['target'] = $sum.target }
-                if ($sum.arm) { $State.agents[$aid]['arm'] = $sum.arm }
+                if ($of.target) { $State.agents[$aid]['subject'] = $of.subject; $State.agents[$aid]['target'] = $of.target }
+                if ($of.arm) { $State.agents[$aid]['arm'] = $of.arm }
             }
             # Which source filed it, for the account export: the first to, since a run counts once wherever it sits, named
             # or not (a source with no name leaves the run in no feed, and a second source does not take it). The source
@@ -1673,6 +1667,9 @@ function Add-EvalSummary {
             $key = "$($row.bucket)|$sid|$aid|$($row.model)|$($row.effort)|0"
             Add-RowTokens $State $key $row.k ([int]$row.n)
             $record.r[$key] = @([long]$row.n) + $row.k
+            # The port leaves such a row unpriced where a transcript's would be guessed by family. Said on the record,
+            # and only of a row of this kind, so the row and every other record are stored as before.
+            if ($read.block -and $row.basis -ceq 'none') { if (-not $record.Contains('unpriced')) { $record['unpriced'] = @() }; $record.unpriced += $key }
             if ($row.usd -gt 0) {
                 $State.rows[$key]['usd'] = [double](Get-Key $State.rows[$key] 'usd') + [double]$row.usd
                 $record.r[$key] += [double]$row.usd
@@ -4028,6 +4025,10 @@ function ConvertTo-TimelineDocument {
         if ([long]$p[0] -ge $from) { break }
         if (-not $p[2] -and -not $began.Contains($p[1])) { $began[$p[1]] = [long]$p[0] }
     }
+    # Rows a usage feed block filed with no dollars for a model the table had no weights for (Add-EvalSummary).
+    $unpriced = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $summaries = Get-Key (Get-Key $State 'evals') 'runs'
+    if ($summaries) { foreach ($run in $summaries.get_Values()) { if ($run.Contains('unpriced')) { foreach ($key in @($run['unpriced'])) { $null = $unpriced.Add([string]$key) } } } }
     foreach ($key in $rowOrder) {
         $p = $key.Split('|')
         $t = [long]$p[0]
@@ -4072,7 +4073,8 @@ function ConvertTo-TimelineDocument {
         # no weights for the model) are priced from the dollars their summary records, at the table's dollars a
         # point: skills-evals' own rule (harness/allowance_points.py, `legacy_usd_per_point`), on the owner's word
         # (2026-12-08). The row says so by carrying those dollars in place 20, and all of it counts as assumed. Only a
-        # harness row keeps dollars; a transcript's row for such a model is priced like its family's, as ever.
+        # harness row keeps dollars; a transcript's row for such a model is priced like its family's, as ever. A row
+        # filed from a usage feed block with no dollars either is unpriced, never guessed by family (the port's R5).
         $priced = $null
         $usd = Get-Key $r 'usd'
         $rate = if ($usd -gt 0 -and -not $points.table) { Get-CallRate $Weights $t }
@@ -4080,6 +4082,7 @@ function ConvertTo-TimelineDocument {
             $priced = [Math]::Round([double]$usd, 6)
             $points = @{ points = [double]$usd / $rate; assumed = 1.0 }
         }
+        elseif ($unpriced.Contains($key) -and -not $points.table) { $points = @{ points = $null; assumed = $null } }
         # The five most used tools; MCP names keep only the server's tool part.
         $tools = @($r.tools.GetEnumerator() | Sort-Object -Property @{ e = { $_.Value }; Descending = $true }, @{ e = { $_.Key } } |
                 Select-Object -First 5 | ForEach-Object { , @(($_.Key -replace '^mcp__.*__', ''), [int]$_.Value) })
@@ -4158,8 +4161,8 @@ function ConvertTo-TimelineDocument {
                 ForEach-Object { , @($_.surface, @($_.times | Where-Object { $_ -ge $from -and $_ -lt $until }), @($_.skills | Select-Object -First 5), $_.id, @(@(Get-Key $_ 'repos') | Where-Object { $_ } | Select-Object -First 8), $checkedAt[$_.id]) })
         routines = @($Cloud.routines | Where-Object { $_.end -ge $from -and $_.start -lt $until -and -not ($_.id -and $logged.Contains([string]$_.id)) } | ForEach-Object { , @($_.start, $_.end, ($routineNames.triggers[[string](Get-Key $_ 'trigger')] ?? $(if ($RoutineAliases -and $RoutineAliases.ContainsKey([string]$_.name)) { $RoutineAliases[[string]$_.name] } else { $_.name })), $_.model, $_.usd) })
     }
-    # What the shadow reader of the usage feed block has counted (Add-FeedShadow): numbers and one time, kept for the
-    # page to show later. Nothing is said while no block has been read.
+    # What reading the usage feed blocks has counted (Add-FeedCount), with the shadow step's record: numbers and times,
+    # kept for the page to show later. Nothing is said while no block has been read.
     $check = Get-FeedCheck $State
     if ($check) { $doc['feed_check'] = $check }
     if ($DuetCredit) {
