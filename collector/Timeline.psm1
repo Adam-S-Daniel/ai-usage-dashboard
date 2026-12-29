@@ -1255,9 +1255,9 @@ function Get-FeedFields($Group, $Record) {
 }
 
 # Points on the all-models meter for five token counts (input, 5-minute write, 1-hour write, cache read, output) at the
-# weights of a model the table holds.
-function Get-FeedPoints($Weights, [string]$Key, [long[]]$Tokens) {
-    $row = $Weights.models[$Key]; $total = 0.0
+# weights of a model a table's `models` holds.
+function Get-FeedPoints($Models, [string]$Key, [long[]]$Tokens) {
+    $row = $Models[$Key]; $total = 0.0
     $kinds = 'input', 'cache_write_5m', 'cache_write_1h', 'cache_read', 'output'
     for ($i = 0; $i -lt 5; $i++) { $total += $Tokens[$i] / 1e6 * $row[$kinds[$i]].point }
     $total
@@ -1300,6 +1300,12 @@ function ConvertFrom-UsageFeed {
         compare = $null; reader_points = $null; publisher_points = $null; readings = @() }
     if (-not $out.counted) { return $out }
     $rows = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+    # The reader's table for the publisher's figure is the one in force when the run began (its earliest span start).
+    $began = $null
+    foreach ($record in $block['records']) {
+        foreach ($span in $record['spans']) { $a = ConvertTo-FeedMs $span[0]; if ($null -eq $began -or $a -lt $began) { $began = $a } }
+    }
+    $inForce = (Get-PricingTables $Weights).tables[(Get-TableIndex $Weights $(if ($null -ne $began) { [long][Math]::Floor($began / 1000.0) }))]
     $whole = 0.0; $unresolved = $false
     foreach ($record in $block['records']) {
         $fields = Get-FeedFields $groupTags $(if ($record.ContainsKey('tags')) { $record['tags'] })
@@ -1321,14 +1327,14 @@ function ConvertFrom-UsageFeed {
                 foreach ($c in $k) { $size += $c }
                 $cost = if ($u.ContainsKey('cost_usd')) { [double]$u['cost_usd'] } else { 0.0 }
                 $model = Get-ModelName $u['model']
-                $key = Resolve-ModelKey $Weights.models $model
-                # The publisher's own sum is over every entry, whole and unshared.
-                if ($key) { $whole += Get-FeedPoints $Weights $key $k } else { $unresolved = $true }
-                if ($size -gt 0 -or $cost -gt 0) { $parts.Add(@{ model = $model; k = $k; size = $size; cost = $cost; key = $key }) }
+                # The publisher's own sum is over every entry, whole and unshared, at that table's own rows only.
+                $key = Resolve-ModelKey $inForce['models'] $model
+                if ($key) { $whole += Get-FeedPoints $inForce['models'] $key $k } else { $unresolved = $true }
+                if ($size -gt 0 -or $cost -gt 0) { $parts.Add(@{ model = $model; k = $k; size = $size; cost = $cost }) }
             }
         }
         elseif ($record.ContainsKey('cost_usd') -and [double]$record['cost_usd'] -gt 0 -and [long]$record['calls'] -gt 0) {
-            $parts.Add(@{ model = ''; k = [long[]]::new(5); size = 0L; cost = [double]$record['cost_usd']; key = $null })
+            $parts.Add(@{ model = ''; k = [long[]]::new(5); size = 0L; cost = [double]$record['cost_usd'] })
         }
         # Most tokens first, then the name in ordinal order (a stable insertion sort of at most 8).
         for ($i = 1; $i -lt $parts.Count; $i++) {
@@ -1352,7 +1358,7 @@ function ConvertFrom-UsageFeed {
                 $at = "$bucket|$($record['id'])|$($part.model)"
                 if (-not $rows.ContainsKey($at)) {
                     $rows[$at] = @{ bucket = $bucket; role = [string]$record['id']; model = $part.model; effort = $fields.effort; subject = $fields.subject; target = $fields.target; arm = $fields.arm
-                        n = 0L; k = [long[]]::new(5); usd = 0.0; basis = 'none'; points = $null; assumed = $null; key = $part.key; paid = ($part.cost -gt 0) }
+                        n = 0L; k = [long[]]::new(5); usd = 0.0; basis = 'none'; points = $null; assumed = $null; paid = ($part.cost -gt 0) }
                 }
                 $rows[$at].n += $n[$i]; $rows[$at].usd += $usd
                 for ($j = 0; $j -lt 5; $j++) { $rows[$at].k[$j] += $got[$j] }
@@ -1360,17 +1366,20 @@ function ConvertFrom-UsageFeed {
             }
         }
     }
+    # A row is priced at the time of its own bucket, and from tokens only where a table has the model's own row.
     foreach ($row in $rows.Values) {
-        if ($row.key) { $row.basis = 'tokens'; $row.points = Get-FeedPoints $Weights $row.key $row.k }
-        elseif ($row.paid) { $row.basis = 'dollars'; $row.points = [double]$row.usd / [double]$Weights.usd_per_point; $row.assumed = 1.0 }
+        $found = Resolve-CallModel $Weights $row.model (Get-TableIndex $Weights $row.bucket)
+        $row.key = if (-not $found.guessed) { $found.key }
+        if ($row.key) { $row.basis = 'tokens'; $row.points = Get-FeedPoints (Get-PricingTables $Weights).tables[$found.index]['models'] $row.key $row.k }
+        elseif ($row.paid) { $row.basis = 'dollars'; $row.points = [double]$row.usd / (Get-CallRate $Weights $row.bucket); $row.assumed = 1.0 }
     }
     $out.rows = @($rows.Values | Sort-Object { $_.bucket }, { $_.role }, { $_.model })
-    # The publisher's own figure (R11): compared only with every entry's own weights in the reader's table, at one table.
+    # The publisher's own figure (R11): compared only with every entry's own weights in the table in force, at that table.
     if ($block.ContainsKey('publisher')) {
         $theirs = [double]$block['publisher']['token_points']
         $out.publisher_points = $theirs
         $out.compare = 'not_compared'
-        if ($block['publisher']['table'] -ceq [string]$Weights.id -and -not $unresolved) {
+        if ($block['publisher']['table'] -ceq [string]$inForce['id'] -and -not $unresolved) {
             $out.reader_points = $whole
             $out.compare = if ([Math]::Abs($whole - $theirs) -gt 0.001 * [Math]::Max($whole, $theirs)) { 'mismatched' } else { 'match' }
         }
@@ -3580,19 +3589,118 @@ function Get-FamilyNewestKey($Table, [string]$Model) {
     $best
 }
 
-# Points (% of the weekly allowance) for one row's tokens, and the share of them that rests on assumed weights.
-# $null points when the model has no weights. `table` says the weights are the model's own, not its family's.
-function Get-CallPoints {
-    param($Weights, [string]$Model, [long[]]$Tokens)
-    $key = Resolve-ModelKey $Weights.models $Model
-    $guessed = $false
-    if (-not $key) {
-        # A model the table lacks is priced like its family's, and all of it counts as assumed.
-        $key = Get-FamilyNewestKey $Weights.models $Model
-        $guessed = [bool]$key
+# ---------- weight tables by time ----------
+# The weights file lists every accepted table with the instant it prices from (claude-plan-usage-estimator's index).
+# A call is priced at the table in force at its time; a model that table lacks takes the earliest later table that has
+# the model's own row; only then a guess by family, on the table in force.
+
+# An instant as UTC ticks. It must name its zone; -Zulu asks for the `Z` form, as an index's `effective` is written.
+# (ConvertFrom-Json turns such a string into a DateTime: of kind Utc for `Z`, Local for an offset.)
+function ConvertTo-InstantTicks($Value, [switch]$Zulu) {
+    if ($Value -is [datetime]) {
+        if ($Value.Kind -eq [DateTimeKind]::Unspecified -or ($Zulu -and $Value.Kind -ne [DateTimeKind]::Utc)) { throw [ArgumentException]::new('table index: not a UTC instant') }
+        return $Value.ToUniversalTime().Ticks
     }
-    $row = if ($key) { $Weights.models[$key] }
-    if (-not $row) { return @{ points = $null; assumed = $null; table = $false } }
+    $zone = if ($Zulu) { 'Z' } else { '(Z|[+-]\d{2}:\d{2})' }
+    if ($Value -isnot [string] -or $Value -cnotmatch "^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,7})?)?$zone\z") { throw [ArgumentException]::new('table index: not a UTC instant') }
+    [datetimeoffset]::Parse($Value, [cultureinfo]::InvariantCulture).UtcTicks
+}
+
+# When each entry of an index starts, in UTC ticks. Throws unless ids are unique, every rate is above zero and the
+# instants strictly increase.
+function Get-TableStarts([object[]]$Entries) {
+    if (-not $Entries.Count) { throw [ArgumentException]::new('table index: no tables') }
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $starts = [long[]]::new($Entries.Count)
+    for ($i = 0; $i -lt $Entries.Count; $i++) {
+        $e = $Entries[$i]
+        $id = $e['id']; $rate = $e['usd_per_point']
+        if ($id -isnot [string] -or -not $id -or -not $seen.Add($id)) { throw [ArgumentException]::new('table index: ids must be unique strings') }
+        if (-not ($rate -is [double] -or $rate -is [long] -or $rate -is [int] -or $rate -is [decimal]) -or -not ([double]$rate -gt 0) -or [double]::IsInfinity([double]$rate)) { throw [ArgumentException]::new('table index: usd_per_point must be above zero') }
+        $starts[$i] = ConvertTo-InstantTicks $e['effective'] -Zulu
+        if ($i -and $starts[$i] -le $starts[$i - 1]) { throw [ArgumentException]::new('table index: effective instants must strictly increase') }
+    }
+    , $starts
+}
+
+# The id of the table that prices $Instant by an index document (the estimator's table_for): the last entry whose
+# `effective` is not after it. Throws for a bad index, an instant with no zone and one before the first entry.
+function Get-TableFor($Index, $Instant) {
+    if ($Index['schema'] -ne 1) { throw [ArgumentException]::new('table index: unsupported schema') }
+    $entries = @($Index['tables'])
+    foreach ($e in $entries) {
+        if ($e -isnot [Collections.IDictionary] -or (@($e.get_Keys() | Sort-Object) -join ',') -cne 'effective,id,usd_per_point') { throw [ArgumentException]::new('table index: an entry has exactly id, effective and usd_per_point') }
+    }
+    $starts = Get-TableStarts $entries
+    $ticks = ConvertTo-InstantTicks $Instant
+    for ($i = $entries.Count - 1; $i -ge 0; $i--) { if ($starts[$i] -le $ticks) { return [string]$entries[$i]['id'] } }
+    throw [ArgumentException]::new('table index: the instant is before the first table')
+}
+
+# The tables of a weights file, oldest first, with their starts and the resolutions made so far. Worked out once for a
+# weights object and kept on it. Weights with no `tables` are one table for all time.
+function Get-PricingTables($Weights) {
+    $held = $Weights['by_time']
+    if ($null -ne $held) { return $held }
+    if ($Weights.Contains('tables')) { $tables = @($Weights['tables']); $starts = Get-TableStarts $tables }
+    else { $tables = @(@{ id = $Weights['id']; usd_per_point = $Weights['usd_per_point']; models = $Weights['models'] }); $starts = [long[]]::new(1) }
+    $held = @{ tables = $tables; starts = $starts; resolved = @{} }
+    $Weights['by_time'] = $held
+    $held
+}
+
+# The place of the table in force at $At (epoch seconds); with no time, the newest. Before the first, the first.
+function Get-TableIndex($Weights, [Nullable[long]]$At) {
+    $p = Get-PricingTables $Weights
+    $i = $p.tables.Count - 1
+    if ($null -ne $At -and $i) {
+        $ticks = 621355968000000000L + [long]$At * 10000000L
+        while ($i -gt 0 -and $p.starts[$i] -gt $ticks) { $i-- }
+    }
+    $i
+}
+
+# Which table and row price a model while the table at $InForce is in force: @{ index; key; guessed }, with a $null
+# key when nothing does. Resolved once for each model and table, not for each row.
+function Resolve-CallModel($Weights, [string]$Model, [int]$InForce) {
+    $p = Get-PricingTables $Weights
+    $at = "$InForce|$Model"
+    $hit = $p.resolved[$at]
+    if ($null -ne $hit) { return $hit }
+    $hit = @{ index = $InForce; key = $null; guessed = $false }
+    for ($i = $InForce; $i -lt $p.tables.Count; $i++) {
+        $key = Resolve-ModelKey $p.tables[$i]['models'] $Model
+        if ($key) { $hit.index = $i; $hit.key = $key; break }
+    }
+    if (-not $hit.key) {
+        $hit.key = Get-FamilyNewestKey $p.tables[$InForce]['models'] $Model
+        $hit.guessed = [bool]$hit.key
+    }
+    $p.resolved[$at] = $hit
+    $hit
+}
+
+# The dollars one point is worth at the table in force at $At.
+function Get-CallRate($Weights, [Nullable[long]]$At) { [double](Get-PricingTables $Weights).tables[(Get-TableIndex $Weights $At)]['usd_per_point'] }
+
+# Points (% of the weekly allowance) for one row's tokens at the time of its call ($At, epoch seconds; with none, the
+# newest table), and the share of them that rests on assumed weights. $null points when the model has no weights.
+# `table` says the weights are the model's own, not its family's; `index` is the place of the table they came from.
+function Get-CallPoints {
+    param($Weights, [string]$Model, [long[]]$Tokens, [Nullable[long]]$At)
+    # A document prices tens of thousands of rows: what is already worked out is read here, without a function call.
+    $p = $Weights['by_time'] ?? (Get-PricingTables $Weights)
+    $i = $p.tables.Count - 1
+    if ($null -ne $At -and $i) {
+        $ticks = 621355968000000000L + $At * 10000000L
+        while ($i -gt 0 -and $p.starts[$i] -gt $ticks) { $i-- }
+    }
+    $found = $p.resolved["$i|$Model"] ?? (Resolve-CallModel $Weights $Model $i)
+    $key = $found.key
+    # A model no table has is priced like its family's, and all of it counts as assumed.
+    $guessed = $found.guessed
+    $row = if ($key) { $p.tables[$found.index]['models'][$key] }
+    if (-not $row) { return @{ points = $null; assumed = $null; table = $false; index = $found.index } }
     $kinds = 'input', 'cache_write_5m', 'cache_write_1h', 'cache_read', 'output'
     $total = 0.0; $assumed = 0.0
     for ($i = 0; $i -lt 5; $i++) {
@@ -3600,7 +3708,7 @@ function Get-CallPoints {
         $total += $p
         if ($row[$kinds[$i]].basis -eq 'assumed') { $assumed += $p }
     }
-    @{ points = $total; assumed = $(if ($guessed) { 1.0 } elseif ($total -gt 0) { $assumed / $total } else { 0.0 }); table = -not $guessed }
+    @{ points = $total; assumed = $(if ($guessed) { 1.0 } elseif ($total -gt 0) { $assumed / $total } else { 0.0 }); table = -not $guessed; index = $found.index }
 }
 
 function Get-SessionSurface($Session) {
@@ -3849,6 +3957,9 @@ function ConvertTo-TimelineDocument {
     # Sessions whose own log is counted here (a row of their own, or a difference the service counted): a ledger run of
     # one of these would count it twice. Calls an eval harness made beside a session are not its log.
     $logged = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    # The document names the newest table that prices anything in it: the one in force at its time (a sealed week, at
+    # its end), or a later one a row or span borrowed a model from.
+    $newest = Get-TableIndex $Weights ([Math]::Min($Now.ToUnixTimeSeconds(), $until - 1))
     # Duet's rows and spans, to be marked once all are known.
     $duet = [Collections.Generic.List[object]]::new()
     $isDuet = { param([int]$i) $DuetCredit -and $sessions[$i].surface -eq 'duet' }
@@ -3956,7 +4067,8 @@ function ConvertTo-TimelineDocument {
         if (-not $models.Contains($p[3])) { $models.Add($p[3]) }
         if (-not $efforts.Contains($p[4])) { $efforts.Add($p[4]) }
         $tokens = [long[]]@($r.k)
-        $points = Get-CallPoints -Weights $Weights -Model $p[3] -Tokens $tokens
+        $points = Get-CallPoints -Weights $Weights -Model $p[3] -Tokens $tokens -At $t
+        if ($null -ne $points.points -and $points.index -gt $newest) { $newest = $points.index }
         # An eval role's calls that the table cannot price from tokens (no token counts were kept, or the table has
         # no weights for the model) are priced from the dollars their summary records, at the table's dollars a
         # point: skills-evals' own rule (harness/allowance_points.py, `legacy_usd_per_point`), on the owner's word
@@ -3965,9 +4077,10 @@ function ConvertTo-TimelineDocument {
         # filed from a usage feed block with no dollars either is unpriced, never guessed by family (the port's R5).
         $priced = $null
         $usd = Get-Key $r 'usd'
-        if ($usd -gt 0 -and -not $points.table -and [double]$Weights.usd_per_point -gt 0) {
+        $rate = if ($usd -gt 0 -and -not $points.table) { Get-CallRate $Weights $t }
+        if ($rate -gt 0) {
             $priced = [Math]::Round([double]$usd, 6)
-            $points = @{ points = [double]$usd / [double]$Weights.usd_per_point; assumed = 1.0 }
+            $points = @{ points = [double]$usd / $rate; assumed = 1.0 }
         }
         elseif ($unpriced.Contains($key) -and -not $points.table) { $points = @{ points = $null; assumed = $null } }
         # The five most used tools; MCP names keep only the server's tool part.
@@ -4009,8 +4122,10 @@ function ConvertTo-TimelineDocument {
                 if ($DuetCredit -and (Get-SessionSurface $State.sessions[$sid]) -eq 'duet') { $duet.Add(@{ t = [long]$seg[0]; usd = (Get-ListCost -Weights $Weights -Model ([string](Get-Key $g 'model')) -Tokens ([long[]]@([long]$seg[2], [long]$seg[3], 0, [long]$seg[4], [long]$seg[5]))); list = $null; i = $duet.Count }) }
                 continue
             }
-            $points = (Get-CallPoints -Weights $Weights -Model ([string](Get-Key $g 'model')) -Tokens ([long[]]@([long]$seg[2], [long]$seg[3], 0, [long]$seg[4], [long]$seg[5]))).points
+            $priced = Get-CallPoints -Weights $Weights -Model ([string](Get-Key $g 'model')) -Tokens ([long[]]@([long]$seg[2], [long]$seg[3], 0, [long]$seg[4], [long]$seg[5])) -At ([long]$seg[0])
+            $points = $priced.points
             if ($null -eq $points -or $points -le 0) { continue }
+            if ($priced.index -gt $newest) { $newest = $priced.index }
             $at = & $place $sid
             $null = $logged.Add($sid)
             if (& $isDuet $at) { $duet.Add(@{ t = [long]$seg[0]; usd = (Get-ListCost -Weights $Weights -Model ([string](Get-Key $g 'model')) -Tokens ([long[]]@([long]$seg[2], [long]$seg[3], 0, [long]$seg[4], [long]$seg[5]))); list = $gaps; i = $gaps.Count }) }
@@ -4032,10 +4147,11 @@ function ConvertTo-TimelineDocument {
             $meter.Add(@($times[$i], $m[0], $m[1], $m[2])); $kept = $times[$i]
         }
     }
+    $named = (Get-PricingTables $Weights).tables[$newest]
     $doc = [ordered]@{
         schema = 1; generated_at = $Now.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); from = $from
         pending_cloud = [int](Get-Key $State 'cloud_pending') + [int](Get-Key $State 'cloud_unguided'); pending_files = [int](Get-Key $State 'files_pending')
-        weights = $Weights.id; usd_per_point = $Weights.usd_per_point; complete = $Complete
+        weights = $named['id']; usd_per_point = $named['usd_per_point']; complete = $Complete
         roots = @($Roots | ForEach-Object { [ordered]@{ name = $_.name; ok = [bool]$_.ok } })
         meter = @($meter); sessions = @($sessions); agents = @($agents); models = @($models); efforts = @($efforts); rows = @($rows)
         context_windows = $ContextWindows
@@ -4388,11 +4504,33 @@ function Get-UsageHourly {
         if ($src) { return $SourceNames[$src] }
         [string]$Mark['feed']
     }
+    $from = Get-PublishFrom $Now $Days
+    # The `tables` spans: the place of the table a reader must use from a time on. One starts at the file's start, one at
+    # each later effective time it covers, and one at the first hour that holds a row borrowed from a later table (the
+    # lender holds every row of the table in force unchanged: tools/build-weights.mjs checks it).
+    $spans = @{ $from = (Get-TableIndex $Weights $from) }
+    $mark = { param([long]$t, [int]$i) if (-not $spans.ContainsKey($t) -or $spans[$t] -lt $i) { $spans[$t] = $i } }
+    $pricing = Get-PricingTables $Weights
+    for ($i = 1; $i -lt $pricing.tables.Count; $i++) {
+        $start = [long](($pricing.starts[$i] - 621355968000000000L) / 10000000L)
+        if ($start -gt $from -and $start -le $Now.ToUnixTimeSeconds()) { & $mark $start $i }
+    }
+    $models = @(Get-Key $Doc 'models')
+    $lent = @{}  # by table in force and model: the place of the table the row is priced at
     foreach ($r in $Doc.rows) {
         $points = $r[11]
         if ($null -eq $points) { continue }
         if ($r.Count -gt 19 -and $null -ne $r[19]) { continue }
         $hour = [long]$r[0] - [long]$r[0] % 3600
+        if ($pricing.tables.Count -gt 1 -and [int]$r[3] -lt $models.Count) {
+            $inForce = Get-TableIndex $Weights ([long]$r[0])
+            $at = "$inForce|$($r[3])"
+            if (-not $lent.ContainsKey($at)) {
+                $found = Resolve-CallModel $Weights ([string]$models[[int]$r[3]]) $inForce
+                $lent[$at] = $(if ($found.key) { [int]$found.index } else { $inForce })
+            }
+            if ($lent[$at] -gt $inForce) { & $mark $hour $lent[$at] }
+        }
         $logged[$hour] = [double]$logged[$hour] + [double]$points
         $ai = [int]$r[2]
         if ($ai -ge 0 -and $AgentFeeds.ContainsKey($ai)) {
@@ -4401,18 +4539,18 @@ function Get-UsageHourly {
             if ($null -ne $by) { $by[$hour] = [double]$by[$hour] + [double]$points }
         }
     }
-    # Cloud routine runs: [start, end, name, model, usd].
-    if ([double]$Weights.usd_per_point -gt 0) {
-        foreach ($run in @(Get-Key $Doc 'routines')) {
-            if ($null -eq $run -or $null -eq $run[4]) { continue }
-            $points = [double]$run[4] / [double]$Weights.usd_per_point
-            $first = [long]$run[0] - [long]$run[0] % 300
-            $n = [int][Math]::Min(288, [Math]::Max(1, [Math]::Ceiling(([long]$run[1] - $first) / 300.0)))
-            for ($k = 0; $k -lt $n; $k++) {
-                $t = $first + 300L * $k
-                $hour = $t - $t % 3600
-                $logged[$hour] = [double]$logged[$hour] + $points / $n
-            }
+    # Cloud routine runs: [start, end, name, model, usd], at the rate of the table in force when each began.
+    foreach ($run in @(Get-Key $Doc 'routines')) {
+        if ($null -eq $run -or $null -eq $run[4]) { continue }
+        $rate = Get-CallRate $Weights ([long]$run[0])
+        if (-not ($rate -gt 0)) { continue }
+        $points = [double]$run[4] / $rate
+        $first = [long]$run[0] - [long]$run[0] % 300
+        $n = [int][Math]::Min(288, [Math]::Max(1, [Math]::Ceiling(([long]$run[1] - $first) / 300.0)))
+        for ($k = 0; $k -lt $n; $k++) {
+            $t = $first + 300L * $k
+            $hour = $t - $t % 3600
+            $logged[$hour] = [double]$logged[$hour] + $points / $n
         }
     }
     $iso = { param([long]$t) [datetimeoffset]::FromUnixTimeSeconds($t).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ') }
@@ -4425,10 +4563,15 @@ function Get-UsageHourly {
         $out[$name] = [ordered]@{ files = [int](Get-Key $c 'files'); mismatched = [int](Get-Key $c 'mismatched'); not_compared = [int](Get-Key $c 'not_compared')
             sealed_weeks = $SealedWeeks; by_hour = (& $hours $feeds[$name]) }
     }
-    $from = Get-PublishFrom $Now $Days
+    $current = -1
+    $tables = @(foreach ($t in @($spans.Keys | Sort-Object)) {
+            if ($spans[$t] -le $current) { continue }
+            $current = $spans[$t]
+            [ordered]@{ id = [string]$pricing.tables[$current]['id']; usd_per_point = [double]$pricing.tables[$current]['usd_per_point']; from = (& $iso $t) }
+        })
     [ordered]@{
         schema = 1; generated_at = & $iso $Now.ToUnixTimeSeconds()
-        tables = @([ordered]@{ id = [string]$Weights.id; usd_per_point = [double]$Weights.usd_per_point; from = (& $iso $from) })
+        tables = $tables
         from = & $iso $from; to = & $iso $Now.ToUnixTimeSeconds(); complete = [bool]$Doc.complete
         logged = (& $hours $logged); feeds = $out
         readings = [ordered]@{ compared = [int](Get-Key $shadow 'readings_checked'); disagree = [int](Get-Key $shadow 'readings_apart') }

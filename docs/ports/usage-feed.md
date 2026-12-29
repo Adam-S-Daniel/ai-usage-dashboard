@@ -143,7 +143,9 @@ added to that row's `cache_write_5m`, which prices it the same way.
 
 **R5. Pricing.** Each `usage` entry is priced on its own:
 
-1. **From tokens, when the reader's weight table has the model's own weights.** The estimator's model resolution
+1. **From tokens, when the reader's weight table has the model's own weights.** A reader with dated tables takes the one
+   in force at the time a share is filed at, or, for a model that one lacks, the earliest later table that has it. The
+   estimator's model resolution
    decides: an exact match, else the longest table key the model starts with, case-insensitively (so a date or bracket
    suffix still resolves). **A guess by family does not count as having the weights**, and a reader that guesses for
    its transcripts must not for a feed entry. The price is in points on the all-models meter: `tokens / 1,000,000 *
@@ -205,7 +207,8 @@ not keep needs no new version.
 **R11. The publisher's own figure.** `publisher.token_points` is the publisher's own sum of points for the block's
 `usage` entries, unscaled, over the all-models meter at its own table `publisher.table`, taken over the entries that
 table prices. It is never displayed. When the block counts (R2), its `publisher.table` equals the id of the reader's
-weight table, and the reader's table knows the model of every `usage` entry in the block (R5.1, so no entry is priced
+weight table (with dated tables, the one in force at the block's earliest span start, and no later one), and that
+table knows the model of every `usage` entry in the block (R5.1, so no entry is priced
 by R5.2 or R5.3), the reader compares its own sum of every entry's points, taken whole and not shared, with
 `token_points`. The file counts as **mismatched** when the two differ by more than 0.1% of the larger. Otherwise,
 and when there is no `publisher`, the file is **not compared**. This checks the port at no cost on every run.
