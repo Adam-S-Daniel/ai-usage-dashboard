@@ -109,6 +109,68 @@ Describe 'Update-FromTranscript' {
     }
 }
 
+Describe 'A count that is not a whole non-negative number' {
+    BeforeAll {
+        # The line New-Call makes, with one count of its usage replaced.
+        function New-BadCall($Value, $Request = 'req_1', $Output = 100, $Tool) {
+            $e = (New-Call -Request $Request -Output $Output -Tool $Tool) | ConvertFrom-Json -AsHashtable -Depth 20
+            $e.message.usage.input_tokens = $Value
+            ConvertTo-Line $e
+        }
+    }
+    It 'leaves out that one call and goes on with the file, counting it' {
+        foreach ($bad in $true, -1, '5') {
+            $file = Join-Path (New-Dir) 'session-aaaa.jsonl'
+            Write-Lines $file (New-BadCall $bad), (New-Call -Request 'req_2')
+            $st = New-TimelineState
+            Update-FromTranscript -State $st -Path $file -Root 'windows'
+            (Get-OnlyRow $st).n | Should -Be 1
+            $st.seen.Contains('req_1') | Should -Be $false
+            $st.usage_rejected | Should -Be 1
+        }
+    }
+    It 'counts a request in full from a later good line of it' {
+        $file = Join-Path (New-Dir) 'session-aaaa.jsonl'
+        Write-Lines $file (New-BadCall -1 -Output 40), (New-Call -Output 100)
+        $st = New-TimelineState
+        Update-FromTranscript -State $st -Path $file -Root 'windows'
+        (Get-OnlyRow $st).n | Should -Be 1
+        ((Get-OnlyRow $st).k -join ',') | Should -Be '10,20,30,1000,100'
+    }
+    It 'keeps what it has when a later line of a counted request is bad' {
+        $file = Join-Path (New-Dir) 'session-aaaa.jsonl'
+        Write-Lines $file (New-Call -Output 40), (New-BadCall -1 -Output 100 -Tool 'Bash')
+        $st = New-TimelineState
+        Update-FromTranscript -State $st -Path $file -Root 'windows'
+        ((Get-OnlyRow $st).k -join ',') | Should -Be '10,20,30,1000,40'
+        (Get-OnlyRow $st).tools['Bash'] | Should -Be 1
+        $st.usage_rejected | Should -Be 1
+    }
+    It 'counts an advisor call once, from the first line that has it right' {
+        $line = { param($Value) $e = (New-Call) | ConvertFrom-Json -AsHashtable -Depth 20
+            $e.message.usage.iterations = @(@{ type = 'advisor_message'; model = 'claude-fable-5-2'; input_tokens = $Value; output_tokens = 6 })
+            ConvertTo-Line $e }
+        $file = Join-Path (New-Dir) 'session-aaaa.jsonl'
+        Write-Lines $file (& $line -5), (& $line 5), (& $line 5)
+        $st = New-TimelineState
+        Update-FromTranscript -State $st -Path $file -Root 'windows'
+        $st.rows.Count | Should -Be 2
+        $advisor = @($st.rows.Keys | Where-Object { $_.EndsWith('|advisor') })
+        $advisor.Count | Should -Be 1
+        $st.rows[$advisor[0]].n | Should -Be 1
+        ($st.rows[$advisor[0]].k -join ',') | Should -Be '5,0,0,0,6'
+        $st.usage_rejected | Should -Be 1
+    }
+    It 'warns once in a run, with the number alone' {
+        $dir = New-Dir; $projects = Join-Path $dir 'projects'
+        Write-Lines (Join-Path $projects 'p/session-aaaa.jsonl') (New-BadCall -1), (New-BadCall -1 -Request 'req_2'), (New-Call -Request 'req_3')
+        $config = [pscustomobject]@{ timeline = [pscustomobject]@{}; key = 'A' * 43; gistId = 'abc' }
+        $roots = @(@{ name = 'windows'; path = $projects; ok = $true })
+        Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $script:Now -Roots $roots -Publish { } -WarningVariable said -WarningAction SilentlyContinue
+        @($said | ForEach-Object { "$_" }) | Should -Be 'timeline: 2 usage records with a bad token count were left out'
+    }
+}
+
 Describe 'Context size' {
     It 'keeps the largest and the latest prompt size per row, by time and not by reading order' {
         $dir = New-Dir; $file = Join-Path $dir 'session-aaaa.jsonl'
@@ -320,22 +382,55 @@ Describe 'Get-CallPoints' {
         $r = Get-CallPoints -Weights $w -Model 'claude-x[1m]' -Tokens ([long[]]@(1000000, 0, 0, 0, 1000000))
         $r.points | Should -Be 4
         $r.assumed | Should -Be 0.25
+        # A longer name is the row it starts with, its own weights; one that starts with no row and has no family row is unpriced.
         $near = Get-CallPoints -Weights $w -Model 'claude-x-9' -Tokens ([long[]]@(0, 0, 0, 0, 1000000))
-        $near.points | Should -Be $null
+        $near.points | Should -Be 3
+        $near.table | Should -Be $true
+        (Get-CallPoints -Weights $w -Model 'claude-y-9' -Tokens ([long[]]@(0, 0, 0, 0, 1000000))).points | Should -Be $null
         (Get-CallPoints -Weights @{ models = @{ 'claude-x-1' = $w.models['claude-x'] } } -Model 'claude-x-9' -Tokens ([long[]]@(0, 0, 0, 0, 1000000))).assumed | Should -Be 1
         (Get-CallPoints -Weights $w -Model 'other' -Tokens ([long[]]@(1, 0, 0, 0, 0))).points | Should -Be $null
     }
-    It 'prices what a transcript logged on Claude 5.6 like 5.5, all of it assumed, until the guidance test ends' {
+    It 'prices what a transcript logged on Claude 5.6 at the table''s own 5.6 weights' {
+        $st = New-TimelineState
+        $st.sessions['s'] = @{ title = 't'; title_rank = 0; entrypoint = 'cli'; thread = $false; remote = $false; repo = $null; branch = $null; root = 'windows'; prs = @(); project = $null; scheduled = $false }
+        $now = [datetimeoffset]'2026-12-29T12:00:00Z'
+        $t = $now.ToUnixTimeSeconds() - 3600
+        $st.rows["$t|s||claude-opus-5-6||0"] = @{ n = 1; k = @(10, 20, 30, 40, 50); tools = @{}; skills = @() }
         $w = Get-TimelineWeights
-        $held = Get-TranscriptWeights $w
+        $doc = ConvertTo-TimelineDocument -State $st -Weights $w -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now $now
+        $own = $w.models['claude-opus-5-6']
+        $want = (10 * $own.input.point + 20 * $own.cache_write_5m.point + 30 * $own.cache_write_1h.point + 40 * $own.cache_read.point + 50 * $own.output.point) / 1e6
+        [math]::Abs($doc.rows[0][11] - $want) | Should -BeLessThan 1e-12
+    }
+    It 'resolves a name without regard to case and by its longest table key before it guesses by family' {
+        $row = { param($x) $r = @{}; foreach ($k in 'input', 'cache_write_5m', 'cache_write_1h', 'cache_read', 'output') { $r[$k] = @{ point = $x; basis = 'measured' } }; $r }
+        $w = @{ models = @{ 'claude-opus-5' = (& $row 1); 'claude-opus-5-5' = (& $row 2); 'claude-opus-5-10' = (& $row 3); 'claude-opus-5-9' = (& $row 4) } }
+        $one = [long[]]@(1000000, 0, 0, 0, 0)
+        foreach ($case in @(@('CLAUDE-OPUS-5-5', 2, $true), @('claude-opus-5-5-preview', 2, $true), @('claude-opus-6-1[1m]', 3, $false))) {
+            $got = Get-CallPoints -Weights $w -Model $case[0] -Tokens $one
+            $got.points | Should -Be $case[1]
+            $got.table | Should -Be $case[2]
+        }
+    }
+    It 'gives 5.6 the list price of 5.5, which the price table still lacks' {
+        $w = Get-TimelineWeights
         $tokens = [long[]]@(10, 20, 30, 40, 50)
         foreach ($family in 'opus', 'sonnet') {
-            $got = Get-CallPoints -Weights $held -Model "claude-$family-5-6" -Tokens $tokens
-            $got.points | Should -Be (Get-CallPoints -Weights $w -Model "claude-$family-5-5" -Tokens $tokens).points
-            $got.assumed | Should -Be 1
-            $w.models.Contains("claude-$family-5-6") | Should -Be $true
+            Get-ListCost -Weights $w -Model "claude-$family-5-6" -Tokens $tokens | Should -Be (Get-ListCost -Weights $w -Model "claude-$family-5-5" -Tokens $tokens)
         }
-        $held.usd_per_point | Should -Be $w.usd_per_point
+    }
+    It 'keeps the points of an eval harness''s row on a model the table holds' {
+        $st = New-TimelineState
+        $st.sessions['s'] = @{ title = 't'; title_rank = 0; entrypoint = 'cli'; thread = $false; remote = $false; repo = $null; branch = $null; root = 'windows'; prs = @(); project = $null; scheduled = $false }
+        $st.agents['a'] = @{ type = 'judge'; desc = $null; harness = $true }
+        $now = [datetimeoffset]'2026-12-29T12:00:00Z'
+        $t = $now.ToUnixTimeSeconds() - 3600
+        $st.rows["$t|s|a|claude-sonnet-5-5||0"] = @{ n = 1; k = @(1000000, 1000000, 1000000, 1000000, 1000000); tools = @{}; skills = @() }
+        $w = Get-TimelineWeights
+        $doc = ConvertTo-TimelineDocument -State $st -Weights $w -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now $now
+        $own = $w.models['claude-sonnet-5-5']
+        [math]::Abs($doc.rows[0][11] - ($own.input.point + $own.cache_write_5m.point + $own.cache_write_1h.point + $own.cache_read.point + $own.output.point)) | Should -BeLessThan 1e-12
+        $doc.rows[0].Count | Should -Be 19
     }
     It 'ships weights for the current models' {
         $w = Get-TimelineWeights
@@ -2086,6 +2181,12 @@ Describe 'Experiments: runs known only from their saved stream' {
         Read-Stream $s (New-Init), (ConvertTo-Line $call), (New-StreamCall -Request 'req_s2'), (New-Result -Models @{ 'claude-fable-5-2' = @{ inputTokens = 5; outputTokens = 6 } })
         Get-Totals $s | Should -Be '9,0,100,200,22'
         @($s.sessions.Values)[0].title | Should -Be 'Sample experiment'
+    }
+    It 'leaves out a stream line with a bad count, and takes what the run totals say' {
+        $s = New-TimelineState
+        Read-Stream $s (New-Init), (New-StreamCall).Replace('"input_tokens":2', '"input_tokens":-2'), (New-StreamCall -Request 'req_s2'), (New-Result -Models @{ 'claude-opus-5-5' = @{ inputTokens = 4; outputTokens = 16; cacheReadInputTokens = 200; cacheCreationInputTokens = 100; cacheCreationEphemeral1hInputTokens = 100 } })
+        Get-Totals $s | Should -Be '4,0,100,200,16'
+        $s.usage_rejected | Should -Be 1
     }
     It 'counts a call line that is stamped only with written_at' {
         $s = New-TimelineState

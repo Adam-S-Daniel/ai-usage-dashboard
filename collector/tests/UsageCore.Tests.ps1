@@ -1,32 +1,13 @@
 # Runs claude-plan-usage-estimator's language-neutral test vectors (vendored under tests/fixtures/usage-core/, pinned by
-# its lock) through the collector's own functions: Get-UsageTokens (the token split), Get-ModelName and Get-CallPoints
-# (model resolution and the all-models points). A vector the collector fails today is listed in $KnownFailures with its
-# reason, and the test fails when a listed one starts passing or an unlisted one fails. The collector's pricing is not
-# changed by this file.
+# its lock) through the collector's own functions: Get-UsageCounts (the token split), Get-ModelName and Get-CallPoints
+# (model resolution and the all-models points). A vector the collector fails would be listed in $KnownFailures with its
+# reason, and the test fails when a listed one starts passing or an unlisted one fails. The list is empty.
 BeforeAll {
     Import-Module "$PSScriptRoot/../Timeline.psm1" -Force
     $script:CoreDir = Join-Path $PSScriptRoot '../../tests/fixtures/usage-core'
 
-    # What the vectors expect and the collector does not do yet. The fixes change what a transcript row is priced at, so
-    # they wait until after Dec 29, 2026 (skills-evals#1265, rule 5); that one pull request empties this list.
-    $script:KnownFailures = [ordered]@{
-        'tokens_from_usage.residual-cache-write'        = 'the collector drops cache_creation_input_tokens beyond the 5-minute and 1-hour split instead of keeping it as a residual write'
-        'tokens_from_usage.unsplit-cache-write'         = 'the collector files a write with no split as a 5-minute write; the vector keeps it apart as cache_write (the points are the same, see estimate.unsplit-write)'
-        'tokens_from_usage.boolean-rejected'            = 'the collector casts a boolean to 1 instead of rejecting it'
-        'tokens_from_usage.negative-rejected'           = 'the collector keeps a negative count instead of rejecting it'
-        'tokens_from_usage.string-rejected'             = 'the collector casts a numeric string to a count instead of rejecting it'
-        'tokens_from_usage.negative-in-split-rejected'  = 'the collector keeps a negative count in the cache split instead of rejecting it'
-        'tokens_from_usage.boolean-in-split-rejected'   = 'the collector casts a boolean in the cache split to a count instead of rejecting it'
-        'resolve_model.case-insensitive'                = 'the collector looks a model up case-sensitively, so a differently cased name falls to the family fallback (the same row, flagged as assumed)'
-        'resolve_model.longest-prefix'                  = 'the collector resolves only an exact name (after its date and bracket suffixes), so a longer name falls to the family fallback (the same row, flagged as assumed)'
-        'estimate.residual-write'                       = 'the collector drops the residual cache write, as tokens_from_usage.residual-cache-write'
-        'estimate.boolean-token-rejected'               = 'the collector casts a boolean count to 1 instead of rejecting it'
-        'estimate.negative-token-rejected'              = 'the collector keeps a negative count instead of rejecting it'
-        # Not estimator vectors: the collector's fallback for a model no table knows takes the family's newest row. It
-        # sorts the names as text, so claude-opus-5-9 outranks claude-opus-5-10; by version number it is the reverse.
-        'fallback.points-newest-by-version'             = 'fix after Dec 29: Get-CallPoints sorts a family''s rows as text, which changes what a row is priced at'
-        'fallback.list-cost-newest-by-version'          = 'fix after Dec 29: Get-ListCost sorts a family''s rows as text, which changes the Duet credit''s dollars'
-    }
+    # What the vectors expect and the collector does not do: id = reason. Empty.
+    $script:KnownFailures = [ordered]@{}
     # Where this file runs no vector, and why (a reason per vector function or per case).
     function Get-SkipReason($Case) {
         switch ($Case.fn) {
@@ -41,6 +22,7 @@ BeforeAll {
     }
 
     function script:Get-UsageTokensIn($Usage) { & (Get-Module Timeline) { param($u) Get-UsageTokens $u } $Usage }
+    function script:Get-UsageCountsIn($Usage) { & (Get-Module Timeline) { param($u) Get-UsageCounts $u } $Usage }
     function script:Get-ModelNameIn([string]$Model) { & (Get-Module Timeline) { param($m) Get-ModelName $m } $Model }
 
     function Test-Same($A, $B) {
@@ -74,23 +56,12 @@ BeforeAll {
         }
         $u
     }
-    function ConvertTo-NamedTokens([long[]]$Tokens) {
-        $n = [ordered]@{}
-        for ($i = 0; $i -lt 5; $i++) { $n[$script:Kinds[$i]] = $Tokens[$i] }
-        $n
-    }
-
     # One case through the collector: @{ error = <name> } when it throws, else the result in the vector's shape.
     function Invoke-Case($Case) {
         $i = $Case.input
         try {
             switch ($Case.fn) {
-                'tokens_from_usage' {
-                    $n = ConvertTo-NamedTokens (Get-UsageTokensIn $i.usage)
-                    # The collector keeps no remainder field, so where the vector names one it reads 0.
-                    if ($Case.expect.ContainsKey('cache_write')) { $n['cache_write'] = 0 }
-                    return $n
-                }
+                'tokens_from_usage' { return Get-UsageCountsIn $i.usage }
                 'resolve_model' {
                     $names = @($i.models)
                     $rows = [ordered]@{}
@@ -193,8 +164,8 @@ Describe 'the estimator vectors through the collector' {
         ($script:KnownFailures.Keys | Where-Object { $ids -notcontains $_ -or $script:Skipped.Contains($_) }) -join ', ' | Should -Be ''
         ($script:KnownFailures.Keys | Where-Object { -not $script:KnownFailures[$_] }) -join ', ' | Should -Be ''
     }
-    It 'falls back to the family''s newest row by version number, not by text order (known failure until after Dec 29)' {
-        # Fails when the fallback has been fixed and its id is still listed, and when it breaks while not listed.
+    It 'falls back to the family''s newest row by version number, not by text order' {
+        # Fails when a fallback breaks while its id is not listed, and when a listed one works.
         ($script:Fallbacks.Keys | Where-Object { $script:Fallbacks[$_] -eq $script:KnownFailures.Contains($_) }) -join ', ' | Should -Be ''
     }
     It 'strips a date suffix and a bracket suffix from a model name' {

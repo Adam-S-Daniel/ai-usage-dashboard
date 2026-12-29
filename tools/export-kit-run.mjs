@@ -26,18 +26,14 @@
 // little coverage; letting in use the rows lack, or have at the wrong time, would bend it.
 import fs from "node:fs";
 import path from "node:path";
+import { modelRow } from "./model-row.mjs";
 import { args as readArgs, page, loadDoc } from "./page.mjs";
 
 const args = readArgs();
 const weights = JSON.parse(fs.readFileSync(new URL("../collector/timeline-weights.json", import.meta.url), "utf8"));
 const KINDS = ["input", "cache_write_5m", "cache_write_1h", "cache_read", "output"]; // a row's places 6 to 10
 const NEAR = 900, BUCKET = 300, MAX_GAP = 3600;
-const family = (name) => {
-  const bare = (name || "").replace(/\[.*\]$/, "").replace(/-\d{8}$/, "");
-  if (weights.models[bare]) return bare;
-  const f = bare.match(/^claude-([a-z]+)-/);
-  return f ? Object.keys(weights.models).filter((k) => k.startsWith(`claude-${f[1]}-`)).sort().at(-1) ?? null : null;
-};
+const family = (name) => modelRow(weights.models, name);
 const iso = (t) => new Date(t * 1000).toISOString();
 const r6 = (n) => Math.round(n * 1e6) / 1e6;
 
