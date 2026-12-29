@@ -4167,7 +4167,7 @@ Describe 'Eval runs: harness calls known only from each run''s summary' {
     }
 }
 
-Describe 'Eval runs: the usage feed block, read beside the legacy parser (shadow)' {
+Describe 'Eval runs: the usage feed block' {
     BeforeAll {
         $script:FeedDir = Join-Path $PSScriptRoot '../../tests/fixtures/ports/usage-feed'
         $script:Sid = 'cse_SAMPLE0000000001'
@@ -4317,69 +4317,50 @@ Describe 'Eval runs: the usage feed block, read beside the legacy parser (shadow
         }
     }
 
-    Context 'Beside the legacy parser' {
-        It 'counts a summary whose block says what the parser read as no difference, and files only what the parser read' {
+    Context 'Filing from the block' {
+        It 'files a summary with a block from the block, counts the publisher''s figure and dates the switch' {
             $st = Read-One (New-ShadowSummary)
-            Get-Counts $st | Should -Be 'compared 1 differing 0 matched 1 mismatched 0 not_compared 0 no_block 0 invalid 0'
+            Get-Counts $st | Should -Be 'compared 0 differing 0 matched 1 mismatched 0 not_compared 0 no_block 0 invalid 0'
             Get-Sum $st | Should -Be '15,20,0,1000,107'
             $st.rows.Count | Should -Be 2
             $st.feed_shadow.since | Should -Be $script:Now.ToUnixTimeSeconds()
+            $st.feed_shadow.switched | Should -Be $script:Now.ToUnixTimeSeconds()
         }
-        It 'counts a file as differing when one token count of its block is not the parser''s, and still files the parser''s' {
-            $st = Read-One (New-ShadowSummary -Mutate { param($s) $s.usage_feed.records[0].usage[0].tokens.input = 11 })
-            Get-Counts $st | Should -BeLike 'compared 1 differing 1 *'
-            "$($st.feed_shadow.differing_rows) $($st.feed_shadow.differing_entry) $($st.feed_shadow.differing_identity)" | Should -Be '1 0 0'
-            Get-Sum $st | Should -Be '15,20,0,1000,107'
-            @($st.feed_shadow.examples).Count | Should -Be 1
-            $st.feed_shadow.examples[0].run | Should -Be 'r-shadow-1'
+        It 'files what the block says where the summary''s own fields say otherwise' {
+            $st = Read-One (New-ShadowSummary -Mutate {
+                    param($s)
+                    $s.usage_feed.records[0].usage[0].tokens.input = 11
+                    $s.usage_feed.tags.arm = 'without'
+                    $s.usage_feed.records[1].tags = [ordered]@{ arm = 'other' }
+                })
+            Get-Sum $st | Should -Be '16,20,0,1000,107'
+            (@($st.agents.Values | ForEach-Object { "$($_.type):$($_.arm)" } | Sort-Object) -join ' ') | Should -Be 'agent:without judge:other'
         }
-        It 'counts a difference in each field of a row and of an entry' {
-            $change = @(
-                @{ name = 'calls'; do = { param($s) $s.usage_feed.records[0].calls = 5 }; kind = 'rows' }
-                @{ name = 'dollars'; do = { param($s) $s.usage_feed.records[0].usage[0].cost_usd = 0.51 }; kind = 'rows' }
-                @{ name = 'effort'; do = { param($s) $s.usage_feed.tags.effort = 'low' }; kind = 'rows' }
-                @{ name = 'model'; do = { param($s) $s.usage_feed.records[1].usage[0].model = 'claude-haiku-5-4' }; kind = 'rows' }
-                @{ name = 'record'; do = { param($s) $s.usage_feed.records[1].id = 'guard' }; kind = 'rows' }
-                @{ name = 'bucket'; do = { param($s) $s.usage_feed.records[1].spans = @(, @('2026-10-04T10:12:00Z', '2026-10-04T10:12:10Z')) }; kind = 'rows' }
-                @{ name = 'cache write'; do = { param($s) $s.usage_feed.records[0].usage[0].tokens.cache_write_5m = 0; $s.usage_feed.records[0].usage[0].tokens.cache_write_1h = 20 }; kind = 'rows' }
-                @{ name = 'arm'; do = { param($s) $s.usage_feed.tags.arm = 'without' }; kind = 'entry' }
-                @{ name = 'target'; do = { param($s) $s.usage_feed.tags.target = 'other-skill' }; kind = 'entry' }
-                @{ name = 'subject'; do = { param($s) $s.usage_feed.tags.subject = 'guidance' }; kind = 'entry' }
-                @{ name = 'no tags'; do = { param($s) $s.usage_feed.tags = @{} }; kind = 'entry' }
-                @{ name = 'group'; do = { param($s) $s.usage_feed.group = 'r-other' }; kind = 'identity' }
-                @{ name = 'session'; do = { param($s) $s.usage_feed.Remove('session') }; kind = 'identity' }
-                @{ name = 'billing'; do = { param($s) $s.usage_feed.billing = 'api' }; kind = 'identity' }
-            )
-            foreach ($c in $change) {
-                $st = Read-One (New-ShadowSummary -Mutate $c.do)
-                $s = $st.feed_shadow
-                "$($c.name): $($s.compared) $($s.differing) $($s["differing_$($c.kind)"])" | Should -Be "$($c.name): 1 1 1"
-            }
-        }
-        It 'counts a block the parser has no result for, and one that counts for neither side as nothing' {
-            # An arm's aggregate repeats its trials: the parser takes none of it, and a block in it would be counted twice.
-            $st = Read-One (New-ShadowSummary -Scope 'arm')
-            Get-Counts $st | Should -Be 'compared 1 differing 1 matched 1 mismatched 0 not_compared 0 no_block 0 invalid 0'
-            $st.feed_shadow.differing_identity | Should -Be 1
+        It 'counts nothing for a block billed otherwise than to the plan, whatever the summary''s own fields say' {
+            $st = Read-One (New-ShadowSummary -Mutate { param($s) $s.usage_feed.billing = 'api' })
             $st.rows.Count | Should -Be 0
-            $api = Read-One (New-ShadowSummary -Mutate { param($s) $s.run.billing = 'api'; $s.usage_feed.billing = 'api' })
-            Get-Counts $api | Should -Be 'compared 0 differing 0 matched 0 mismatched 0 not_compared 0 no_block 0 invalid 0'
+            $st.evals.runs.Count | Should -Be 0
+            Get-Counts $st | Should -Be 'compared 0 differing 0 matched 0 mismatched 0 not_compared 0 no_block 0 invalid 0'
+            $st.feed_shadow.switched | Should -BeNullOrEmpty
         }
-        It 'counts a summary with no block, and one whose block is no feed block, apart from the compared' {
+        It 'reads a summary with no block, or with one that is no feed block, by its own fields and counts it' {
             $st = Read-One (New-ShadowSummary -NoBlock)
             Get-Counts $st | Should -Be 'compared 0 differing 0 matched 0 mismatched 0 not_compared 0 no_block 1 invalid 0'
-            $bad = Read-One (New-ShadowSummary -Mutate { param($s) $s.usage_feed.v = 2 })
+            Get-Sum $st | Should -Be '15,20,0,1000,107'
+            $st.feed_shadow.switched | Should -BeNullOrEmpty
+            $bad = Read-One (New-ShadowSummary -Mutate { param($s) $s.usage_feed.v = 2; $s.usage_feed.records[0].usage[0].tokens.input = 99 })
             Get-Counts $bad | Should -Be 'compared 0 differing 0 matched 0 mismatched 0 not_compared 0 no_block 1 invalid 1'
             Get-Sum $bad | Should -Be '15,20,0,1000,107'
             $big = Read-One (New-ShadowSummary -Mutate { param($s) $s.usage_feed.tags.arm = 'x' * 97 })
             $big.feed_shadow.invalid_block | Should -Be 1
         }
         It 'counts a publisher''s figure that is more than 0.1% off as mismatched, and one at another table or none as not compared' {
-            Get-Counts (Read-One (New-ShadowSummary -PointsScale 1.01)) | Should -Be 'compared 1 differing 0 matched 0 mismatched 1 not_compared 0 no_block 0 invalid 0'
-            Get-Counts (Read-One (New-ShadowSummary -PointsScale 0.9985)) | Should -Be 'compared 1 differing 0 matched 0 mismatched 1 not_compared 0 no_block 0 invalid 0'
-            Get-Counts (Read-One (New-ShadowSummary -PointsScale 1.0005)) | Should -Be 'compared 1 differing 0 matched 1 mismatched 0 not_compared 0 no_block 0 invalid 0'
-            Get-Counts (Read-One (New-ShadowSummary -Table '2026-10-01')) | Should -Be 'compared 1 differing 0 matched 0 mismatched 0 not_compared 1 no_block 0 invalid 0'
-            Get-Counts (Read-One (New-ShadowSummary -NoPublisher)) | Should -Be 'compared 1 differing 0 matched 0 mismatched 0 not_compared 1 no_block 0 invalid 0'
+            $c = 'compared 0 differing 0'; $rest = 'no_block 0 invalid 0'
+            Get-Counts (Read-One (New-ShadowSummary -PointsScale 1.01)) | Should -Be "$c matched 0 mismatched 1 not_compared 0 $rest"
+            Get-Counts (Read-One (New-ShadowSummary -PointsScale 0.9985)) | Should -Be "$c matched 0 mismatched 1 not_compared 0 $rest"
+            Get-Counts (Read-One (New-ShadowSummary -PointsScale 1.0005)) | Should -Be "$c matched 1 mismatched 0 not_compared 0 $rest"
+            Get-Counts (Read-One (New-ShadowSummary -Table '2026-10-01')) | Should -Be "$c matched 0 mismatched 0 not_compared 1 $rest"
+            Get-Counts (Read-One (New-ShadowSummary -NoPublisher)) | Should -Be "$c matched 0 mismatched 0 not_compared 1 $rest"
             # A model the table lacks leaves the figure with nothing to be compared to.
             $unknown = Read-One (New-ShadowSummary -Mutate { param($s) $s.usage_feed.records[1].usage[0].model = 'claude-mystery-9'; $s.usage_feed.records[1].usage[0].cost_usd = 0.01 })
             $unknown.feed_shadow.not_compared | Should -Be 1
@@ -4389,34 +4370,164 @@ Describe 'Eval runs: the usage feed block, read beside the legacy parser (shadow
             $st = Read-One (New-ShadowSummary) -Folder $dir
             $null = Read-One (New-ShadowSummary) $st -Folder $other -Key 'k2'
             $null = Read-One (New-ShadowSummary) $st -Folder $dir -Minute 30
-            $st.feed_shadow.compared | Should -Be 1
+            $st.feed_shadow.matched | Should -Be 1
             $null = Read-One (New-ShadowSummary -Mutate { param($s) $s.usage_feed.records[0].usage[0].tokens.input = 11 }) $st -Folder $dir -Minute 40
-            Get-Counts $st | Should -BeLike 'compared 2 differing 1 *'
+            $st.feed_shadow.matched + $st.feed_shadow.mismatched | Should -Be 2
+            Get-Sum $st | Should -Be '16,20,0,1000,107'
         }
         It 'keeps the counters when the state is saved, and makes them part of the document and the index only once a block was read' {
             $none = Read-One (New-ShadowSummary -NoBlock)
             (ConvertTo-TimelineDocument -State $none -Weights $script:Weights -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now $script:Now).Contains('feed_check') | Should -Be $false
-            $st = Read-One (New-ShadowSummary -Mutate { param($s) $s.usage_feed.records[0].calls = 5 })
+            $st = Read-One (New-ShadowSummary)
+            # The shadow step's record, as a state from before the switch holds it.
+            $st.feed_shadow.compared = 40; $st.feed_shadow.differing = 1; $st.feed_shadow.differing_rows = 1
             $path = Join-Path (New-Dir) 'state.json'
             Save-TimelineState $st $path
             $back = Read-TimelineState $path
             $doc = ConvertTo-TimelineDocument -State $back -Weights $script:Weights -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now $script:Now
-            $doc.feed_check.compared | Should -Be 1
-            $doc.feed_check.differing | Should -Be 1
-            $doc.feed_check.differing_rows | Should -Be 1
+            "$($doc.feed_check.compared) $($doc.feed_check.differing) $($doc.feed_check.differing_rows) $($doc.feed_check.matched)" | Should -Be '40 1 1 1'
             $doc.feed_check.since | Should -Be $script:Now.ToUnixTimeSeconds()
-            $doc.feed_check.Contains('examples') | Should -Be $false
+            $doc.feed_check.Contains('switched') | Should -Be $false
             ($doc.feed_check | ConvertTo-Json -Depth 4).Contains('r-shadow-1') | Should -Be $false
-            # Read again from the start, the counters start again with the rows.
+            # Read again from the start, the counts of files start again with the rows; the record and the switch's time stay.
             $back['ctx_rebuild'] = 'old'
             Start-ContextRebuild $back
-            $back.Contains('feed_shadow') | Should -Be $false
+            (@($back.feed_shadow.Keys | Sort-Object) -join ' ') | Should -Be 'compared differing differing_entry differing_identity differing_rows last_differing since switched'
+            $back.feed_shadow.compared | Should -Be 40
+            $back.feed_shadow.switched | Should -Be $script:Now.ToUnixTimeSeconds()
         }
-        It 'does not stop a read for a block it cannot make sense of' {
+        It 'reads a file by its own fields when the block reader fails, and counts the fault' {
             Mock -ModuleName Timeline ConvertFrom-UsageFeed { throw 'sample failure' }
             $st = Read-One (New-ShadowSummary)
             Get-Sum $st | Should -Be '15,20,0,1000,107'
-            $st.feed_shadow.errors | Should -Be 1
+            "$($st.feed_shadow.errors) $($st.feed_shadow.no_block) $($st.feed_shadow.invalid_block)" | Should -Be '1 0 0'
+            $st.feed_shadow.switched | Should -BeNullOrEmpty
+        }
+        It 'never asks the summary''s own reader about a file with a block, also when the run takes its count back' {
+            Mock -ModuleName Timeline ConvertFrom-EvalSummary { }
+            Mock -ModuleName Timeline Get-EvalRunId { }
+            $dir = New-Dir
+            $st = Read-One (New-ShadowSummary) -Folder $dir
+            $st.rows.Count | Should -Be 2
+            $null = Read-One (New-ShadowSummary -Mutate { param($s) $s.run.billing = 'api'; $s.usage_feed.billing = 'api' }) $st -Folder $dir -Minute 30
+            $st.rows.Count | Should -Be 0
+            Should -Invoke -ModuleName Timeline ConvertFrom-EvalSummary -Times 0 -Exactly
+            Should -Invoke -ModuleName Timeline Get-EvalRunId -Times 0 -Exactly
+        }
+        It 'adds nothing for a block with more rows than a file may add, and does not fall back to the summary''s fields' {
+            $st = Read-One (New-ShadowSummary -Mutate {
+                    param($s)
+                    $spans = @(0..63 | ForEach-Object { $t = [datetime]::new(2026, 10, 3, 0, 0, 0, [DateTimeKind]::Utc).AddMinutes(5 * $_).ToString('yyyy-MM-ddTHH:mm:ssZ'); , @($t, $t) })
+                    $s.usage_feed.records = @('a', 'b', 'c', 'd' | ForEach-Object { [ordered]@{ id = $_; calls = 64; spans = $spans; usage = @([ordered]@{ model = 'claude-haiku-5-5'; tokens = [ordered]@{ input = 6400 } }) } })
+                })
+            $st.rows.Count | Should -Be 0
+            $st.feed_shadow.invalid_block | Should -Be 0
+        }
+    }
+
+    Context 'The switch changes nothing on file' {
+        BeforeAll {
+            # The reader as it was before the switch: no file has a block to file from.
+            $script:RealFeed = Get-Command ConvertFrom-UsageFeed -CommandType Function
+            function Get-Canon($Value) {
+                if ($Value -is [Collections.IDictionary]) { '{' + ((@($Value.Keys | Sort-Object { [string]$_ }) | ForEach-Object { "$_`:" + (Get-Canon $Value[$_]) }) -join ',') + '}' }
+                elseif ($Value -is [Collections.IList]) { '[' + ((@($Value) | ForEach-Object { Get-Canon $_ }) -join ',') + ']' }
+                else { ConvertTo-Json $Value -Compress }
+            }
+            function Get-Filed($State) { Get-Canon @{ rows = $State.rows; agents = $State.agents; sessions = $State.sessions; runs = $State.evals.runs; slots = $State.evals.slots } }
+            # The shadow tests' summary in the shapes the publisher writes, each run its own.
+            function Write-Corpus([string]$Folder, [int]$Minute = 0) {
+                $all = [ordered]@{
+                    'r-plain'    = New-ShadowSummary -Run 'r-plain'
+                    'r-local'    = New-ShadowSummary -Run 'r-local' -Mutate { param($s) $s.run.Remove('session_id'); $s.usage_feed.Remove('session'); $s.usage_feed.location = 'cloud' }
+                    'r-guidance' = New-ShadowSummary -Run 'r-guidance' -Mutate { param($s) $s.subject = 'guidance'; $s.section = 'sample-section'; $s.usage_feed.tags.subject = 'guidance'; $s.usage_feed.tags.target = 'sample-section' }
+                    'r-dollars'  = New-ShadowSummary -Run 'r-dollars' -Mutate {
+                        param($s) $m = $s.usage.measured.judge.models; $m['claude-mystery-9'] = $m['claude-haiku-5-5']; $m.Remove('claude-haiku-5-5')
+                        $s.usage_feed.records[1].usage[0].model = 'claude-mystery-9' 
+                    }
+                    'r-costonly' = New-ShadowSummary -Run 'r-costonly' -Mutate { param($s) $s.usage.measured.judge.Remove('models'); $s.usage_feed.records[1].Remove('usage') }
+                    'r-spans'    = New-ShadowSummary -Run 'r-spans' -Mutate {
+                        param($s) $s.usage.measured.calls += [ordered]@{ role = 'agent'; started_at = '2026-10-04T10:14:00Z'; ended_at = '2026-10-04T10:15:00Z'; duration_ms = 60000 }
+                        $s.usage_feed.records[0].spans = @(@('2026-10-04T10:01:00.000Z', '2026-10-04T10:01:30.000Z'), @('2026-10-04T10:14:00.000Z', '2026-10-04T10:15:00.000Z'))
+                    }
+                    'r-noblock'  = New-ShadowSummary -Run 'r-noblock' -NoBlock
+                    'r-invalid'  = New-ShadowSummary -Run 'r-invalid' -Mutate { param($s) $s.usage_feed.v = 2 }
+                }
+                foreach ($run in $all.Keys) { Write-ShadowFile $Folder "results/$run/a/summary.json" $all[$run] $Minute }
+            }
+            function Read-Corpus($State, [string]$Folder, [string]$Key = 'k1') {
+                $root = @{ name = 'eval runs'; kind = 'folder'; key = $Key; place = 'windows'; path = $Folder; ok = $true }
+                Update-EvalRuns -State $State -Roots @($root) -Now $script:Now -Days 7 -BudgetSeconds 60 | Should -Be $true
+            }
+        }
+        BeforeEach {
+            $script:OldPath = $false
+            Mock -ModuleName Timeline ConvertFrom-UsageFeed { if (-not $script:OldPath) { & $script:RealFeed @PesterBoundParameters } }
+        }
+        It 'leaves every row and entry filed before as it was, and files none of them again' {
+            $dir = New-Dir; Write-Corpus $dir
+            $st = New-TimelineState
+            $script:OldPath = $true; Read-Corpus $st $dir
+            $st.feed_shadow.switched | Should -BeNullOrEmpty
+            $before = Get-Filed $st
+            $st.evals.runs.Count | Should -Be 8
+            $script:OldPath = $false
+            # The same files, written again as they were, and then the same files under another source.
+            Write-Corpus $dir -Minute 30; Read-Corpus $st $dir
+            Get-Filed $st | Should -BeExactly $before
+            $other = New-Dir; Write-Corpus $other; Read-Corpus $st $other 'k2'
+            Get-Filed $st | Should -BeExactly $before
+            # Nothing was filed from a block, so the switch has no date yet.
+            $st.feed_shadow.switched | Should -BeNullOrEmpty
+        }
+        It 'makes the same state and the same document from fresh files as the old reader did' {
+            $dir = New-Dir; Write-Corpus $dir
+            $old = New-TimelineState; $new = New-TimelineState
+            $script:OldPath = $true; Read-Corpus $old $dir
+            $script:OldPath = $false; Read-Corpus $new $dir
+            $new.feed_shadow.switched | Should -Be $script:Now.ToUnixTimeSeconds()
+            Get-Filed $new | Should -BeExactly (Get-Filed $old)
+            $document = {
+                param($State)
+                $doc = ConvertTo-TimelineDocument -State $State -Weights $script:Weights -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now $script:Now -Days 7
+                # The counts of how the files were read are the one thing that differs.
+                $doc.Remove('feed_check')
+                $doc | ConvertTo-Json -Depth 20 -Compress
+            }
+            (& $document $new) | Should -BeExactly (& $document $old)
+        }
+        It 'leaves a feed row with tokens and no dollars on a model the table lacks unpriced, and a summary''s own row priced like its family' {
+            $mystery = {
+                param($s) $m = $s.usage.measured.judge.models; $m['claude-haiku-4-9'] = $m['claude-haiku-5-5']; $m.Remove('claude-haiku-5-5'); $m['claude-haiku-4-9'].Remove('cost_usd')
+                $s.usage_feed.records[1].usage[0].model = 'claude-haiku-4-9'; $s.usage_feed.records[1].usage[0].Remove('cost_usd')
+            }
+            $points = {
+                param($State)
+                $path = Join-Path (New-Dir) 'state.json'; Save-TimelineState $State $path
+                $doc = ConvertTo-TimelineDocument -State (Read-TimelineState $path) -Weights $script:Weights -Cloud @{ sessions = @(); routines = @() } -Roots @() -Complete $true -Now $script:Now -Days 7
+                @($doc.rows | Where-Object { $doc.models[$_[3]] -ceq 'claude-haiku-4-9' })[0][11]
+            }
+            $new = Read-One (New-ShadowSummary -Mutate $mystery)
+            (& $points $new) | Should -BeNullOrEmpty
+            @($new.evals.runs.Values)[0].unpriced.Count | Should -Be 1
+            $script:OldPath = $true
+            $old = Read-One (New-ShadowSummary -Mutate $mystery)
+            (& $points $old) | Should -BeGreaterThan 0
+            @($old.evals.runs.Values)[0].Contains('unpriced') | Should -Be $false
+        }
+        It 'fills a sealed week from a block file' {
+            $dir = New-Dir; $archive = Join-Path $dir 'archive'; $results = Join-Path $dir 'results'
+            $log = Join-Path (New-Dir) "$script:Sid.jsonl"
+            Write-Lines $log (New-Call -Session $script:Sid -Time '2026-09-15T10:01:00Z')
+            $st = New-TimelineState
+            Update-FromTranscript -State $st -Path $log -Root 'windows'
+            Save-TimelineBlocks -State $st -ArchiveDir $archive -Weights $script:Weights -Clone '' -Now $script:Now -Days 7
+            Write-ShadowFile $results 'r-shadow-1/a/summary.json' ((New-ShadowSummary -Table 'none').Replace('2026-10-04T', '2026-09-15T'))
+            Mock -ModuleName Timeline ConvertFrom-EvalSummary { }
+            $root = @{ name = 'eval runs'; kind = 'folder'; key = 'k1'; place = 'windows'; path = $results; ok = $true }
+            $r = Update-SealedEvals -ArchiveDir $archive -Roots @($root) -Now $script:Now -Days 7 -Weights $script:Weights
+            "$($r.weeks[0].status) $($r.weeks[0].rows_added)" | Should -Be 'filled 2'
+            Should -Invoke -ModuleName Timeline ConvertFrom-EvalSummary -Times 0 -Exactly
         }
     }
 
@@ -4512,7 +4623,7 @@ Describe 'Eval runs: the usage feed block, read beside the legacy parser (shadow
             Get-ByName $st 'public-results' | Should -Be '3 1 1'
             Get-ByName $st 'private-results' | Should -Be '1 0 0'
             # The counters as a whole still say what they said: the by-name counts are a split of them.
-            Get-Counts $st | Should -Be 'compared 4 differing 0 matched 2 mismatched 1 not_compared 1 no_block 0 invalid 0'
+            Get-Counts $st | Should -Be 'compared 0 differing 0 matched 2 mismatched 1 not_compared 1 no_block 0 invalid 0'
         }
         It 'counts nothing by name for a source with none, a summary with no block or one that counts for neither side' {
             $st = New-TimelineState
@@ -4544,14 +4655,14 @@ Describe 'Eval runs: the usage feed block, read beside the legacy parser (shadow
             $dir = New-Dir
             $st = New-TimelineState
             Read-Named (New-ShadowSummary) $st '' -Folder $dir
-            Get-Counts $st | Should -Be 'compared 1 differing 0 matched 1 mismatched 0 not_compared 0 no_block 0 invalid 0'
+            Get-Counts $st | Should -Be 'compared 0 differing 0 matched 1 mismatched 0 not_compared 0 no_block 0 invalid 0'
             # The state as form 2 left it: no source on an entry, a record that says form 2, the source read in form 2.
             foreach ($a in $st.agents.Values) { $a.Remove('src') }
             foreach ($r in $st.evals.runs.Values) { $r.f = 2 }
             $st.evals.forms['k1'] = 2
             Read-Named (New-ShadowSummary) $st 'public-results' -Folder $dir
             Get-ByName $st 'public-results' | Should -Be '1 0 0'
-            Get-Counts $st | Should -Be 'compared 1 differing 0 matched 1 mismatched 0 not_compared 0 no_block 0 invalid 0'
+            Get-Counts $st | Should -Be 'compared 0 differing 0 matched 1 mismatched 0 not_compared 0 no_block 0 invalid 0'
             @($st.agents.Values | ForEach-Object { $_['src'] } | Select-Object -Unique) -join ' ' | Should -Be 'k1'
             Get-Sum $st | Should -Be '15,20,0,1000,107'
             # Read once more in this form, nothing is counted again.
