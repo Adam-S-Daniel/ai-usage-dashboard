@@ -19,3 +19,17 @@ A merged change can reach the installed checkout without anyone on the task at h
 ## Keeping up, and saying so when not
 
 One collector run must finish inside the scheduled task's 3-minute limit, and the task never overlaps itself (`MultipleInstances IgnoreNew`). Cloud logs are fetched 16 at a time (`Get-ClaudeSessionFetchMany`, read-only GETs) within what is left of the run's time; local transcripts within `budgetSeconds`. The document carries `pending_cloud` and `pending_files`, and `week.html` shows a notice above everything while either is above zero or `complete` is false, and nothing when caught up. Any new reader of logs must count what it left unread into one of those. Nothing here may call a model or spend allowance.
+
+## How the runs share the work
+
+A run has three minutes, and on 2026-12-29 runs reached them: the state held 45,858 rows, 2,844 cloud sessions were active in 21 days, and every run listed all of them and made the whole document, though only every sixth run publishes it. Since then:
+
+- **Every session is listed about every 25 minutes** (`$script:ListAllSeconds`). The runs between ask each query only for what moved since the last list, less ten minutes. `cloud_list` in the state says when each was last done and which ids are known. A run that leaves a session unread makes the next one list everything, since an unread session is known only from a list.
+- **The queries stop at their first page with nothing recent**, which rests on the service listing the latest activity first. If it ever does not, a session that moved behind such a page waits for the next full list, at most half an hour.
+- **The document is made only by a run that may publish it** (or one with `-NoPublish`). `timeline.json` in the config folder and the Duet figure on the main page are therefore as old as the last publish.
+- **A full list and a publish do not share a run**, after the first. When both are overdue (the machine slept), the list goes first and the publish waits one run (`publish_held`), never two.
+- **A session file is read once** (`bridge_files` in the state), and again only when its time or size changed: 905 of them took 27 s of every run through the WSL share.
+- **Old rows leave the state hourly** (`trimmed`), not in every run: taking out even a few reads and writes the week's raw file, 10 s.
+- **A list that is cut short** (100 pages of a query, or its share of the time) makes the run incomplete, so the page's notice shows, and is one line in `error.log`.
+
+`stages` in `run-times.jsonl` says what each part of a run took: look there first when runs get slow.

@@ -1044,6 +1044,96 @@ Describe 'Invoke-AiUsageTimeline' {
         Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $now.AddMinutes(20) -Roots $roots -Publish $publish
         $sent.Count | Should -Be 1
     }
+    It 'makes the document only in a run that may publish it, and times every stage' {
+        $dir = New-Dir; $projects = Join-Path $dir 'projects'; $file = Join-Path $projects 'p/session-aaaa.jsonl'
+        Write-Lines $file (New-Call)
+        $config = [pscustomobject]@{ timeline = [pscustomobject]@{}; key = 'A' * 43; gistId = 'abc' }
+        $roots = @(@{ name = 'windows'; path = $projects; ok = $true })
+        $sent = [Collections.Generic.List[object]]::new()
+        $publish = { param($Id, $Files) $sent.Add($Files) }.GetNewClosure()
+        $made = Join-Path $dir 'timeline.json'
+        $run = { param($Minutes) $t = [ordered]@{}; Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $script:Now.AddMinutes($Minutes) -Roots $roots -Publish $publish -Timing $t; @($t.Keys) -join ' ' }
+        (& $run 0) | Should -Be 'state_read transcripts bridges cloud_events evals titles sealing state_save document publish'
+        Remove-Item -LiteralPath $made
+        Write-Lines $file (New-Call -Request 'b')
+        # Between publishes a run reads and saves, and makes no document.
+        (& $run 5) | Should -Be 'state_read transcripts bridges cloud_events evals titles sealing state_save'
+        Test-Path -LiteralPath $made | Should -Be $false
+        (Read-TimelineState (Join-Path $dir 'timeline-state.json')).rows.Values | ForEach-Object { $_.n } | Should -Be 2
+        # The document of the run that does publish holds what the one before it read.
+        $null = & $run 30
+        $sent.Count | Should -Be 2
+        (Get-Content -Raw $made | ConvertFrom-Json).rows[0][5] | Should -Be 2
+        # One told not to publish is run for the file.
+        Remove-Item -LiteralPath $made
+        Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $script:Now.AddMinutes(35) -Roots $roots -NoPublish
+        Test-Path -LiteralPath $made | Should -Be $true
+    }
+    It 'reads a session file for its cloud id once, and again only when it was written since' {
+        $dir = New-Dir; $sessions = Join-Path $dir 'sessions'
+        $file = Join-Path $sessions '101.json'
+        Write-Lines $file '{"sessionId":"sess-a","bridgeSessionId":"session_01First"}'
+        $was = [datetime]::new(2026, 10, 4, 9, 0, 0, [DateTimeKind]::Utc)
+        [IO.File]::SetLastWriteTimeUtc($file, $was)
+        $roots = @(@{ name = 'wsl'; path = (Join-Path $dir 'projects'); ok = $true })
+        $st = New-TimelineState
+        $note = { param($Roots) & (Get-Module Timeline) { Add-LiveBridges $args[0] $args[1] } $st $Roots }
+        # The session's transcript comes later than its file: what the file said is still put on it.
+        & $note $roots
+        $st = $st | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
+        $s = & (Get-Module Timeline) { Get-SessionRecord $args[0] 'sess-a' } $st
+        # Same length and time, other words: not read again.
+        [IO.File]::WriteAllText($file, '{"sessionId":"sess-a","bridgeSessionId":"session_01Other"}' + "`n")
+        [IO.File]::SetLastWriteTimeUtc($file, $was)
+        & $note $roots
+        $s.bridge | Should -Be 'session_01First'
+        # Written since: read.
+        [IO.File]::SetLastWriteTimeUtc($file, $was.AddMinutes(1))
+        & $note $roots
+        $s.bridge | Should -Be 'session_01Other'
+        # A root that is away keeps what is known; a file that is gone is forgotten.
+        & $note @(@{ name = 'wsl'; path = $null; ok = $false })
+        $st.bridge_files.Count | Should -Be 1
+        Remove-Item -LiteralPath $file
+        & $note $roots
+        $st.bridge_files.Count | Should -Be 0
+    }
+    It 'takes old rows out of the state hourly, not in every run' {
+        $dir = New-Dir
+        $config = [pscustomobject]@{ timeline = [pscustomobject]@{}; key = 'A' * 43; gistId = 'abc' }
+        $path = Join-Path $dir 'timeline-state.json'
+        $run = { param($Minutes) Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $script:Now.AddMinutes($Minutes) -Roots @() -Publish { }
+            (Read-TimelineState $path).trimmed - $script:Now.ToUnixTimeSeconds() }
+        (& $run 0) | Should -Be 0
+        (& $run 55) | Should -Be 0
+        # Due, but this run makes the document: it waits for one that does not.
+        (& $run 90) | Should -Be 0
+        (& $run 95) | Should -Be 5700
+    }
+    It 'does not list every session and publish in one run, and holds a publish back once at most' {
+        $dir = New-Dir
+        $config = [pscustomobject]@{ timeline = [pscustomobject]@{}; key = 'A' * 43; gistId = 'abc' }
+        $sent = [Collections.Generic.List[object]]::new()
+        $publish = { param($Id, $Files) $sent.Add($Files) }.GetNewClosure()
+        $code = @{ status = 200 }
+        $fetch = { param($Path) $null = $Path; @{ status = $code.status; body = @{ data = @() } } }.GetNewClosure()
+        $run = { param($Minutes)
+            Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $script:Now.AddMinutes($Minutes) -Roots @() -Publish $publish -CloudFetch $fetch -WarningAction SilentlyContinue
+            $st = Read-TimelineState (Join-Path $dir 'timeline-state.json')
+            "$(([long]$st.cloud_list.full - $script:Now.ToUnixTimeSeconds()) / 60) $($sent.Count)" }
+        # The first run has everything to do.
+        (& $run 0) | Should -Be '0 1'
+        (& $run 20) | Should -Be '0 1'
+        # The list falls due before the publish does, so it has a run to itself.
+        (& $run 25) | Should -Be '25 1'
+        # After a long pause both are due: the list first, the document the run after.
+        (& $run 300) | Should -Be '300 1'
+        (& $run 305) | Should -Be '300 2'
+        # A list that fails over and over does not hold the document back.
+        $code.status = 503
+        (& $run 600) | Should -Be '300 2'
+        (& $run 605) | Should -Be '300 3'
+    }
     It 'sends only the days that changed, keeps a day it cannot archive, and resends all to a new gist' {
         $dir = New-Dir; $projects = Join-Path $dir 'projects'; $file = Join-Path $projects 'p/session-aaaa.jsonl'
         Write-Lines $file (New-Call -Time '2026-10-02T10:00:00Z' -Request 'a'), (New-Call -Time '2026-10-04T10:00:00Z' -Request 'b')
@@ -1556,8 +1646,9 @@ Describe 'Keeping up' {
         $many = { param([string[]]$Paths) $batches.Add($Paths.Count); foreach ($p in $Paths) { & $fetch $p } }.GetNewClosure()
         $st = New-TimelineState
         Update-TimelineCloud -State $st -Fetch $fetch -FetchMany $many -Now $script:Now -Days 7 -Batch 8 | Should -Be $true
-        # Twenty sessions, two streams and the first page of the history each, eight sessions at a time.
-        ($batches -join ',') | Should -Be '24,24,12'
+        # The four session lists side by side, then twenty sessions, two streams and the first page of the history
+        # each, eight sessions at a time.
+        ($batches -join ',') | Should -Be '4,24,24,12'
         # Every page was asked for once, and none of them one by one.
         @($asked | Where-Object { $_ -like '*teleport-events*' }).Count | Should -Be 40
         @($asked | Where-Object { $_ -like '*teleport-events*' } | Group-Object | Where-Object Count -GT 1).Count | Should -Be 0
@@ -1584,6 +1675,78 @@ Describe 'Keeping up' {
         $st = New-TimelineState
         Update-TimelineCloud -State $st -Fetch (New-ManyFetch $asked 3) -FetchMany { param([string[]]$Paths) $null = $Paths; @{ status = 200; body = @{ data = @() } } } -Now $script:Now -Days 7 | Should -Be $true
         $st.rows.Count | Should -Be 3
+    }
+    # A list of one query kept in pages of two, newest activity first; each entry is an id and how many minutes before
+    # $script:Now it was last active. A page's cursor is where the next one starts.
+    It 'lists every session now and then, and in between asks only for what moved since' {
+        $asked = [Collections.Generic.List[string]]::new()
+        $live = [Collections.Generic.List[object]]::new()
+        foreach ($i in 1..9) { $live.Add(@{ id = "cse_s$i"; last_event_at = $script:Now.AddHours(-$i).ToString('o') }) }
+        $fetch = {
+            param($Path)
+            $asked.Add($Path)
+            if ($Path -notlike 'v1/code/sessions[?]*') { return @{ status = 200; body = @{ data = @() } } }
+            if ($Path -like '*tags=*' -or $Path -like '*only_trigger*') { return @{ status = 200; body = @{ data = @() } } }
+            $from = if ($Path -match 'cursor=(\d+)') { [int]$Matches[1] } else { 0 }
+            $all = @($live | Sort-Object { [datetimeoffset]$_.last_event_at } -Descending)
+            $body = @{ data = @($all | Select-Object -Skip $from -First 2) }
+            if ($from + 2 -lt $all.Count) { $body.next_cursor = "$($from + 2)" }
+            @{ status = 200; body = $body }
+        }.GetNewClosure()
+        $lists = { @($asked | Where-Object { $_ -like 'v1/code/sessions[?]*' }).Count }
+        $st = New-TimelineState
+        Update-TimelineCloud -State $st -Fetch $fetch -Now $script:Now -Days 7 | Should -Be $true
+        # Five pages of the plain query, and one of each of the three others.
+        (& $lists) | Should -Be 8
+        $st.cloud_list.ids.Count | Should -Be 9
+        # One old session moved and one is new: both are on the first page, and the second page holds nothing recent.
+        $asked.Clear()
+        $live[8].last_event_at = $script:Now.AddMinutes(3).ToString('o')
+        $live.Add(@{ id = 'cse_new'; last_event_at = $script:Now.AddMinutes(4).ToString('o') })
+        Update-TimelineCloud -State $st -Fetch $fetch -Now $script:Now.AddMinutes(5) -Days 7 -ListAll $false | Should -Be $true
+        (& $lists) | Should -Be 5
+        (@($asked | Where-Object { $_ -match '/(cse_\w+)/teleport' } | ForEach-Object { ($_ -split '/')[3] } | Sort-Object -Unique) -join ',') | Should -Be 'cse_new,cse_s9'
+        # A ledger run the last full list named is still known as listed, so it is not asked about by itself.
+        $asked.Clear()
+        $runs = @(@{ id = 'cse_s5'; start = $script:Now.ToUnixTimeSeconds() }, @{ id = 'cse_other'; start = $script:Now.ToUnixTimeSeconds() })
+        $null = Update-TimelineCloud -State $st -Fetch $fetch -Now $script:Now.AddMinutes(10) -Days 7 -ListAll $false -Runs $runs
+        $asked.Contains('v1/code/sessions/cse_s5') | Should -Be $false
+        $asked.Contains('v1/code/sessions/cse_other') | Should -Be $true
+        # A run that left something unread lists everything the next time, whatever it was told.
+        $st.cloud_pending = 1; $asked.Clear()
+        $null = Update-TimelineCloud -State $st -Fetch $fetch -Now $script:Now.AddMinutes(15) -Days 7 -ListAll $false
+        (& $lists) | Should -Be 8
+    }
+    It 'reaches as far back after a pause as the last list, and leaves a failed list off the record' {
+        $st = New-TimelineState
+        $st['cloud_list'] = @{ full = $script:Now.AddHours(-5).ToUnixTimeSeconds(); at = $script:Now.AddHours(-3).ToUnixTimeSeconds(); ids = @() }
+        $items = @(@{ id = 'cse_a'; last_event_at = $script:Now.AddMinutes(-170).ToString('o') }, @{ id = 'cse_b'; last_event_at = $script:Now.AddHours(-4).ToString('o') })
+        $fetch = { param($Path) if ($Path -like 'v1/code/sessions[?]*') { @{ status = 200; body = @{ data = $items } } } else { @{ status = 200; body = @{ data = @() } } } }.GetNewClosure()
+        $null = Update-TimelineCloud -State $st -Fetch $fetch -Now $script:Now -Days 7 -ListAll $false
+        (@($st.cloud.Keys) -join ',') | Should -Be 'cse_a'
+        $st.cloud_list.at | Should -Be $script:Now.ToUnixTimeSeconds()
+        { Update-TimelineCloud -State $st -Fetch { param($Path) $null = $Path; @{ status = 503 } } -Now $script:Now.AddMinutes(5) -Days 7 -ListAll $false } | Should -Throw 'timeline: cloud session list failed (HTTP 503)'
+        $st.cloud_list.at | Should -Be $script:Now.ToUnixTimeSeconds()
+    }
+    It 'says so when the session list is cut short, and does not call the run complete' {
+        # Every page holds a session active just now and names another page: the list never ends (100 pages are read).
+        $page = @{ n = 0 }
+        $fetch = {
+            param($Path)
+            if ($Path -notlike 'v1/code/sessions[?]*') { return @{ status = 200; body = @{ data = @() } } }
+            $page.n++
+            @{ status = 200; body = @{ data = @(@{ id = "cse_p$($page.n)"; last_event_at = '2026-10-04T11:00:00Z' }); next_cursor = "c$($page.n)" } }
+        }.GetNewClosure()
+        $list = & (Get-Module Timeline) { Get-CloudSessionList -Fetch $args[0] -Since $args[1] -MaxPages 3 } $fetch $script:Now.AddDays(-7).ToUnixTimeSeconds()
+        $list.capped | Should -Be $true
+        $list.sessions.Count | Should -Be 12
+        $st = New-TimelineState
+        $out = @(Update-TimelineCloud -State $st -Fetch $fetch -Now $script:Now -Days 7 3>&1)
+        $out[-1] | Should -Be $false
+        $st.cloud_pending | Should -Be 0
+        (@($out | Where-Object { $_ -is [Management.Automation.WarningRecord] } | ForEach-Object { "$_" }) -join ';') | Should -Be 'timeline: the cloud session list was cut short; older sessions were not checked'
+        # Not on record as a list, so the next run lists all again.
+        $st.Contains('cloud_list') | Should -Be $false
     }
     It 'counts the transcripts still unread when the time runs out, and none when all are read' {
         $dir = New-Dir; Write-Lines (Join-Path $dir 'a.jsonl') (New-Call); Write-Lines (Join-Path $dir 'b.jsonl') (New-Call -Request 'req_2')
