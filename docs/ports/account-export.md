@@ -47,8 +47,10 @@ read) and never fails its run.
 - `generated_at`: when the file was made, as UTC time to the second ending in `Z`. Every time in the file has that form.
 - `tables`: at least one, in order of `from`. Each is a table of weights that prices the points of the file, with its
   `id`, the dollars of list-price use one point is taken to be (`usd_per_point`), and `from`, the time from which it
-  prices. Today there is one, and its `from` is the file's own `from`: a file priced with more than one table lists
-  each, and a reader that wants the table of an hour takes the last whose `from` is at or before the hour.
+  prices. The first one's `from` is the file's own `from`: a file priced with more than one table lists each, and a
+  reader that wants the table of an hour takes the last whose `from` is at or before the hour. A later table starts
+  where it takes effect, or earlier, at the first hour that holds a call on a model only it has (a table is listed so
+  only when it prices every model of the earlier one the same).
 - `from` and `to`: the span the file covers. `from` is the Monday 00:00 UTC that the collector's daily files begin
   at, so a week is never half in the file; `to` is the time of the collector's run (equal to `generated_at`). Weeks
   sealed before `from` are not read for this file.

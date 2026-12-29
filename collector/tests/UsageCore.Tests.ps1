@@ -2,6 +2,7 @@
 # its lock) through the collector's own functions: Get-UsageCounts (the token split), Get-ModelName and Get-CallPoints
 # (model resolution and the all-models points). A vector the collector fails would be listed in $KnownFailures with its
 # reason, and the test fails when a listed one starts passing or an unlisted one fails. The list is empty.
+# The second vector file (table_for) is run through the collector's own Get-TableFor.
 BeforeAll {
     Import-Module "$PSScriptRoot/../Timeline.psm1" -Force
     $script:CoreDir = Join-Path $PSScriptRoot '../../tests/fixtures/usage-core'
@@ -34,7 +35,7 @@ BeforeAll {
         }
         if ($A -is [System.Collections.IDictionary] -and $B -is [System.Collections.IDictionary]) {
             if ($A.Count -ne $B.Count) { return $false }
-            foreach ($k in $A.Keys) { if (-not $B.Contains($k) -or -not (Test-Same $A[$k] $B[$k])) { return $false } }
+            foreach ($k in $A.Keys) { if (@($B.get_Keys()) -cnotcontains $k -or -not (Test-Same $A[$k] $B[$k])) { return $false } }
             return $true
         }
         if ($A -is [System.Collections.IList] -and $B -is [System.Collections.IList]) {
@@ -144,6 +145,24 @@ BeforeAll {
     foreach ($id in $script:Fallbacks.Keys) { if ($script:Fallbacks[$id]) { $script:Passed.Add($id) } else { $script:Failed.Add($id) } }
 }
 
+Describe 'the table_for vectors through the collector' {
+    BeforeAll {
+        # Read with System.Text.Json, so that an instant stays the text it was written as.
+        $json = [Text.Json.JsonDocument]::Parse((Get-Content -Raw -LiteralPath (Join-Path $script:CoreDir 'usage_weights/data/vectors/v2.json')))
+        $script:TableCases = @((& (Get-Module Timeline) { param($e) ConvertFrom-FeedElement $e } $json.RootElement)['cases'])
+        $json.Dispose()
+    }
+    It 'passes all of them' {
+        $script:TableCases.Count | Should -Be 23
+        $failed = foreach ($c in $script:TableCases) {
+            $c['fn'] | Should -Be 'table_for'
+            $got = try { & (Get-Module Timeline) { param($i, $t) Get-TableFor $i $t } $c['input']['index'] $c['input']['instant'] } catch [ArgumentException] { @{ error = 'ValueError' } }
+            if (-not (Test-Same $got $c['expect'])) { $c['id'] }
+        }
+        ($failed -join ', ') | Should -Be ''
+    }
+}
+
 Describe 'the estimator vectors through the collector' {
     It 'runs the vendored vectors' {
         $script:Cases.Count | Should -Be 45
@@ -173,12 +192,15 @@ Describe 'the estimator vectors through the collector' {
         Get-ModelNameIn 'claude-opus-5-5[1m]' | Should -Be 'claude-opus-5-5'
         Get-ModelNameIn 'claude-opus-5-5' | Should -Be 'claude-opus-5-5'
     }
-    It 'reads the all-models points of the pinned table as its weights' {
+    It 'reads the all-models points of each pinned table as its weights' {
         $w = Get-TimelineWeights
-        $table = Get-Content -Raw -LiteralPath (Join-Path $script:CoreDir 'usage_weights/data/weights/2026-12-27.json') | ConvertFrom-Json -AsHashtable -Depth 30
-        foreach ($m in $table.meters.all_models.models.Keys) {
-            foreach ($kind in $table.meters.all_models.models[$m].Keys) {
-                $w.models[$m][$kind].point | Should -Be $table.meters.all_models.models[$m][$kind].point
+        foreach ($held in $w.tables) {
+            $table = Get-Content -Raw -LiteralPath (Join-Path $script:CoreDir "usage_weights/data/weights/$($held.id).json") | ConvertFrom-Json -AsHashtable -Depth 30
+            $held.models.Count | Should -Be $table.meters.all_models.models.Count
+            foreach ($m in $table.meters.all_models.models.Keys) {
+                foreach ($kind in $table.meters.all_models.models[$m].Keys) {
+                    $held.models[$m][$kind].point | Should -Be $table.meters.all_models.models[$m][$kind].point
+                }
             }
         }
     }
