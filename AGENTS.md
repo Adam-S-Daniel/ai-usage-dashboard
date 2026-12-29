@@ -40,7 +40,7 @@ file you read; only in replies to the user.
 
 ### Charts and workflows have skills
 
-Any visualization work on either page loads the `dataviz` skill before the first line of chart code. Adding a workflow, changing a workflow's steps or triggers, or moving a file a workflow depends on: keep the salient-path table under "CI salient paths" current.
+Chart, axis, legend, gridline, color or any other visualization work on either page loads the `dataviz` skill before the first line of chart code. Adding a workflow, changing a workflow's steps or triggers, or moving a file a workflow depends on: keep the salient-path table under "CI salient paths" current.
 
 ### PowerShell is required by the tests
 
@@ -62,7 +62,7 @@ When the step runs and how these behave: [tooling notes](docs/agents-notes/tooli
 
 ### CI salient paths
 
-[CI](.github/workflows/ci.yml) always reports `node-test` and `pester` on pull requests and pushes to `main`; both are intended required checks. [`tools/ci-salient.sh`](tools/ci-salient.sh) holds both lists below; a job runs its suite on uncertain comparisons and succeeds without testing when no salient path changed.
+[CI](.github/workflows/ci.yml) always reports `node-test` and `pester` on pull requests and pushes to `main`; both are intended required checks. Repository settings are managed separately. [`tools/ci-salient.sh`](tools/ci-salient.sh) holds both lists below; a job runs its suite on uncertain comparisons and succeeds without testing when no salient path changed. Why some paths are listed: [tooling notes](docs/agents-notes/tooling.md).
 
 | Job | Salient paths |
 |---|---|
@@ -73,7 +73,7 @@ When the step runs and how these behave: [tooling notes](docs/agents-notes/tooli
 
 ### Vendored three.js
 
-`vendor/three.module.js` and `vendor/three.core.js` are the two build files of the npm package `three`, byte for byte. Dependabot does not see them. To update: take the newest release at least 7 days old, copy `build/three.module.js`, `build/three.core.js` and `LICENSE` from `npm pack three@<version>`, and change the version and both SHA-256 values in the test "the three.js files are the ones three@... published" in `tests/week.test.mjs`, then look at the model in a browser (`week.html#demo`), since no test draws it. `week.html` imports them only for a third slice, and its content security policy allows `'self'` scripts for that alone.
+`vendor/three.module.js` and `vendor/three.core.js` are the two build files of the npm package `three`, byte for byte. Dependabot does not see them. To update: take the newest release at least 7 days old, copy `build/three.module.js`, `build/three.core.js` and `LICENSE` from `npm pack three@<version>`, and change the version and both SHA-256 values in the test "the three.js files are the ones three@... published" in `tests/week.test.mjs`, then look at the model in a browser (`week.html#demo`), since no test draws it. `week.html` imports them only for a third slice, and its content security policy allows `'self'` scripts for that alone. Background: [tooling notes](docs/agents-notes/tooling.md).
 
 ### One order for every dimension
 
@@ -107,7 +107,7 @@ A rise of the meter beyond the logs is put down to a session only by the rule in
 
 ### Filling in a missing project
 
-`projectFiler()` (`week.html`) files a session whose log names no project, at load time: never write the filing into the document and never count a filled-in session as evidence. The further guesses of `placeProjects()` and `guessedProject()` apply to the Project slice only: they never change another slice, the meter or `trace()`, and "Chats or other apps, inferred" is never placed. `trace()` stays as it is. Read [the placing rules](docs/agents-notes/week-page.md) before changing any of this.
+`projectFiler()` (`week.html`) files a session whose log names no project, at load time: never write the filing into the document and never count a filled-in session as evidence. The further guesses of `placeProjects()` and `guessedProject()` apply to the Project slice only: they never change another slice, the meter or `trace()`, and "Chats or other apps, inferred" is never placed. Do not extend `trace()` to several candidate sessions of one project. Read [the placing rules](docs/agents-notes/week-page.md) before changing any of this.
 
 ### Runs that keep no transcript
 
@@ -115,11 +115,11 @@ Everything is counted (the owner's word). A script that calls a model with no sa
 
 ### Whether the fleet guidance loaded
 
-`Add-GuidanceEntry` (`collector/Timeline.psm1`) keeps three marks per session, the earliest of each, and only from their own places (hook attachments, the first `instructions` attachment, the start of the model's reply): the same words in a prompt, a tool result or a file read mean nothing. A hook's or setup script's word alone is `unconfirmed`, never loaded. `Update-GuidanceVersions` records LF and CRLF forms of each version. Sealing never rewrites a week; only `tools/fill-sealed-guidance.ps1` fills older sealed weeks, adding `guide`, `guide_v` and `guide_at` and nothing else, and prints counts only. A session with no evidence stays "Not recorded"; never infer one from its date or neighbors. No gist file is removed. Read [the full rules](docs/agents-notes/collector.md) before changing any of this.
+`Add-GuidanceEntry` (`collector/Timeline.psm1`) keeps three marks per session, the earliest of each, and only from their own places (hook attachments, the first `instructions` attachment, the start of the model's reply): the same words in a prompt, a tool result or a file read mean nothing. A hook's or setup script's word alone is `unconfirmed`, never loaded. `Update-GuidanceVersions` records LF and CRLF forms of each version. Sealing never rewrites a week; only `tools/fill-sealed-guidance.ps1` fills older sealed weeks, adding `guide`, `guide_v` and `guide_at` and nothing else, and prints counts only. A session with no evidence stays "Not recorded"; never infer one from its date or neighbors. `Send-TimelineArchive` never removes a gist file. Read [the full rules](docs/agents-notes/collector.md) before changing any of this.
 
 ### One piece of work as a slice
 
-Session (`session` in `DIMS`, `week.html`) is a slice of its own, not a level under Project: a session with its subagents, keyed by `session:` and `key` (else `id`), never by title. Duet-credit work stays out of it, as out of every slice. The legend of any slice shows at most `LEGEND_MAX` (24) groups. Read [the slice's rules](docs/agents-notes/week-page.md) before changing it.
+Session (`session` in `DIMS`, `week.html`) is a slice of its own, not a level under Project: a session with its subagents, keyed by `session:` and `key` (else `id`), never by title; a routine run known only from the fire ledger is keyed `routine:` and its name. Duet-credit work stays out of it, as out of every slice. The legend of any slice shows at most `LEGEND_MAX` (24) groups. Read [the slice's rules](docs/agents-notes/week-page.md) before changing it.
 
 ### Keeping up, and saying so when not
 
@@ -139,4 +139,4 @@ Read [`docs/series-looks.md`](docs/series-looks.md) before changing a group's co
 
 ### Checking motion in Safari's engine
 
-After changing anything that draws or moves a group, run `node tools/check-motion.mjs` (Chromium and WebKit, `week.html#demo`): the owner reads the page on an iPhone. `tools/ensure-webkit.sh` installs WebKit first.
+After changing anything that draws or moves a group, run `node tools/check-motion.mjs` (Chromium and WebKit, `week.html#demo`): the owner reads the page on an iPhone. `tools/ensure-webkit.sh` installs WebKit first. What it checks: [tooling notes](docs/agents-notes/tooling.md).

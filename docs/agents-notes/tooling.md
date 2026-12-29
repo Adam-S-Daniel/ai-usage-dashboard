@@ -21,3 +21,12 @@ Workflows name actions by release tag; [`.github/workflows/actions.lock`](../../
 ## Checking motion in Safari's engine
 
 The owner reads the Week page on an iPhone, and Chromium alone has passed shimmer that Safari dropped. After changing anything that draws or moves a group, run `node tools/check-motion.mjs`: it serves this checkout, opens `week.html#demo` in Chromium and WebKit, and fails unless each light of what is in use stands within 2 px of its place on the page and, under "Groups apart", every moving group's Totals bar and chart light run and its swatch, bar and chart light keep one pace. `tools/ensure-webkit.sh` installs WebKit (and, as root, the system libraries it needs) into its own folder first; the script finds it there.
+
+## CI salient paths
+
+The table as it stood, with why some paths are listed. The current list is in [`AGENTS.md`](../../AGENTS.md), "CI salient paths".
+
+| Job | Salient paths |
+|---|---|
+| `node-test` | `index.html`, `week.html`, `vendor/**` (the tests check its hashes), `tests/**`, `docs/ports/**`, `tools/**` and `collector/timeline-weights.json` (the tools are tested), `collector/AiUsage.psm1` and `collector/Timeline.psm1` (encryption interoperability), `.github/workflows/ci.yml`, `.github/workflows/actions.lock` |
+| `pester` | `collector/AiUsage.psm1`, `collector/Timeline.psm1`, `collector/timeline-weights.json`, `collector/tests/**`, `tests/fixtures/**` (the real loop status fixture), `docs/ports/**`, `tools/fill-sealed-evals.ps1` (the tests run it as a script), `tools/ci-salient.sh` (the policy tests read it), `.github/workflows/*`, `.github/actions/*` (lockfile verification covers every workflow and local action) |
