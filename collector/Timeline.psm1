@@ -3557,8 +3557,8 @@ function Get-TimelineWeights([string]$Path = (Join-Path $PSScriptRoot 'timeline-
 # case, then the longest key the name starts with (the estimator's resolve_model). A guess by family does not count.
 function Resolve-ModelKey($Table, [string]$Model) {
     $name = Get-ModelName $Model
+    if ($Table.Contains($name)) { return $name }  # nearly every call; a document prices tens of thousands of rows
     $keys = @($Table.get_Keys())
-    foreach ($key in $keys) { if ([string]$key -ceq $name) { return [string]$key } }
     $name = $name.ToLowerInvariant(); $best = $null
     foreach ($key in $keys) {
         $k = ([string]$key).ToLowerInvariant()
