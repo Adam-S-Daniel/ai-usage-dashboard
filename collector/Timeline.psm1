@@ -4513,6 +4513,7 @@ function Get-UsageHourly {
         if ($start -gt $from -and $start -le $Now.ToUnixTimeSeconds()) { & $mark $start $i }
     }
     $models = @(Get-Key $Doc 'models')
+    $lent = @{}  # by table in force and model: the place of the table the row is priced at
     foreach ($r in $Doc.rows) {
         $points = $r[11]
         if ($null -eq $points) { continue }
@@ -4520,8 +4521,12 @@ function Get-UsageHourly {
         $hour = [long]$r[0] - [long]$r[0] % 3600
         if ($pricing.tables.Count -gt 1 -and [int]$r[3] -lt $models.Count) {
             $inForce = Get-TableIndex $Weights ([long]$r[0])
-            $found = Resolve-CallModel $Weights ([string]$models[[int]$r[3]]) $inForce
-            if ($found.key -and $found.index -gt $inForce) { & $mark $hour $found.index }
+            $at = "$inForce|$($r[3])"
+            if (-not $lent.ContainsKey($at)) {
+                $found = Resolve-CallModel $Weights ([string]$models[[int]$r[3]]) $inForce
+                $lent[$at] = $(if ($found.key) { [int]$found.index } else { $inForce })
+            }
+            if ($lent[$at] -gt $inForce) { & $mark $hour $lent[$at] }
         }
         $logged[$hour] = [double]$logged[$hour] + [double]$points
         $ai = [int]$r[2]
