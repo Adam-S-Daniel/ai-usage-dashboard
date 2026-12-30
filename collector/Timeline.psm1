@@ -472,6 +472,9 @@ function Add-AssistantEntry($State, $Entry, [string]$FileId, [string]$SessionId,
     # and a forked or resumed session copies lines into a second file. So: counted once, by the file that had it first,
     # and only the growth in output tokens is added afterward.
     $seen = $State.seen[$id]
+    # A recount by request (Read-CloudRecount) counts the requests it was given and no other: another one's row can have
+    # the same key as one of theirs.
+    if (-not $seen -and $State.Contains('recount')) { return }
     # A source that repeats another's request is marked: its own rows no longer add up to all it did (see Update-ServiceGaps).
     if ($seen -and $seen.f -ne $FileId) { if ($Source) { $Source['shared'] = $true }; return }
     # A count that cannot be read leaves out this line's tokens and nothing else. A request not yet on record is not

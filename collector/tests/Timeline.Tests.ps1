@@ -2496,6 +2496,17 @@ Describe 'The recount of cloud tool calls' {
         ($given[$keys[1]].Keys | ForEach-Object { "$_=$($given[$keys[1]][$_])" }) -join ',' | Should -Be 'Bash=1'
         $given.Contains($keys[2]) | Should -Be $false
     }
+    It 'reads by request only the requests it was given, though another would be filed under the same key' {
+        $path = Join-Path (New-Dir) 'requests.jsonl'
+        $key = "$script:Tick|cse_seen||claude-opus-5-5|high|0"
+        InModuleScope Timeline -Parameters @{ p = $path; k = $key; f = $script:RecountLog } {
+            param($p, $k, $f)
+            Read-CloudRecount -Ids 'cse_seen' -LogPath $p -Fetch $f -Requests @{ cse_seen = @{ r2 = $k } } | Should -Be 0
+            $found = (Get-RequestIndex $p)[$k]
+            $found.n | Should -Be 1
+            ($found.tools.Keys | ForEach-Object { "$_=$($found.tools[$_])" }) -join ',' | Should -Be 'Bash=1'
+        }
+    }
     It 'leaves a row alone when the log has fewer requests than it, or rows that cannot be told apart' {
         InModuleScope Timeline {
             $fresh = @(@{ n = 1; k = '1,0,0,0,1'; tools = @{ Bash = 1 } })
