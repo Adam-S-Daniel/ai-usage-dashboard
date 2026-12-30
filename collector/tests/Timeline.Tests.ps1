@@ -2461,6 +2461,41 @@ Describe 'The recount of cloud tool calls' {
         (Invoke-Recount $a).left_to_read | Should -Be 0
         (Invoke-Recount $a -Fetch { throw 'asked again' }).left_to_read | Should -Be 0
     }
+    It 'places rows the log now files another way by their requests, wherever the log has them' {
+        $a = New-Recount
+        $path = Join-Path $a.dir 'timeline-state.json'
+        $st = Read-TimelineState $path
+        $t = $script:Tick
+        # The same two requests as the log's one row, filed in two; a third row has a request the log no longer has.
+        $st.rows.Remove("$t|cse_seen||claude-opus-5-5|high|0")
+        $keys = @('high', '', 'low' | ForEach-Object { "$t|cse_seen||claude-opus-5-5|$_|0" })
+        foreach ($i in 0..2) {
+            $st.rows[$keys[$i]] = @{ n = 1; k = @(5, 0, 0, 0, (40 + $i)); tools = @{ Bash = 8; 'mcp__x__send' = 4 }; skills = @() }
+            $st.seen[@('r1', 'r2', 'lost')[$i]] = @{ f = '9'; k = $keys[$i]; o = 40 }
+        }
+        Save-TimelineState $st $path
+        # The first request is in the history alone, as after a compaction.
+        $inner = $script:RecountLog
+        $log = {
+            param($Path)
+            $all = & $inner $Path
+            if ($Path -notlike 'v1/code/sessions/cse_seen/*' -or $Path -like '*subagents=true*') { return $all }
+            $rows = @((& $inner 'v1/code/sessions/cse_seen/teleport-events').body.data)
+            if ($Path -like '*/events?*') { $rows[0].payload.Remove('effort'); return @{ status = 200; body = @{ data = @($rows[0]) } } }
+            @{ status = 200; body = @{ data = @($rows[1..2]) } }
+        }.GetNewClosure()
+        # A sealed week that shows one of those rows is put right from the same answer.
+        $text = (Get-Content -Raw $a.block).Replace("[$t,0,-1,0,0,2,10,0,0,0,80", "[$t,0,-1,0,0,1,5,0,0,0,40")
+        Set-Content -LiteralPath $a.block -Value $text
+        $r = Invoke-Recount $a -Apply -Fetch $log
+        $r.left_to_read_by_request | Should -Be 0
+        $r.open.unmatched | Should -Be 2
+        Get-Content -Raw $a.block | Should -BeLike '*[[][[]"Bash",1],[[]"send",1]]*'
+        $given = (Get-Content -Raw (Join-Path $a.dir 'tool-recount.json') | ConvertFrom-Json -AsHashtable).rows
+        ($given[$keys[0]].Keys | Sort-Object | ForEach-Object { "$_=$($given[$keys[0]][$_])" }) -join ',' | Should -Be 'Bash=1,mcp__x__send=1'
+        ($given[$keys[1]].Keys | ForEach-Object { "$_=$($given[$keys[1]][$_])" }) -join ',' | Should -Be 'Bash=1'
+        $given.Contains($keys[2]) | Should -Be $false
+    }
     It 'leaves a row alone when the log has fewer requests than it, or rows that cannot be told apart' {
         InModuleScope Timeline {
             $fresh = @(@{ n = 1; k = '1,0,0,0,1'; tools = @{ Bash = 1 } })
