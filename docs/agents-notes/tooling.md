@@ -4,7 +4,7 @@ Moved word for word from [`AGENTS.md`](../../AGENTS.md) (decision 7 on Adam-S-Da
 
 ## PowerShell is required by the tests
 
-Some `tests/*.test.mjs` run the collector's PowerShell modules. A missing `pwsh` fails them; it is never a skip, because `pwsh` can be installed anywhere. `tests/pwsh.mjs` finds it (`PATH`, then `/snap/bin` and the other usual places, which a non-login shell lacks) and, on Linux, runs `tools/ensure-pwsh.sh` to install it under `~/.local/powershell` when absent (`PWSH_VERSION` overrides the pinned release). In a fresh container or cloud session just run `node --test tests/*.test.mjs`; if the install cannot run, run the script by hand. Never reintroduce `t.skip` for a missing `pwsh`, and report any non-zero "skipped" count as a problem.
+Some `tests/*.test.mjs` run the collector's PowerShell modules. A missing `pwsh` fails them; it is never a skip, because `pwsh` can be installed anywhere. `tests/pwsh.mjs` finds it (`PATH`, then `/snap/bin` and the other usual places, which a non-login shell lacks) and, on Linux, runs `tools/ensure-pwsh.sh` to install it under `~/.local/powershell` when absent (`PWSH_VERSION` overrides the pinned release). In a fresh container or cloud session just run `node --test tests/*.test.mjs`; if the install cannot run, run the script by hand. PSGallery is blocked in a cloud container: install Pester 5 from its nuget.org package into `~/.local/share/powershell/Modules/Pester/<version>`. Never reintroduce `t.skip` for a missing `pwsh`, and report any non-zero "skipped" count as a problem.
 
 ## Action pins
 
