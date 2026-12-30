@@ -472,6 +472,9 @@ function Add-AssistantEntry($State, $Entry, [string]$FileId, [string]$SessionId,
     # and a forked or resumed session copies lines into a second file. So: counted once, by the file that had it first,
     # and only the growth in output tokens is added afterward.
     $seen = $State.seen[$id]
+    # A recount by request (Read-CloudRecount) counts the requests it was given and no other: another one's row can have
+    # the same key as one of theirs.
+    if (-not $seen -and $State.Contains('recount')) { return }
     # A source that repeats another's request is marked: its own rows no longer add up to all it did (see Update-ServiceGaps).
     if ($seen -and $seen.f -ne $FileId) { if ($Source) { $Source['shared'] = $true }; return }
     # A count that cannot be read leaves out this line's tokens and nothing else. A request not yet on record is not
@@ -2736,6 +2739,317 @@ function Update-SealedGuidance {
     }
 }
 
+# ---------- the recount of cloud tool calls ----------
+# Up to 2026-12-30 every read of a cloud log added its tool calls to the rows again (see Add-AssistantEntry). Each cloud
+# log is read once more from its start, into a state nothing else uses, and a row that log covers gets the counts it then
+# has. Only tool counts change, and only downward. tools/recount-cloud-tools.ps1 runs it, once, on the owner's word.
+
+# Reads the logs of $Ids, appending one line for each to $LogPath, so another run carries on where this one stopped: a
+# session's id, whether its log could be read (`ok`), and its rows as [key, n, k, tools]. A session refused or gone gets
+# a line without rows; one that failed gets none. A refused login or a rate limit stops the run. Returns how many are left.
+# With $Requests (session id -> request id -> the key of the row on record that counted it), the tools are filed under
+# those rows instead, and n is how many of a row's requests the log still has.
+function Read-CloudRecount {
+    param([string[]]$Ids, [string]$LogPath, [scriptblock]$Fetch, [scriptblock]$FetchMany, [int]$Batch = 8, [double]$BudgetSeconds = 3600, [scriptblock]$Report, $Requests)
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $have = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    if (Test-Path -LiteralPath $LogPath) { foreach ($line in [IO.File]::ReadLines($LogPath)) { if ($line -match '^\{"id":"([^"]+)".*\}$') { $null = $have.Add($Matches[1]) } } }
+    $todo = @($Ids | Where-Object { -not $have.Contains($_) } | Sort-Object)
+    $left = $todo.Count
+    for ($i = 0; $Fetch -and $i -lt $todo.Count; $i += $Batch) {
+        if ($watch.Elapsed.TotalSeconds -ge $BudgetSeconds) { break }
+        $ids = @($todo[$i..([Math]::Min($todo.Count, $i + $Batch) - 1)])
+        $ready = @{}
+        if ($FetchMany) {
+            $paths = @(foreach ($id in $ids) { Get-CloudLogPath $id $false ''; Get-CloudLogPath $id $true ''; Get-CloudHistoryPath $id '' })
+            $got = @(& $FetchMany $paths)
+            if ($got.Count -eq $paths.Count) { for ($j = 0; $j -lt $paths.Count; $j++) { if ($got[$j] -and $got[$j].status) { $ready[$paths[$j]] = $got[$j] } } }
+        }
+        foreach ($id in $ids) {
+            $own = New-TimelineState
+            $record = @{ id = '1'; first = $false; cursor = $null; sub_cursor = $null; at = 0 }
+            if ($Requests) {
+                $own['recount'] = $true
+                foreach ($rid in $Requests[$id].get_Keys()) {
+                    $key = $Requests[$id][$rid]
+                    # No output count is below 0, so the first line of the request read raises `o`: that is how it is known to be there.
+                    $own.seen[$rid] = @{ f = '1'; k = $key; o = -1L; t = '' }
+                    $own.rows[$key] = @{ n = 0; k = @(0, 0, 0, 0, 0); tools = @{}; skills = @() }
+                }
+            }
+            # A long log takes several rounds; one that keeps failing is left for another run.
+            $status = 0
+            foreach ($round in 1..20) {
+                $status = Update-FromCloudSession -State $own -Session @{ id = $id; at = 1 } -Record $record -Fetch $Fetch -Ready $ready
+                if ($status -ne 206) { break }
+            }
+            if ($status -in 401, 429) { return $left }
+            if ($status -notin 200, 403, 404) { continue }
+            # Update-FromCloudSession lets a history that is refused or gone pass as read. The rows it could not fill
+            # hold fewer requests than the ones on record, and Get-RecountedTools leaves those alone.
+            $rows = @(if ($status -eq 200) { foreach ($key in $own.rows.get_Keys()) { $x = $own.rows[$key]; , @($key, [int]$x.n, [long[]]@($x.k), $x.tools) } })
+            if ($Requests) {
+                $met = @{}
+                foreach ($rid in $Requests[$id].get_Keys()) { if ($own.seen[$rid].o -ge 0) { $met[$own.seen[$rid].k] = 1 + [int]$met[$own.seen[$rid].k] } }
+                $rows = @(foreach ($key in $met.get_Keys()) { , @($key, [int]$met[$key], @(), $own.rows[$key].tools) })
+            }
+            [IO.File]::AppendAllText($LogPath, ([ordered]@{ id = $id; ok = $status -eq 200; rows = $rows } | ConvertTo-Json -Depth 6 -Compress) + "`n")
+            $left--
+        }
+        if ($Report) { & $Report ($todo.Count - $left) $todo.Count }
+    }
+    $left
+}
+
+# What Read-CloudRecount wrote, by the part of a row's key that every form of it shares (time|session|agent|model).
+function Get-RecountIndex([string]$LogPath) {
+    $by = @{}
+    foreach ($line in [IO.File]::ReadLines($LogPath)) {
+        # A line cut short by a stop is read again by the next run, and is not used here.
+        try { $e = $line | ConvertFrom-Json -AsHashtable -Depth 8 } catch { Write-Verbose 'skipped a line cut short'; continue }
+        foreach ($row in @($e.rows)) {
+            if ($null -eq $row) { continue }
+            $p = ([string]$row[0]).Split('|')
+            if ($p[4] -eq 'advisor') { continue }
+            $group = $p[0..3] -join '|'
+            if (-not $by.ContainsKey($group)) { $by[$group] = [Collections.Generic.List[object]]::new() }
+            $by[$group].Add(@{ n = [int]$row[1]; k = ($row[2] -join ','); tools = $row[3] })
+        }
+    }
+    $by
+}
+
+# The tools of a row on record as the log read again has them, or $null when the two cannot be matched. $Row is
+# @{ n; k }, $Alone says no other row on record shares its time, session, agent and model. A row with the same tokens is
+# the same row; else a row alone in its group is all of what the log has there, unless the log has fewer requests.
+function Get-RecountedTools($Fresh, $Row, [bool]$Alone) {
+    if (-not $Fresh) { return $null }
+    $k = $Row.k -join ','
+    $same = @($Fresh | Where-Object { $_.n -eq $Row.n -and $_.k -eq $k })
+    if ($same.Count -eq 1) { return , $same[0].tools }
+    if (-not $Alone -or [int]($Fresh | ForEach-Object { $_.n } | Measure-Object -Sum).Sum -lt $Row.n) { return $null }
+    $sum = @{}
+    foreach ($f in $Fresh) { foreach ($name in $f.tools.get_Keys()) { $sum[$name] = [int]$sum[$name] + [int]$f.tools[$name] } }
+    , $sum
+}
+
+# The requests of the rows in $Keys, as Read-CloudRecount takes them: session id -> request id -> row key.
+function Get-RecountRequests($State, [string[]]$Keys) {
+    $want = [Collections.Generic.HashSet[string]]::new([string[]]@($Keys), [StringComparer]::Ordinal)
+    $out = @{}
+    foreach ($rid in $State.seen.get_Keys()) {
+        $key = [string]$State.seen[$rid].k
+        if (-not $want.Contains($key)) { continue }
+        $id = $key.Split('|')[1]
+        if (-not $out.ContainsKey($id)) { $out[$id] = @{} }
+        $out[$id][$rid] = $key
+    }
+    $out
+}
+
+# What a read by request wrote: row key -> @{ n; tools }.
+function Get-RequestIndex([string]$LogPath) {
+    $by = @{}
+    if (-not (Test-Path -LiteralPath $LogPath)) { return $by }
+    foreach ($line in [IO.File]::ReadLines($LogPath)) {
+        try { $e = $line | ConvertFrom-Json -AsHashtable -Depth 8 } catch { Write-Verbose 'skipped a line cut short'; continue }
+        foreach ($row in @($e.rows)) { if ($null -ne $row) { $by[[string]$row[0]] = @{ n = [int]$row[1]; tools = $row[3] } } }
+    }
+    $by
+}
+
+# The rows still in the working state that the recount changes, as key -> tools, for the collector to take up (see
+# Use-ToolRecount): a running collector writes that file itself. Rows from $Until on are left out. A row that $Index
+# cannot place is looked up in $ByRequest, which must hold all of its requests. `open` lists the rows neither has, and
+# `right` holds every row that was placed, for the sealed weeks that show the same rows.
+function Get-StateRecount($State, $Index, [long]$Until, $ByRequest = @{}) {
+    $groups = @{}; $rows = [Collections.Generic.List[object]]::new()
+    foreach ($key in $State.rows.get_Keys()) {
+        $p = $key.Split('|')
+        if (-not $p[1].StartsWith('cse_') -or $p[4] -eq 'advisor' -or [long]$p[0] -ge $Until) { continue }
+        # A harness role's rows come from a run's summary, not from the session's log.
+        if ($p[2] -and (Get-Key $State.agents[$p[2]] 'harness')) { continue }
+        $group = $p[0..3] -join '|'
+        $groups[$group] = 1 + [int]$groups[$group]
+        if ($State.rows[$key].tools.Count) { $rows.Add(@($key, $group)) }
+    }
+    $out = @{ rows = @{}; checked = $rows.Count; unmatched = 0; before = 0L; after = 0L; open = [Collections.Generic.List[string]]::new(); right = @{} }
+    foreach ($pair in $rows) {
+        $r = $State.rows[$pair[0]]
+        $was = [long]($r.tools.get_Values() | Measure-Object -Sum).Sum
+        $out.before += $was
+        $fresh = Get-RecountedTools $Index[$pair[1]] $r ($groups[$pair[1]] -eq 1)
+        if ($null -eq $fresh) { $found = $ByRequest[$pair[0]]; if ($found -and $found.n -ge [int]$r.n) { $fresh = $found.tools } }
+        if ($null -eq $fresh) { $out.unmatched++; $out.open.Add($pair[0]); $out.after += $was; continue }
+        $new = Get-LowerTools $r.tools $fresh
+        $now = [long]($new.get_Values() | Measure-Object -Sum).Sum
+        $out.after += $now
+        if (-not $out.right.ContainsKey($pair[1])) { $out.right[$pair[1]] = [Collections.Generic.List[object]]::new() }
+        $out.right[$pair[1]].Add(@{ n = [int]$r.n; k = (@($r.k) -join ','); tools = $new })
+        if ($now -ne $was) { $out.rows[$pair[0]] = $new }
+    }
+    $out
+}
+
+# Each tool of $Old at the lower of its two counts; one the other does not have goes.
+function Get-LowerTools($Old, $New) {
+    $out = @{}
+    foreach ($name in $Old.get_Keys()) { $n = [Math]::Min([int]$Old[$name], [int](Get-Key $New $name)); if ($n -gt 0) { $out[$name] = $n } }
+    $out
+}
+
+# Takes up a recount left in the config folder. Taken up twice it changes nothing more, so the file is removed only after
+# the state is saved.
+function Use-ToolRecount($State, [string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return $false }
+    $given = Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json -AsHashtable -Depth 6
+    foreach ($key in $given.rows.get_Keys()) {
+        if ($State.rows.Contains($key)) { $State.rows[$key].tools = Get-LowerTools $State.rows[$key].tools $given.rows[$key] }
+    }
+    $true
+}
+
+# The same for the sealed weeks. Without -Apply it only counts. A changed week is checked to differ from what it was in
+# its rows' tools alone, and is kept as it was in before-tool-recount. $Right holds the rows the working state still has.
+function Update-SealedTools {
+    param([string]$ArchiveDir, $Index, $Names, [switch]$Apply, $Right = @{})
+    $options = [Text.Json.JsonSerializerOptions]::new()
+    $options.Encoder = [Text.Encodings.Web.JavaScriptEncoder]::UnsafeRelaxedJsonEscaping
+    $options.TypeInfoResolver = [Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver]::new()
+    # Agents are in a sealed week by the short hash of their id.
+    $hashes = @{ '' = '' }
+    $hashed = {
+        param($Groups)
+        $to = @{}
+        foreach ($group in $Groups.get_Keys()) {
+            $p = $group.Split('|')
+            if (-not $hashes.ContainsKey($p[2])) { $hashes[$p[2]] = Get-ShortHash $p[2] }
+            $to["$($p[0])|$($p[1])|$($hashes[$p[2]])|$($p[3])"] = $Groups[$group]
+        }
+        $to
+    }
+    $byHash = & $hashed $Index; $rightByHash = & $hashed $Right
+    $weeks = [Collections.Generic.List[object]]::new()
+    foreach ($file in @(Get-ChildItem -LiteralPath $ArchiveDir -Filter 'block-*.json' -File | Sort-Object Name)) {
+        if ($file.Name -notmatch '^block-(?<day>\d{4}-\d{2}-\d{2})\.json$') { continue }
+        $day = $Matches.day
+        $json = [IO.File]::ReadAllText($file.FullName)
+        $doc = $json | ConvertFrom-Json -AsHashtable -Depth 20
+        $groups = @{}; $rows = [Collections.Generic.List[object]]::new()
+        for ($i = 0; $i -lt @($doc.rows).Count; $i++) {
+            $x = $doc.rows[$i]
+            $id = $Names[[string]$doc.sessions[$x[1]].key]
+            $agent = if ($x[2] -ge 0) { $doc.agents[$x[2]] }
+            if (-not $id -or ($agent -and (Get-Key $agent 'harness')) -or $doc.efforts[$x[4]] -eq 'advisor') { continue }
+            $group = "$($x[0])|$id|$(if ($agent) { $agent.key })|$($doc.models[$x[3]])"
+            $groups[$group] = 1 + [int]$groups[$group]
+            if (@($x[13]).Count) { $rows.Add(@($i, $group)) }
+        }
+        $w = [ordered]@{ week = $day; checked = $rows.Count; unmatched = 0; changed = 0; before = 0L; after = 0L }
+        $changes = @{}
+        foreach ($pair in $rows) {
+            $x = $doc.rows[$pair[0]]
+            $old = @{}; foreach ($t in $x[13]) { $old[[string]$t[0]] = [int]$old[[string]$t[0]] + [int]$t[1] }
+            $was = [long]($old.get_Values() | Measure-Object -Sum).Sum
+            $w.before += $was
+            $row = @{ n = [int]$x[5]; k = @($x[6..10]) }
+            $fresh = Get-RecountedTools $rightByHash[$pair[1]] $row $false
+            if ($null -eq $fresh) { $fresh = Get-RecountedTools $byHash[$pair[1]] $row ($groups[$pair[1]] -eq 1) }
+            if ($null -eq $fresh) { $w.unmatched++; $w.after += $was; continue }
+            # The five most used, as ConvertTo-TimelineDocument lists them. A name the week did not list can only be one
+            # that was cut off by the five.
+            $new = @($fresh.GetEnumerator() | Sort-Object -Property @{ e = { $_.Value }; Descending = $true }, @{ e = { $_.Key } } | Select-Object -First 5 | ForEach-Object {
+                    $name = $_.Key -replace '^mcp__.*__', ''
+                    if ($old.ContainsKey($name)) { , @($name, [Math]::Min($old[$name], [int]$_.Value)) } elseif (@($x[13]).Count -ge 5) { , @($name, [int]$_.Value) }
+                })
+            $now = 0L; foreach ($t in $new) { $now += $t[1] }
+            # Never upward.
+            if ($now -ge $was) { $w.after += $was; continue }
+            $w.after += $now; $w.changed++
+            $changes[$pair[0]] = $new
+        }
+        $weeks.Add($w)
+        if (-not $Apply -or -not $changes.Count) { continue }
+        $node = [Text.Json.Nodes.JsonNode]::Parse($json)
+        foreach ($i in $changes.get_Keys()) {
+            $list = [Text.Json.Nodes.JsonArray]::new()
+            foreach ($t in $changes[$i]) {
+                $one = [Text.Json.Nodes.JsonArray]::new()
+                $one.Add([Text.Json.Nodes.JsonNode][Text.Json.Nodes.JsonValue]::Create([string]$t[0])); $one.Add([Text.Json.Nodes.JsonNode][Text.Json.Nodes.JsonValue]::Create([int]$t[1]))
+                $list.Add([Text.Json.Nodes.JsonNode]$one)
+            }
+            $node['rows'][$i][13] = $list
+        }
+        $text = $node.ToJsonString($options)
+        # With the old tools put back, the two must be the same document.
+        $check = [Text.Json.Nodes.JsonNode]::Parse($text); $had = [Text.Json.Nodes.JsonNode]::Parse($json)
+        foreach ($i in $changes.get_Keys()) { $check['rows'][$i][13] = $had['rows'][$i][13].DeepClone() }
+        if (-not [Text.Json.Nodes.JsonNode]::DeepEquals($had, $check)) { throw "timeline: $($file.Name) would have changed in more than its tool counts" }
+        $keep = Join-Path $ArchiveDir 'before-tool-recount'
+        $null = New-Item -ItemType Directory -Force -Path $keep
+        # The first copy is the original: a later run never replaces it.
+        $copy = Join-Path $keep $file.Name
+        if (-not (Test-Path -LiteralPath $copy)) { Copy-Item -LiteralPath $file.FullName -Destination $copy }
+        $tmp = "$($file.FullName).tmp"
+        [IO.File]::WriteAllText($tmp, $text + [Environment]::NewLine)
+        Move-Item -LiteralPath $tmp -Destination $file.FullName -Force
+    }
+    , $weeks.ToArray()
+}
+
+# All of it. Without -Apply it reads the logs into archive/tool-recount and says what would change; nothing else is
+# written. Returns counts only, never an id or a name.
+function Update-CloudToolCounts {
+    param([string]$ConfigDir, [string]$ArchiveDir, [datetimeoffset]$Now, [scriptblock]$Fetch, [scriptblock]$FetchMany, [double]$BudgetSeconds = 3600, [switch]$Apply, [scriptblock]$Report)
+    $work = Join-Path $ArchiveDir 'tool-recount'
+    $null = New-Item -ItemType Directory -Force -Path $work
+    try { $lock = [IO.File]::Open((Join-Path $work 'lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
+    catch [IO.IOException] { throw 'timeline: another recount is running' }
+    try {
+        $log = Join-Path $work 'logs.jsonl'
+        # Set once: the calls made before it are the ones counted too often, and every run must agree on it. An hour back,
+        # since a session can be in the middle of a request.
+        $mark = Join-Path $work 'until'
+        if (-not (Test-Path -LiteralPath $mark)) { Set-Content -LiteralPath $mark -Value ($Now.ToUnixTimeSeconds() - 3600) }
+        $until = [long](Get-Content -Raw -LiteralPath $mark)
+        $path = Join-Path $ConfigDir 'timeline-state.json'
+        $state = if (Test-Path -LiteralPath $path) { Get-Content -Raw -LiteralPath $path | ConvertFrom-Json -AsHashtable -Depth 20 } else { throw 'timeline: there is no state to recount' }
+        # The ids behind the sealed weeks' sessions, which those name by the short hash of the id.
+        $names = @{}; $ids = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $note = { param($Id) if ($Id.StartsWith('cse_')) { $names[(Get-ShortHash $Id)] = $Id } }
+        foreach ($id in $state.sessions.get_Keys()) { & $note $id }
+        foreach ($file in @(Get-ChildItem -LiteralPath $ArchiveDir -Filter 'raw-*.json' -File)) {
+            $sessions = Get-Key (Get-Content -Raw -LiteralPath $file.FullName | ConvertFrom-Json -AsHashtable -Depth 20) 'sessions'
+            if ($sessions) { foreach ($id in $sessions.get_Keys()) { & $note $id } }
+        }
+        foreach ($key in $state.rows.get_Keys()) { $p = $key.Split('|'); if ($p[1].StartsWith('cse_') -and [long]$p[0] -lt $until -and $state.rows[$key].tools.Count) { $null = $ids.Add($p[1]) } }
+        foreach ($file in @(Get-ChildItem -LiteralPath $ArchiveDir -Filter 'block-*.json' -File)) {
+            $doc = Get-Content -Raw -LiteralPath $file.FullName | ConvertFrom-Json -AsHashtable -Depth 20
+            foreach ($x in @($doc.rows)) { if ($x -and @($x[13]).Count) { $id = $names[[string]$doc.sessions[$x[1]].key]; if ($id) { $null = $ids.Add($id) } } }
+        }
+        $left = Read-CloudRecount -Ids @($ids) -LogPath $log -Fetch $Fetch -FetchMany $FetchMany -BudgetSeconds $BudgetSeconds -Report $Report
+        $out = [ordered]@{ sessions = $ids.Count; left_to_read = $left; applied = $false }
+        if (-not (Test-Path -LiteralPath $log)) { return $out }
+        # A log not read yet leaves its rows as they are, for another run.
+        $index = Get-RecountIndex $log
+        $open = Get-StateRecount $state $index $until
+        # The rows that could not be placed are asked for request by request: a session that has compacted since, or a row
+        # filed in the older prompt bands, has the same requests in other rows.
+        $second = Join-Path $work 'requests.jsonl'
+        $wanted = Get-RecountRequests $state @($open.open)
+        $out['left_to_read_by_request'] = Read-CloudRecount -Ids @($wanted.get_Keys()) -LogPath $second -Fetch $Fetch -FetchMany $FetchMany -BudgetSeconds $BudgetSeconds -Report $Report -Requests $wanted
+        $open = Get-StateRecount $state $index $until (Get-RequestIndex $second)
+        $out['open'] = [ordered]@{ checked = $open.checked; unmatched = $open.unmatched; changed = $open.rows.Count; before = $open.before; after = $open.after }
+        $out['sealed'] = Update-SealedTools -ArchiveDir $ArchiveDir -Index $index -Names $names -Apply:$Apply -Right $open.right
+        if ($Apply) {
+            if ($open.rows.Count) { Write-JsonFile @{ v = 1; rows = $open.rows } (Join-Path $ConfigDir 'tool-recount.json') }
+            $out.applied = $true
+        }
+        $out
+    }
+    finally { $lock.Dispose() }
+}
+
 # ---------- cloud sessions ----------
 # Read-only GETs of the account's own session list and session logs, with the Claude Code login the collector already
 # reads. No model is invoked and nothing is written to the service. $Fetch takes a path and returns @{status; body}.
@@ -2930,7 +3244,8 @@ function Update-FromCloudHistory {
                 if ($Cut -and $null -ne $at -and $at -lt $Cut) { continue }
                 $msg = Get-Key $e 'message'
                 $rid = [string]((Get-Key $e 'requestId') ?? (Get-Key $msg 'id') ?? (Get-Key $e 'uuid'))
-                if (-not $rid -or ($State.seen.Contains($rid) -and -not $mine.Contains($rid))) { continue }
+                # A recount (Read-CloudRecount) starts with the requests on record, and counts their tools from whichever log has them.
+                if (-not $rid -or ($State.seen.Contains($rid) -and -not $mine.Contains($rid) -and -not $State.Contains('recount'))) { continue }
                 $null = $mine.Add($rid)
                 if (-not $tail.Contains($rid)) { $tail.Add($rid) }
                 Add-TranscriptEntry -State $State -Entry $e -Source $Record -SessionId $Id -AgentId $agent -Root 'cloud'
@@ -4758,6 +5073,9 @@ function Invoke-AiUsageTimeline {
     $statePath = Join-Path $ConfigDir 'timeline-state.json'
     $state = Read-TimelineState $statePath
     Start-ContextRebuild $state
+    # A recount of tool calls left by tools/recount-cloud-tools.ps1. One that cannot be read never stops a run.
+    $recount = Join-Path $ConfigDir 'tool-recount.json'
+    $recounted = try { Use-ToolRecount $state $recount } catch { Write-Warning "timeline: the tool recount could not be read ($($_.Exception.GetType().Name))"; $false }
     & $mark 'state_read'
     # Listing every cloud session and making and sending the document are the two long stages, so one run does not do
     # both: the list comes in a run that publishes nothing, or, when both are overdue (the machine slept), the
@@ -4871,6 +5189,7 @@ function Invoke-AiUsageTimeline {
     & $mark 'sealing'
     # Saved before publishing, so a failed publish never loses what was read.
     Save-TimelineState $state $statePath
+    if ($recounted) { Remove-Item -LiteralPath $recount -ErrorAction SilentlyContinue }
     & $mark 'state_save'
     if (-not $makeDoc) { return }
     $agentFeeds = @{}
@@ -4907,6 +5226,6 @@ function Invoke-AiUsageTimeline {
     }
 }
 
-Export-ModuleMember -Function Invoke-AiUsageTimeline, Update-FromStream, Get-ExperimentRoots, Update-EvalRuns, Get-EvalRunRoots, ConvertFrom-EvalSummary, ConvertFrom-UsageFeed, Test-FeedReadings, New-TimelineState, Read-TimelineState, Save-TimelineState, Update-FromTranscript,
+Export-ModuleMember -Function Invoke-AiUsageTimeline, Update-CloudToolCounts, Update-FromStream, Get-ExperimentRoots, Update-EvalRuns, Get-EvalRunRoots, ConvertFrom-EvalSummary, ConvertFrom-UsageFeed, Test-FeedReadings, New-TimelineState, Read-TimelineState, Save-TimelineState, Update-FromTranscript,
     Update-TimelineTranscripts, Remove-OldTimelineData, Update-ServiceGaps, Get-ServiceUsage, Send-Timeline, Update-TimelineMeter, Get-CloudActivity, Get-CloudAliases, Get-CallPoints, Get-TimelineWeights,
     ConvertTo-TimelineDocument, Get-RoutinePromptRules, Get-RoutineAliases, Update-RoutinePrompts, Split-TimelineDocument, Protect-TimelineJson, Get-TaskLine, Format-TaskLine, Update-TaskLines, Update-TimelineCloud, Get-RepoName, Test-ThreadPrompt, ConvertTo-Epoch, Get-SessionSurface, Get-TimelineRoots, Get-ContextWindows, Save-TimelineBlocks, Get-WeekStart, Get-PublishFrom, Send-TimelineArchive, Start-ContextRebuild, Get-TimelineView, Get-DuetCredit, Get-ListCost, Get-DuetCreditSummary, Get-DuetReadings, Save-DuetReading, Get-GuidanceFacts, Add-GuidanceEntry, Update-GuidanceVersions, Update-CloudGuidance, Update-SealedGuidance, Update-SealedEvals, Get-TimelineDays, Get-UsageHourly, Export-UsageHourly, Get-SealedFillCount

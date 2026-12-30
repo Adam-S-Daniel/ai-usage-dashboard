@@ -2384,6 +2384,139 @@ Describe 'Guidance in sealed weeks' {
     }
 }
 
+Describe 'The recount of cloud tool calls' {
+    BeforeAll {
+        $script:Tick = ConvertTo-Epoch '2026-10-04T10:30:00Z'
+        # One log: two requests in one stretch, with three tool calls, and one request later with none.
+        $script:RecountLog = {
+            param($Path)
+            if ($Path -notlike 'v1/code/sessions/cse_seen/*') { return @{ status = 404; body = $null } }
+            if ($Path -like '*/events?*' -or $Path -like '*subagents=true*') { return @{ status = 200; body = @{ data = @() } } }
+            $row = { param($Request, $Time, $Tools) @{ created_at = $Time; payload = @{ type = 'assistant'; requestId = $Request; effort = 'high'; timestamp = $Time
+                        message = @{ id = $Request; model = 'claude-opus-5-5'; usage = @{ input_tokens = 5; output_tokens = 40 }; content = @($Tools) } } } }
+            @{ status = 200; body = @{ data = @(
+                        (& $row 'r1' '2026-10-04T10:30:00Z' @(@{ type = 'tool_use'; id = 'toolu_aaaaaa1'; name = 'Bash' }, @{ type = 'tool_use'; id = 'toolu_aaaaaa2'; name = 'mcp__x__send' })),
+                        (& $row 'r2' '2026-10-04T10:31:00Z' @(@{ type = 'tool_use'; id = 'toolu_aaaaaa3'; name = 'Bash' })),
+                        (& $row 'r3' '2026-10-04T10:40:00Z' @())) } }
+        }
+        function New-Recount {
+            $dir = New-Dir; $archive = Join-Path $dir 'archive'; $null = New-Item -ItemType Directory -Path $archive
+            $t = $script:Tick
+            $st = New-TimelineState
+            foreach ($id in 'cse_seen', 'cse_gone', 'local') { $st.sessions[$id] = InModuleScope Timeline -Parameters @{ i = $id } { param($i) Get-SessionRecord (New-TimelineState) $i } }
+            $row = { param($N, $K, $Tools) @{ n = $N; k = $K; tools = $Tools; skills = @() } }
+            # The same tokens as the log; the log's key of another form, alone in its stretch; one the log has more tools for.
+            $st.rows["$t|cse_seen||claude-opus-5-5|high|0"] = & $row 2 @(10, 0, 0, 0, 80) @{ Bash = 14; 'mcp__x__send' = 7; Ghost = 3 }
+            $st.rows["$($t + 600)|cse_seen||claude-opus-5-5||0"] = & $row 1 @(5, 0, 0, 0, 30) @{ Read = 4 }
+            # Its log is gone, a local session, and one after the fix: none of them may change.
+            $st.rows["$t|cse_gone||claude-opus-5-5|high|0"] = & $row 1 @(1, 0, 0, 0, 1) @{ Bash = 9 }
+            $st.rows["$t|local||claude-opus-5-5|high|0"] = & $row 1 @(1, 0, 0, 0, 1) @{ Bash = 9 }
+            $st.rows["$($script:Now.ToUnixTimeSeconds())|cse_seen||claude-opus-5-5|high|0"] = & $row 1 @(1, 0, 0, 0, 1) @{ Bash = 9 }
+            Save-TimelineState $st (Join-Path $dir 'timeline-state.json')
+            $block = Join-Path $archive 'block-2026-09-28.json'
+            $keys = @('cse_seen', 'local' | ForEach-Object { '{"key":"' + (Get-TestHash $_) + '","title":"é"}' }) -join ','
+            Set-Content -LiteralPath $block -Encoding utf8 -Value ('{"schema":1,"usd_per_point":0.1234567890123456789,"sessions":[' + $keys + '],"agents":[],"models":["claude-opus-5-5"],"efforts":["high"],"rows":[' +
+                "[$t,0,-1,0,0,2,10,0,0,0,80,1.10,null,[[`"Bash`",14],[`"send`",7]],[],`"`",`"`",0,0],[$t,1,-1,0,0,1,1,0,0,0,1,1.10,null,[[`"Bash`",9]],[],`"`",`"`",0,0]]}")
+            @{ dir = $dir; archive = $archive; block = $block }
+        }
+        function Invoke-Recount($A, [switch]$Apply, $Fetch = $script:RecountLog) {
+            Update-CloudToolCounts -ConfigDir $A.dir -ArchiveDir $A.archive -Now $script:Now -Fetch $Fetch -Apply:$Apply
+        }
+    }
+    It 'says what would change and changes nothing until told to' {
+        $a = New-Recount
+        $state = Get-FileHash (Join-Path $a.dir 'timeline-state.json'); $block = Get-FileHash $a.block
+        $r = Invoke-Recount $a
+        $r.left_to_read | Should -Be 0
+        $r.applied | Should -Be $false
+        ($r.open.checked, $r.open.unmatched, $r.open.changed, $r.open.before, $r.open.after -join ',') | Should -Be '3,1,2,37,12'
+        ($r.sealed[0].checked, $r.sealed[0].changed, $r.sealed[0].before, $r.sealed[0].after -join ',') | Should -Be '1,1,21,3'
+        (Get-FileHash (Join-Path $a.dir 'timeline-state.json')).Hash | Should -Be $state.Hash
+        (Get-FileHash $a.block).Hash | Should -Be $block.Hash
+        Test-Path (Join-Path $a.dir 'tool-recount.json') | Should -Be $false
+    }
+    It 'changes the tool counts alone, and the collector takes up the open rows and removes the file' {
+        $a = New-Recount
+        $original = Get-Content -Raw $a.block
+        (Invoke-Recount $a -Apply).applied | Should -Be $true
+        $text = Get-Content -Raw $a.block
+        $text.Trim() | Should -Be ($original.Trim().Replace('[["Bash",14],["send",7]]', '[["Bash",2],["send",1]]'))
+        Get-Content -Raw (Join-Path $a.archive 'before-tool-recount/block-2026-09-28.json') | Should -Be $original
+        # A second run finds nothing left to do there.
+        (Invoke-Recount $a -Apply).sealed[0].changed | Should -Be 0
+        $config = [pscustomobject]@{ timeline = [pscustomobject]@{} }
+        Invoke-AiUsageTimeline -ConfigDir $a.dir -Config $config -Now $script:Now -Roots @() -NoPublish
+        $st = Read-TimelineState (Join-Path $a.dir 'timeline-state.json')
+        $first = $st.rows["$script:Tick|cse_seen||claude-opus-5-5|high|0"].tools
+        $first['Bash'] | Should -Be 2
+        $first['mcp__x__send'] | Should -Be 1
+        $first.Contains('Ghost') | Should -Be $false
+        $st.rows["$($script:Tick + 600)|cse_seen||claude-opus-5-5||0"].tools.Count | Should -Be 0
+        foreach ($key in "$script:Tick|cse_gone||claude-opus-5-5|high|0", "$script:Tick|local||claude-opus-5-5|high|0", "$($script:Now.ToUnixTimeSeconds())|cse_seen||claude-opus-5-5|high|0") { $st.rows[$key].tools['Bash'] | Should -Be 9 }
+        Test-Path (Join-Path $a.dir 'tool-recount.json') | Should -Be $false
+    }
+    It 'stops at a rate limit and carries on in a later run without reading a log twice' {
+        $a = New-Recount
+        (Invoke-Recount $a -Fetch { @{ status = 429; body = $null } }).left_to_read | Should -Be 2
+        (Invoke-Recount $a).left_to_read | Should -Be 0
+        (Invoke-Recount $a -Fetch { throw 'asked again' }).left_to_read | Should -Be 0
+    }
+    It 'places rows the log now files another way by their requests, wherever the log has them' {
+        $a = New-Recount
+        $path = Join-Path $a.dir 'timeline-state.json'
+        $st = Read-TimelineState $path
+        $t = $script:Tick
+        # The same two requests as the log's one row, filed in two; a third row has a request the log no longer has.
+        $st.rows.Remove("$t|cse_seen||claude-opus-5-5|high|0")
+        $keys = @('high', '', 'low' | ForEach-Object { "$t|cse_seen||claude-opus-5-5|$_|0" })
+        foreach ($i in 0..2) {
+            $st.rows[$keys[$i]] = @{ n = 1; k = @(5, 0, 0, 0, (40 + $i)); tools = @{ Bash = 8; 'mcp__x__send' = 4 }; skills = @() }
+            $st.seen[@('r1', 'r2', 'lost')[$i]] = @{ f = '9'; k = $keys[$i]; o = 40 }
+        }
+        Save-TimelineState $st $path
+        # The first request is in the history alone, as after a compaction.
+        $inner = $script:RecountLog
+        $log = {
+            param($Path)
+            $all = & $inner $Path
+            if ($Path -notlike 'v1/code/sessions/cse_seen/*' -or $Path -like '*subagents=true*') { return $all }
+            $rows = @((& $inner 'v1/code/sessions/cse_seen/teleport-events').body.data)
+            if ($Path -like '*/events?*') { $rows[0].payload.Remove('effort'); return @{ status = 200; body = @{ data = @($rows[0]) } } }
+            @{ status = 200; body = @{ data = @($rows[1..2]) } }
+        }.GetNewClosure()
+        # A sealed week that shows one of those rows is put right from the same answer.
+        $text = (Get-Content -Raw $a.block).Replace("[$t,0,-1,0,0,2,10,0,0,0,80", "[$t,0,-1,0,0,1,5,0,0,0,40")
+        Set-Content -LiteralPath $a.block -Value $text
+        $r = Invoke-Recount $a -Apply -Fetch $log
+        $r.left_to_read_by_request | Should -Be 0
+        $r.open.unmatched | Should -Be 2
+        Get-Content -Raw $a.block | Should -BeLike '*[[][[]"Bash",1],[[]"send",1]]*'
+        $given = (Get-Content -Raw (Join-Path $a.dir 'tool-recount.json') | ConvertFrom-Json -AsHashtable).rows
+        ($given[$keys[0]].Keys | Sort-Object | ForEach-Object { "$_=$($given[$keys[0]][$_])" }) -join ',' | Should -Be 'Bash=1,mcp__x__send=1'
+        ($given[$keys[1]].Keys | ForEach-Object { "$_=$($given[$keys[1]][$_])" }) -join ',' | Should -Be 'Bash=1'
+        $given.Contains($keys[2]) | Should -Be $false
+    }
+    It 'reads by request only the requests it was given, though another would be filed under the same key' {
+        $path = Join-Path (New-Dir) 'requests.jsonl'
+        $key = "$script:Tick|cse_seen||claude-opus-5-5|high|0"
+        InModuleScope Timeline -Parameters @{ p = $path; k = $key; f = $script:RecountLog } {
+            param($p, $k, $f)
+            Read-CloudRecount -Ids 'cse_seen' -LogPath $p -Fetch $f -Requests @{ cse_seen = @{ r2 = $k } } | Should -Be 0
+            $found = (Get-RequestIndex $p)[$k]
+            $found.n | Should -Be 1
+            ($found.tools.Keys | ForEach-Object { "$_=$($found.tools[$_])" }) -join ',' | Should -Be 'Bash=1'
+        }
+    }
+    It 'leaves a row alone when the log has fewer requests than it, or rows that cannot be told apart' {
+        InModuleScope Timeline {
+            $fresh = @(@{ n = 1; k = '1,0,0,0,1'; tools = @{ Bash = 1 } })
+            Get-RecountedTools $fresh @{ n = 2; k = @(2, 0, 0, 0, 2) } $true | Should -BeNullOrEmpty
+            Get-RecountedTools $fresh @{ n = 1; k = @(2, 0, 0, 0, 2) } $false | Should -BeNullOrEmpty
+            (Get-RecountedTools $fresh @{ n = 1; k = @(2, 0, 0, 0, 2) } $true)['Bash'] | Should -Be 1
+        }
+    }
+}
+
 Describe 'Experiments: runs known only from their saved stream' {
     BeforeAll {
         function New-Init($Source = 'none') { ConvertTo-Line ([ordered]@{ type = 'system'; subtype = 'init'; session_id = 'run-1'; apiKeySource = $Source }) }
