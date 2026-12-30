@@ -4451,15 +4451,39 @@ function Split-TimelineDocument($Doc) {
     $out
 }
 
+# Runs `gh` and returns its exit code, or $null when it was stopped for taking longer than $Seconds.
+function Invoke-GhBounded([string[]]$Arguments, [double]$Seconds) {
+    $info = [Diagnostics.ProcessStartInfo]::new('gh')
+    foreach ($a in $Arguments) { $info.ArgumentList.Add($a) }
+    # Never prompt: a scheduled task has no one to answer.
+    $info.Environment['GH_PROMPT_DISABLED'] = '1'
+    $info.RedirectStandardOutput = $true; $info.RedirectStandardError = $true; $info.UseShellExecute = $false; $info.CreateNoWindow = $true
+    $p = [Diagnostics.Process]::Start($info)
+    try {
+        $null = $p.StandardOutput.ReadToEndAsync(); $null = $p.StandardError.ReadToEndAsync()
+        if (-not $p.WaitForExit([int][Math]::Ceiling($Seconds * 1000))) {
+            # Only the process started here, and its children.
+            try { $p.Kill($true) } catch { $null = $_ }
+            return $null
+        }
+        $p.ExitCode
+    }
+    finally { $p.Dispose() }
+}
+
 # $Files maps a gist file name to its new content, or to $null to delete it.
-function Publish-TimelineGist([string]$GistId, $Files) {
+# `gh` is stopped after $Seconds: a send that stalls then fails, and the next run sends the same files again, where it used
+# to hold the run until the task was stopped at 3 minutes (measured 2026-12-30: 2.6 s for a usual send, and one run whose
+# publish stage took 103 s). A send stopped here that had arrived after all is only sent again.
+function Publish-TimelineGist([string]$GistId, $Files, [double]$Seconds = 30) {
     $body = @{}
     foreach ($name in $Files.Keys) { $body[$name] = if ($null -eq $Files[$name]) { $null } else { @{ content = $Files[$name] } } }
     $tmp = New-TemporaryFile
     try {
         @{ files = $body } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $tmp -Encoding utf8
-        $null = gh api --method PATCH "gists/$GistId" --input $tmp.FullName --silent 2>&1
-        if ($LASTEXITCODE -ne 0) { throw "timeline: gist update failed (exit $LASTEXITCODE)" }
+        $code = Invoke-GhBounded -Arguments @('api', '--method', 'PATCH', "gists/$GistId", '--input', $tmp.FullName, '--silent') -Seconds $Seconds
+        if ($null -eq $code) { throw "timeline: gist update stopped after $([Math]::Round($Seconds)) seconds; the next run sends it again" }
+        if ($code -ne 0) { throw "timeline: gist update failed (exit $code)" }
     }
     finally { Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue }
 }
@@ -4703,7 +4727,9 @@ function Get-ContextWindows($Settings) {
 function Invoke-AiUsageTimeline {
     [CmdletBinding()]
     param([string]$ConfigDir, $Config, $ClaudeSource, [datetimeoffset]$Now, [switch]$NoPublish,
-        [object[]]$Roots, [double]$MaxSeconds = 150, [scriptblock]$CloudFetch, [scriptblock]$CloudFetchMany, [Collections.IDictionary]$Timing = [ordered]@{}, [scriptblock]$Publish = { param($Id, $Files) Publish-TimelineGist -GistId $Id -Files $Files })
+        [object[]]$Roots, [double]$MaxSeconds = 150, [scriptblock]$CloudFetch, [scriptblock]$CloudFetchMany, [Collections.IDictionary]$Timing = [ordered]@{},
+        # $MaxSeconds ends 40 s before the task is stopped; a send may use 15 s of those, and never more than 30 s in all.
+        [scriptblock]$Publish = { param($Id, $Files) Publish-TimelineGist -GistId $Id -Files $Files -Seconds ([Math]::Max(5, [Math]::Min(30, $MaxSeconds + 15 - $spent.Elapsed.TotalSeconds))) })
     $settings = Get-Key $Config 'timeline'
     if ($null -eq $settings) { return }
     $spent = [Diagnostics.Stopwatch]::StartNew()
@@ -4848,14 +4874,22 @@ function Invoke-AiUsageTimeline {
     # Optional (config.json "export"), at each publish and before it, so a gist that cannot be reached leaves it written.
     Export-UsageHourly -Config $Config -State $state -Doc $doc -AgentFeeds $agentFeeds -Roots $evalRoots -Now $Now -Days $days -Weights $weights -ArchiveDir $archiveDir
     $archive = @{ gist = [string](Get-Key $Config 'archiveGistId'); owner = [string](Get-Key $Config 'archiveOwner') }
-    if (-not (Send-Timeline -State $state -Doc $doc -Key $key -GistId ([string](Get-Key $Config 'gistId')) -Publish $Publish -ArchiveDir $archiveDir -Archive $archive)) {
+    # The sending alone is timed apart (`publish_send`), so a slow connection and slow work here can be told apart.
+    # Not named $Publish or $mark: the functions called below have their own, which this block would find instead.
+    $offer = $Publish
+    $sending = [Diagnostics.Stopwatch]::new()
+    $timedSend = { param($Id, $Files) $sending.Start(); try { & $offer $Id $Files } finally { $sending.Stop() } }
+    try {
+        if (Send-Timeline -State $state -Doc $doc -Key $key -GistId ([string](Get-Key $Config 'gistId')) -Publish $timedSend -ArchiveDir $archiveDir -Archive $archive) {
+            $state.last_publish = $Now.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+        }
         Save-TimelineState $state $statePath
-        & $mark 'publish'
-        return
     }
-    $state.last_publish = $Now.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-    Save-TimelineState $state $statePath
-    & $mark 'publish'
+    finally {
+        & $mark 'publish'
+        $Timing['publish_send'] = $sending.Elapsed.TotalSeconds
+        $Timing['publish'] -= $Timing['publish_send']
+    }
 }
 
 Export-ModuleMember -Function Invoke-AiUsageTimeline, Update-FromStream, Get-ExperimentRoots, Update-EvalRuns, Get-EvalRunRoots, ConvertFrom-EvalSummary, ConvertFrom-UsageFeed, Test-FeedReadings, New-TimelineState, Read-TimelineState, Save-TimelineState, Update-FromTranscript,

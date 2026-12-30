@@ -778,12 +778,34 @@ function Invoke-MeterExport {
     }
 }
 
-function Publish-Gist([string]$GistId, [string]$Json) {
+# Runs one program that cannot outlast $Seconds: @{ TimedOut; ExitCode; Output; Problem } (Problem is its error output).
+function Invoke-Bounded([Diagnostics.ProcessStartInfo]$Info, [double]$Seconds) {
+    $Info.RedirectStandardOutput = $true; $Info.RedirectStandardError = $true; $Info.UseShellExecute = $false; $Info.CreateNoWindow = $true
+    $p = [Diagnostics.Process]::Start($Info)
+    try {
+        $out = $p.StandardOutput.ReadToEndAsync(); $problem = $p.StandardError.ReadToEndAsync()
+        if (-not $p.WaitForExit([int][math]::Ceiling($Seconds * 1000))) {
+            # Only the process this function started, and with its children (git fetch runs a transport helper).
+            if ($p.Id -gt 1) { try { $p.Kill($true) } catch { $null = $_ } }
+            return @{ TimedOut = $true; ExitCode = -1; Output = ''; Problem = '' }
+        }
+        $p.WaitForExit()
+        @{ TimedOut = $false; ExitCode = $p.ExitCode; Output = $out.Result.Trim(); Problem = $problem.Result.Trim() }
+    }
+    finally { $p.Dispose() }
+}
+
+function Publish-Gist([string]$GistId, [string]$Json, [double]$Seconds = 30) {
     $tmp = New-TemporaryFile
     try {
         @{ files = @{ 'usage.json' = @{ content = $Json } } } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $tmp -Encoding utf8
-        $out = gh api --method PATCH "gists/$GistId" --input $tmp.FullName --silent 2>&1
-        if ($LASTEXITCODE -ne 0) { throw "gh failed: $out" }
+        # Stopped after 30 s: a stalled send must not use up the run's 3 minutes, and the next run sends the newer figures.
+        $psi = [Diagnostics.ProcessStartInfo]::new('gh')
+        foreach ($a in 'api', '--method', 'PATCH', "gists/$GistId", '--input', $tmp.FullName, '--silent') { $psi.ArgumentList.Add($a) }
+        $psi.Environment['GH_PROMPT_DISABLED'] = '1'
+        $r = Invoke-Bounded $psi $Seconds
+        if ($r.TimedOut) { throw "gh failed: stopped after $Seconds seconds" }
+        if ($r.ExitCode -ne 0) { throw "gh failed: $($r.Output) $($r.Problem)" }
     }
     finally { Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue }
 }
@@ -878,19 +900,7 @@ function Invoke-GitBounded {
     # checkout's own settings: forcing them here would make a Windows checkout look edited afterward.
     foreach ($a in @('-C', $Repo, '-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=15') + $GitArgs) { $psi.ArgumentList.Add($a) }
     $psi.Environment['GIT_TERMINAL_PROMPT'] = '0'
-    $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
-    $p = [Diagnostics.Process]::Start($psi)
-    try {
-        $out = $p.StandardOutput.ReadToEndAsync(); $null = $p.StandardError.ReadToEndAsync()
-        if (-not $p.WaitForExit([int][math]::Ceiling($left * 1000))) {
-            # Only the process this function started, and with its children (git fetch runs a transport helper).
-            if ($p.Id -gt 1) { try { $p.Kill($true) } catch { $null = $_ } }
-            return @{ TimedOut = $true; ExitCode = -1; Output = '' }
-        }
-        $p.WaitForExit()
-        @{ TimedOut = $false; ExitCode = $p.ExitCode; Output = $out.Result.Trim() }
-    }
-    finally { $p.Dispose() }
+    Invoke-Bounded $psi $left
 }
 
 function Invoke-CollectorSelfUpdate {

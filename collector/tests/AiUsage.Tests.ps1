@@ -1262,6 +1262,26 @@ Describe 'Platform history' {
     }
 }
 
+Describe 'Sending the main page' {
+    It 'stops a gh that stalls, and says what a failing one said' {
+        $dir = Join-Path $TestDrive 'fake-gh'; $null = New-Item -ItemType Directory -Path $dir
+        $gh = Join-Path $dir 'gh'
+        Set-Content -LiteralPath $gh -Value "#!/bin/sh`nif [ `"`$FAKE_GH`" = stall ]; then sleep 30; fi`necho 'no such gist' >&2; exit 1"
+        chmod +x $gh
+        $old = $env:PATH
+        try {
+            $env:PATH = $dir + [IO.Path]::PathSeparator + $env:PATH
+            $env:FAKE_GH = 'stall'
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            { InModuleScope AiUsage { Publish-Gist -GistId 'abc' -Json '{}' -Seconds 1 } } | Should -Throw 'gh failed: stopped after 1 seconds'
+            $clock.Elapsed.TotalSeconds | Should -BeLessThan 10
+            $env:FAKE_GH = 'fail'
+            { InModuleScope AiUsage { Publish-Gist -GistId 'abc' -Json '{}' } } | Should -Throw 'gh failed: *no such gist*'
+        }
+        finally { $env:PATH = $old; $env:FAKE_GH = $null }
+    }
+}
+
 Describe 'Add-RunTiming' {
     It 'appends one JSON line with ts, seconds and timeline_seconds' {
         $dir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())

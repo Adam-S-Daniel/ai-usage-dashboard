@@ -31,5 +31,6 @@ A run has three minutes, and on 2026-12-29 runs reached them: the state held 45,
 - **A session file is read once** (`bridge_files` in the state), and again only when its time or size changed: 905 of them took 27 s of every run through the WSL share.
 - **Old rows leave the state hourly** (`trimmed`), not in every run: taking out even a few reads and writes the week's raw file, 10 s.
 - **A list that is cut short** (100 pages of a query, or its share of the time) makes the run incomplete, so the page's notice shows, and is one line in `error.log`.
+- **An upload that stalls is stopped** after 30 s at most (less late in a run) and sent again by the next run. The usual one takes 3 s.
 
 `stages` in `run-times.jsonl` says what each part of a run took: look there first when runs get slow.
