@@ -493,7 +493,7 @@ function Add-AssistantEntry($State, $Entry, [string]$FileId, [string]$SessionId,
         $band = [long][Math]::Floor((Get-PromptSize $tokens) / 50000)
         $rowKey = "$bucket|$SessionId|$AgentId|$model|$effort|$band"
         Add-RowTokens $State $rowKey $tokens 1 (Get-PromptSize $tokens) $at
-        $seen = @{ f = $FileId; k = $rowKey; o = $tokens[4] }
+        $seen = @{ f = $FileId; k = $rowKey; o = $tokens[4]; t = '' }
         $State.seen[$id] = $seen
     }
     else {
@@ -525,7 +525,19 @@ function Add-AssistantEntry($State, $Entry, [string]$FileId, [string]$SessionId,
         foreach ($block in @(Get-Key $msg 'content')) {
             if ((Get-Key $block 'type') -ne 'tool_use') { continue }
             $name = [string](Get-Key $block 'name')
-            if ($name) { $tools[$name] = 1 + [int]$tools[$name] }
+            if (-not $name) { continue }
+            # A line can be read more than once: a cloud log is read again from its last saved page, most often its
+            # start, each time the session has done something (found 2026-12-30: cloud rows held 5.3 tool calls a request,
+            # local ones 1.2). So each tool call is counted once, by the end of its id, kept on the request (`t`). A
+            # request on record from before that has no `t`: its tools were counted when it was first read.
+            $call = [string](Get-Key $block 'id')
+            if ($call) {
+                if (-not $seen.Contains('t')) { continue }
+                $call = $call.Substring([Math]::Max(0, $call.Length - 6)) + ','
+                if (([string]$seen.t).Contains($call, [StringComparison]::Ordinal)) { continue }
+                $seen.t = "$($seen.t)$call"
+            }
+            $tools[$name] = 1 + [int]$tools[$name]
         }
     }
 }
@@ -4501,17 +4513,20 @@ function Send-TimelineArchive {
         if ($file.Name -notmatch '^block-(?<day>\d{4}-\d{2}-\d{2})\.json$') { continue }
         $day = $Matches.day
         if ($files.Count -ge $Max) { break }
+        # A file not written since it was last looked at is not read: there is one for every week on record.
+        $stamp = "$($file.Length)|$($file.LastWriteTimeUtc.Ticks)"
+        if ($State.archived.Contains($day) -and (Get-Key $State.archived[$day] 'stamp') -eq $stamp) { continue }
         # The name carries the content, so a week that was filled in since it was sent goes again under a new one; the
         # index lists the old one until then, and nothing is removed from the gist.
         $json = Get-Content -Raw -LiteralPath $file.FullName
         $name = "block-$day-$((Get-ShortHash $json).ToLowerInvariant()).json"
-        if ($State.archived.Contains($day) -and $State.archived[$day].name -eq $name) { continue }
+        if ($State.archived.Contains($day) -and $State.archived[$day].name -eq $name) { $State.archived[$day]['stamp'] = $stamp; continue }
         $doc = $json | ConvertFrom-Json -AsHashtable -Depth 20
         $text = Protect-TimelineJson -Json $json -Key $Key
         if ($text.Length -gt 3500000) { throw 'timeline: one week has too much data for the page' }
         $files[$name] = $text
         $resets = @($doc.meter | Where-Object { $null -ne $_[3] } | ForEach-Object { [long]([Math]::Round($_[3] / 3600.0, [MidpointRounding]::AwayFromZero) * 3600) } | Sort-Object -Unique)
-        $added[$day] = @{ from = [long]$doc.from; name = $name; resets = $resets }
+        $added[$day] = @{ from = [long]$doc.from; name = $name; resets = $resets; stamp = $stamp }
     }
     if ($files.Count) {
         & $Publish $Archive.gist $files

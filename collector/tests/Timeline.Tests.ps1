@@ -1644,6 +1644,32 @@ Describe 'A session that has compacted' {
         $split.tools['Read'] | Should -Be 1
         $record.hist_tail | Should -BeNullOrEmpty
     }
+    It 'counts each tool call once however often a log is read, and a new one in a request already read' {
+        $calls = [Collections.Generic.List[object]]::new()
+        $calls.Add(@{ type = 'tool_use'; id = 'toolu_01AAAAAAAAAAAAAAAAAAAAb1'; name = 'Bash' })
+        $calls.Add(@{ type = 'tool_use'; id = 'toolu_01AAAAAAAAAAAAAAAAAAAAB1'; name = 'Bash' })
+        $fetch = {
+            param($Path)
+            if ($Path -like '*/events?*' -or $Path -like '*subagents=true*') { return @{ status = 200; body = @{ data = @() } } }
+            # One page and no next_cursor, so no cursor is saved and the next read starts over.
+            @{ status = 200; body = @{ data = @(foreach ($c in $calls) { @{ created_at = '2026-10-04T10:30:00Z'; payload = @{ type = 'assistant'; requestId = 'req_1'; timestamp = '2026-10-04T10:30:00Z'
+                                message = @{ id = 'msg_1'; model = 'claude-opus-5-5'; usage = @{ input_tokens = 5; output_tokens = 40 }; content = @($c) } } } }) } }
+        }.GetNewClosure()
+        $st = New-TimelineState
+        $record = @{ id = '1'; first = $true; cursor = $null; sub_cursor = $null; at = 0 }
+        Read-CloudSession $st $record $fetch | Should -Be 200
+        # Kept through the state file.
+        $path = Join-Path (New-Dir) 'state.json'; Save-TimelineState $st $path; $st = Read-TimelineState $path
+        $calls.Add(@{ type = 'tool_use'; id = 'toolu_01AAAAAAAAAAAAAAAAAAAAc2'; name = 'Read' })
+        1..3 | ForEach-Object { Read-CloudSession $st $record $fetch | Should -Be 200 }
+        $tools = $st.rows[$st.seen['req_1'].k].tools
+        $tools['Bash'] | Should -Be 2
+        $tools['Read'] | Should -Be 1
+        # One on record from before ids were kept is left as it is.
+        $st.seen['req_1'].Remove('t')
+        Read-CloudSession $st $record $fetch | Should -Be 200
+        $st.rows[$st.seen['req_1'].k].tools['Bash'] | Should -Be 2
+    }
     It 'skips history older than what the state keeps, and learns the names the log had before its compaction' {
         $fetch = {
             param($Path)
@@ -2341,6 +2367,11 @@ Describe 'Guidance in sealed weeks' {
         $first = Send-TimelineArchive -State $st -ArchiveDir $a.archive -Key $key -Archive $to -Publish $publish
         $null = Send-TimelineArchive -State $st -ArchiveDir $a.archive -Key $key -Archive $to -Publish $publish
         $sent.Count | Should -Be 1
+        # What was sent and not written since is not even read: read, it would not match this name and would go again.
+        $st.archived['2026-01-19'].name = 'not compared'
+        $null = Send-TimelineArchive -State $st -ArchiveDir $a.archive -Key $key -Archive $to -Publish $publish
+        $sent.Count | Should -Be 1
+        $st.archived['2026-01-19'].name = $sent[0]
         $null = Invoke-Fill $a
         # A failed publish leaves the old week listed.
         { Send-TimelineArchive -State $st -ArchiveDir $a.archive -Key $key -Archive $to -Publish { throw 'no' } } | Should -Throw

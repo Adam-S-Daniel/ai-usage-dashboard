@@ -31,6 +31,9 @@ A run has three minutes, and on 2026-12-29 runs reached them: the state held 45,
 - **A session file is read once** (`bridge_files` in the state), and again only when its time or size changed: 905 of them took 27 s of every run through the WSL share.
 - **Old rows leave the state hourly** (`trimmed`), not in every run: taking out even a few reads and writes the week's raw file, 10 s.
 - **A list that is cut short** (100 pages of a query, or its share of the time) makes the run incomplete, so the page's notice shows, and is one line in `error.log`.
+- **A sealed week's file is read once** after it changes (`stamp`, its size and time), not at every publish: 45 of them took 3 s.
 - **An upload that stalls is stopped** after 30 s at most (less late in a run) and sent again by the next run. The usual one takes 3 s.
 
 `stages` in `run-times.jsonl` says what each part of a run took: look there first when runs get slow.
+
+A cloud log with no saved cursor is read again from its start each time its session has done something (4,135 of 4,145 on 2026-12-30). Tokens are safe (`seen`); tool calls are counted once by the end of each call's id, kept on the request as `t`. Rows filed before that hold too many tool calls for cloud sessions, about 5.3 a request where local ones hold 1.2.
