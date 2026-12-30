@@ -1053,7 +1053,7 @@ Describe 'Invoke-AiUsageTimeline' {
         $publish = { param($Id, $Files) $sent.Add($Files) }.GetNewClosure()
         $made = Join-Path $dir 'timeline.json'
         $run = { param($Minutes) $t = [ordered]@{}; Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $script:Now.AddMinutes($Minutes) -Roots $roots -Publish $publish -Timing $t; @($t.Keys) -join ' ' }
-        (& $run 0) | Should -Be 'state_read transcripts bridges cloud_events evals titles sealing state_save document publish'
+        (& $run 0) | Should -Be 'state_read transcripts bridges cloud_events evals titles sealing state_save document publish publish_send'
         Remove-Item -LiteralPath $made
         Write-Lines $file (New-Call -Request 'b')
         # Between publishes a run reads and saves, and makes no document.
@@ -1068,6 +1068,62 @@ Describe 'Invoke-AiUsageTimeline' {
         Remove-Item -LiteralPath $made
         Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $script:Now.AddMinutes(35) -Roots $roots -NoPublish
         Test-Path -LiteralPath $made | Should -Be $true
+    }
+    It 'times the sending apart from the work before it, also when the send fails' {
+        $dir = New-Dir; $projects = Join-Path $dir 'projects'
+        Write-Lines (Join-Path $projects 'p/session-aaaa.jsonl') (New-Call)
+        $config = [pscustomobject]@{ timeline = [pscustomobject]@{}; key = 'A' * 43; gistId = 'abc' }
+        $roots = @(@{ name = 'windows'; path = $projects; ok = $true })
+        $t = [ordered]@{}
+        { Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $script:Now -Roots $roots -Timing $t -Publish { Start-Sleep -Milliseconds 700; throw 'timeline: no' } } | Should -Throw 'timeline: no'
+        $t['publish_send'] | Should -BeGreaterThan 0.6
+        $t['publish'] | Should -BeGreaterOrEqual 0
+        # Not on record as sent, so the next run sends it.
+        $sent = [Collections.Generic.List[object]]::new()
+        $publish = { param($Id, $Files) $sent.Add($Files) }.GetNewClosure()
+        Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $script:Now.AddMinutes(5) -Roots $roots -Publish $publish
+        $sent.Count | Should -Be 1
+    }
+    It 'gives the default send what is left of the run, at least 5 and at most 30 seconds' {
+        $dir = New-Dir; $projects = Join-Path $dir 'projects'
+        Write-Lines (Join-Path $projects 'p/session-aaaa.jsonl') (New-Call)
+        $config = [pscustomobject]@{ timeline = [pscustomobject]@{}; key = 'A' * 43; gistId = 'abc' }
+        $roots = @(@{ name = 'windows'; path = $projects; ok = $true })
+        Mock Publish-TimelineGist -ModuleName Timeline { }
+        Invoke-AiUsageTimeline -ConfigDir $dir -Config $config -Now $script:Now -Roots $roots
+        Should -Invoke Publish-TimelineGist -ModuleName Timeline -Times 1 -Exactly -ParameterFilter { $Seconds -eq 30 -and $GistId -eq 'abc' }
+        Invoke-AiUsageTimeline -ConfigDir (New-Dir) -Config $config -Now $script:Now -Roots $roots -MaxSeconds -60
+        Should -Invoke Publish-TimelineGist -ModuleName Timeline -Times 1 -Exactly -ParameterFilter { $Seconds -eq 5 }
+    }
+    Context 'a gh that stalls, fails or works' {
+        BeforeAll {
+            $script:OldPath = $env:PATH
+            $script:FakeGh = New-Dir
+            $gh = Join-Path $script:FakeGh 'gh'
+            Set-Content -LiteralPath $gh -Value "#!/bin/sh`ncase `"`$FAKE_GH`" in stall) sleep 30;; fail) echo secret >&2; exit 4;; *) printf '%s\n' `"`$@`" > `"`$FAKE_GH_LOG`";; esac"
+            chmod +x $gh
+            $env:PATH = $script:FakeGh + [IO.Path]::PathSeparator + $env:PATH
+            $env:FAKE_GH_LOG = Join-Path $script:FakeGh 'log'
+            $script:Send = { param([double]$Seconds) InModuleScope Timeline -Parameters @{ s = $Seconds } { param($s) Publish-TimelineGist -GistId 'abc' -Files @{ 'a.json' = 'x' } -Seconds $s } }
+        }
+        AfterAll { $env:PATH = $script:OldPath; $env:FAKE_GH = $null; $env:FAKE_GH_LOG = $null }
+        It 'stops one that stalls, and says so in a fixed phrase' {
+            $env:FAKE_GH = 'stall'
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            { & $script:Send 1 } | Should -Throw 'timeline: gist update stopped after 1 seconds*'
+            $clock.Elapsed.TotalSeconds | Should -BeLessThan 10
+        }
+        It 'reports a failure by its exit code alone' {
+            $env:FAKE_GH = 'fail'
+            { & $script:Send 20 } | Should -Throw 'timeline: gist update failed (exit 4)'
+        }
+        It 'passes the gist and the file' {
+            $env:FAKE_GH = 'work'
+            & $script:Send 20
+            $said = @(Get-Content -LiteralPath $env:FAKE_GH_LOG)
+            ($said[0..4] -join ' ') | Should -Be 'api --method PATCH gists/abc --input'
+            $said[-1] | Should -Be '--silent'
+        }
     }
     It 'reads a session file for its cloud id once, and again only when it was written since' {
         $dir = New-Dir; $sessions = Join-Path $dir 'sessions'
