@@ -1,6 +1,6 @@
 # The collector: routine names, the live checkout, pace and guidance marks
 
-Moved word for word from [`AGENTS.md`](../../AGENTS.md) (decision 7 on Adam-S-Daniel/_agent-guidance#761), which keeps each rule and a pointer here. Relative links are adjusted to this folder.
+Most of this was moved word for word from [`AGENTS.md`](../../AGENTS.md) (decision 7 on Adam-S-Daniel/_agent-guidance#761), which keeps each rule and a pointer here. Relative links are adjusted to this folder. Later additions were written here.
 
 ## Where a routine's name comes from
 
@@ -40,4 +40,4 @@ A cloud log with no saved cursor is read again from its start each time its sess
 
 ## Upload size
 
-The gist content is already gzipped before encryption, and GitHub's API refuses gzipped request bodies (tested 2026-12-30 on the Markdown endpoint), so do not pursue upload compression.
+The timeline files are already gzipped before encryption (`Protect-TimelineJson`; `usage.json` is not), and GitHub's API refuses gzipped request bodies (tested 2026-12-30 on the Markdown endpoint), so do not pursue compressing the request.
