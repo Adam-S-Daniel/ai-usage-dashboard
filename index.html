@@ -275,7 +275,7 @@ function platformCard(src) {
   return `<section class="card"><h2>Claude platform (API)</h2>${srcNote(src)}${body}</section>`;
 }
 
-// Loop guards: the self-improvement loop's allowance guard, as printed by the collector's loopStatus command (schema 1).
+// Loop guards: the ACSI loop's allowance guard, as printed by the collector's loopStatus command (schema 1).
 // Allowance points are approximate, so the text says so. Every value is validated before it gets here.
 const VERDICTS = { open: ["Open", "good"], refresh: ["One run allowed", "warn"], pace_probe: ["One run allowed", "warn"], pace_hold: ["Paused: ahead of pace", "crit"], session_hold: ["Paused: 5-hour limit", "crit"], cap_full: ["Paused: weekly share used", "crit"], error: ["Guard could not run", "crit"] };
 const LOOP_STALE_MIN = 20;
@@ -438,7 +438,7 @@ function loopForecast(f0, error) {
       : `${esc(localDay(c.central))}` + (c.fast != null && c.slow != null ? ` (${esc(localDay(c.fast))} to ${esc(localDay(c.slow))})` : "");
     const rows = (f.tasks || []).map((t) => `<tr><td>${esc(t.task)}</td><td>${f1(t.points_per_week)}</td></tr>`).join("");
     const tasks = rows ? `<div class="scroll"><table><tr><th>Task</th><th>Points per week</th></tr>${rows}</table></div>`
-      : `<div class="sub">Per-task points: see the project dashboard's routines table.</div>`;
+      : `<div class="sub">Per-task points: see the ACSI Dashboard's scheduled tasks table.</div>`;
     body = `${basisNote(f0, wins, key, f)}<div class="row"><span>Catch-up</span><span class="big">${catchUp}</span></div>
       <div class="sub">Keep-up ≈${f1(f.keep_up_points_per_week)} points/week · eval capacity ≈${f1(f.capacity_points_per_week)} points/week${loopWeek(f)} · non-eval use ${f.non_eval_points_per_week == null ? "not measured" : `≈${f1(f.non_eval_points_per_week)} points/week`} · open subjects ${esc(f.open_subjects)}</div>
       ${forecastBar(f)}
