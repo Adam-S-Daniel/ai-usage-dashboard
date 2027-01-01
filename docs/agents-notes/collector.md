@@ -1,6 +1,6 @@
 # The collector: routine names, the live checkout, pace and guidance marks
 
-Moved word for word from [`AGENTS.md`](../../AGENTS.md) (decision 7 on Adam-S-Daniel/_agent-guidance#761), which keeps each rule and a pointer here. Relative links are adjusted to this folder.
+Most of this was moved word for word from [`AGENTS.md`](../../AGENTS.md) (decision 7 on Adam-S-Daniel/_agent-guidance#761), which keeps each rule and a pointer here. Relative links are adjusted to this folder. Later additions were written here.
 
 ## Where a routine's name comes from
 
@@ -37,3 +37,7 @@ A run has three minutes, and on 2026-12-29 runs reached them: the state held 45,
 `stages` in `run-times.jsonl` says what each part of a run took: look there first when runs get slow.
 
 A cloud log with no saved cursor is read again from its start each time its session has done something (4,135 of 4,145 on 2026-12-30). Tokens are safe (`seen`); tool calls are counted once by the end of each call's id, kept on the request as `t`. Rows filed before that held too many tool calls for cloud sessions, about 5.3 a request where local ones hold 1.2, from the week of Nov 30 on; `tools/recount-cloud-tools.ps1` puts them right once, on the owner's word (2026-12-30), from each log read again. It lowers tool counts and changes nothing else; a row whose log is gone, or that cannot be told from another, keeps its count, and so do the `raw-*.json` records. The collector takes up the open weeks' part from `tool-recount.json`.
+
+## Upload size
+
+The timeline files are already gzipped before encryption (`Protect-TimelineJson`; `usage.json` is not), and GitHub's API refuses gzipped request bodies (tested 2026-12-30 on the Markdown endpoint), so do not pursue compressing the request.

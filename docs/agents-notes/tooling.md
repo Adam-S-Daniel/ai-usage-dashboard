@@ -1,10 +1,12 @@
 # Tests, action pins and three.js
 
-Moved word for word from [`AGENTS.md`](../../AGENTS.md) (decision 7 on Adam-S-Daniel/_agent-guidance#761), which keeps each rule and a pointer here. Relative links are adjusted to this folder.
+Most of this was moved word for word from [`AGENTS.md`](../../AGENTS.md) (decision 7 on Adam-S-Daniel/_agent-guidance#761), which keeps each rule and a pointer here. Relative links are adjusted to this folder. Later additions were written here.
 
 ## PowerShell is required by the tests
 
 Some `tests/*.test.mjs` run the collector's PowerShell modules. A missing `pwsh` fails them; it is never a skip, because `pwsh` can be installed anywhere. `tests/pwsh.mjs` finds it (`PATH`, then `/snap/bin` and the other usual places, which a non-login shell lacks) and, on Linux, runs `tools/ensure-pwsh.sh` to install it under `~/.local/powershell` when absent (`PWSH_VERSION` overrides the pinned release). In a fresh container or cloud session just run `node --test tests/*.test.mjs`; if the install cannot run, run the script by hand. Never reintroduce `t.skip` for a missing `pwsh`, and report any non-zero "skipped" count as a problem.
+
+The PowerShell suite, `pwsh -NoProfile -File collector/tests/Run-Tests.ps1`, also needs Pester, which the node tests do not. PSGallery is blocked in a cloud container: download the nuget.org package of the version [`ci.yml`](../../.github/workflows/ci.yml) pins (5.9.1) and copy the contents of its `tools/` folder, not the package root, into `~/.local/share/powershell/Modules/Pester/5.9.1/`, so that `Pester.psd1` is directly in that folder.
 
 ## Action pins
 
