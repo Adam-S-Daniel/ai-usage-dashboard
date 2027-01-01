@@ -797,7 +797,7 @@ test("loop-a: the sample renders verdict, pace, 5-hour stop, spend, reset, forec
   assert.match(app, /Next weekly reset[\s\S]*in 2 d 22 h/);
   assert.match(app, /Not at current capacity/);
   assert.match(app, /Keep-up ≈6\.2 points\/week · eval capacity ≈0\.0 points\/week · non-eval use ≈108\.3 points\/week · open subjects 21/);
-  assert.match(app, /Per-task points: see the project dashboard's routines table\./);
+  assert.match(app, /Per-task points: see the ACSI Dashboard's scheduled tasks table\./);
   assert.match(app, /Forecast as of /);
   assert.match(app, /Computed 5 min ago/);
   assert.doesNotMatch(app, /sub warn" style/);
